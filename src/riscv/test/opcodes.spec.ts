@@ -96,6 +96,14 @@ describe('RISC-V opcode regression', () => {
       5: 0x20000100,
     });
 
+    // jalr x1, x5, 0 with an odd rs1  ->  0x000280e7   ; JALR clears the
+    // target's LSB (RISC-V spec), so x5 = SCRATCH+0x101 lands on SCRATCH+0x100.
+    // The Pico SDK calls boot2 copies as (intptr_t)boot2_copyout + 1.
+    run(cpu, 'jalr x1, x5, 0 (odd target)', { 5: 0x20000101 }, 0x000280e7, 0x100, {
+      1: 0x20000004,
+      5: 0x20000101,
+    });
+
     // beq x5, x6, 0x10   ->  0x00628863   ; taken when x5 == x6
     run(cpu, 'beq x5, x6, 0x10 (taken)', { 5: 5, 6: 5 }, 0x00628863, 0x10, {});
     run(cpu, 'beq x5, x6, 0x10 (not taken)', { 5: 5, 6: 6 }, 0x00628863, 4, {});
@@ -676,6 +684,9 @@ describe('RISC-V opcode regression', () => {
     // c.jr x5              -> 0x8282        ; decompresses to jalr x0, x5, 0
     run(cpu, 'c.jr x5', { 5: TRAPHANDLER }, 0x8282, TRAPHANDLER - SCRATCH, {});
 
+    // c.jr x5 with an odd rs1: the same LSB clear applies to the compressed form.
+    run(cpu, 'c.jr x5 (odd target)', { 5: 0x20000101 }, 0x8282, 0x100, {});
+
     // c.mv x5, x6          -> 0x829a        ; decompresses to add x5, x0, x6
     run(cpu, 'c.mv x5, x6', { 6: 0x42 }, 0x829a, 2, { 5: 0x42 });
 
@@ -709,6 +720,14 @@ describe('RISC-V opcode regression', () => {
     chip.writeUint32(STACK + 12, TRAPHANDLER);
     run(cpu, 'cm.popret {ra}, 16', { 2: STACK, 1: 0 }, 0xbe42, TRAPHANDLER - SCRATCH, {
       1: TRAPHANDLER,
+      2: STACK + 16,
+    });
+
+    // cm.popret with an odd ra on the stack: the implicit ret (jalr x0, 0(ra))
+    // clears the target's LSB; the popped ra keeps the odd value.
+    chip.writeUint32(STACK + 12, TRAPHANDLER + 1);
+    run(cpu, 'cm.popret {ra}, 16 (odd ra)', { 2: STACK, 1: 0 }, 0xbe42, TRAPHANDLER - SCRATCH, {
+      1: TRAPHANDLER + 1,
       2: STACK + 16,
     });
 

@@ -552,7 +552,8 @@ export class CPU implements ICpuCore {
         this.execBranch(tag, s1, s2, (imm << 19) >> 19); // sx13
         break;
       case T_JALR: {
-        const target = this.getRegister(s1) + ((imm << 20) >> 20); // sx12
+        // JALR always clears bit 0 of the target
+        const target = (this.getRegister(s1) + ((imm << 20) >> 20)) & ~1; // sx12
         this.setRegister(r, this.pc + this.inst_length);
         this.next_pc = target;
         this.cycles++;
@@ -1056,7 +1057,7 @@ export class CPU implements ICpuCore {
       this.setRegisterU(2, sp + stack_adj);
       if (tag === T_CM_POPRETZ) this.setRegister(10, 0);
       if (tag === T_CM_POPRET || tag === T_CM_POPRETZ) {
-        this.next_pc = this.getRegister(1);
+        this.next_pc = this.getRegister(1) & ~1; // implicit ret = jalr x0, 0(ra)
         this.cycles++;
       }
     } else {
