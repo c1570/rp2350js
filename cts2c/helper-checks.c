@@ -134,6 +134,23 @@ static uint32_t m33_exec(
   return core->regs->r[5];
 }
 
+// Executes VCVT.{U32,S32}.F32 s0, s0 on `in` and returns s0's bits; *fpscrOut
+// receives FPSCR (cleared beforehand, so only this conversion's flags show).
+static uint32_t m33_vcvt_to_int(RP2350* mcu, CortexM33Core* core, bool isSigned, float in, uint32_t* fpscrOut) {
+  const uint32_t base = 0x20040000;
+  CortexM33Core_ppb(core)->cpacr |= 0xf << 20; // CP10/CP11 full access
+  uint32_t bits;
+  memcpy(&bits, &in, sizeof(bits));
+  core->regs->s[0] = bits;
+  core->regs->fpscr = 0;
+  RP2350_writeUint16(mcu, base, isSigned ? 0xeebd : 0xeebc);
+  RP2350_writeUint16(mcu, base + 2, 0x0ac0);
+  core->regs->r[15] = base;
+  CortexM33Core_executeInstruction(core);
+  *fpscrOut = (uint32_t)core->regs->fpscr;
+  return core->regs->s[0];
+}
+
 static uint32_t m0_exec(RP2040* mcu, CortexM0Core* core, uint16_t insn, uint32_t a, uint32_t b) {
   const uint32_t base = 0x20040000;
   core->registers[1] = a;
@@ -1119,6 +1136,38 @@ int main(void) {
     checkU32("m33 sdiv 5/0", m33_exec(mcu, core, SDIV_W1, DIV_W2, 5, 0, NULL), 0); // untrapped: 0
     checkU32("m33 udiv 0xffffffff/0x10", m33_exec(mcu, core, UDIV_W1, DIV_W2, 0xffffffff, 0x10, NULL), 0x0fffffffu);
     checkU32("m33 udiv 5/0", m33_exec(mcu, core, UDIV_W1, DIV_W2, 5, 0, NULL), 0); // untrapped: 0
+  }
+
+  // ─── Cortex-M33 VCVT.{U32,S32}.F32 saturation ──────────────────────────
+  // The unsigned maximum does not fit an int32 and out-of-range floats have no
+  // defined int cast in C, so the limits and IOC are checked on both sides.
+  {
+    RP2350Options options = {.coreArch = "arm", .loadFirmware = NULL};
+    RP2350* mcu = RP2350_new(&options);
+    CortexM33Core* core = RP2350_armCore0_get(mcu);
+    const uint32_t IOC = 1;
+    uint32_t fpscr;
+
+    checkU32("m33 vcvt.u32 7.0", m33_vcvt_to_int(mcu, core, false, 7.0f, &fpscr), 7);
+    checkU32("m33 vcvt.u32 7.0 IOC", fpscr & IOC, 0);
+    checkU32("m33 vcvt.u32 3e9", m33_vcvt_to_int(mcu, core, false, 3e9f, &fpscr), 3000000000u);
+    checkU32("m33 vcvt.u32 3e9 IOC", fpscr & IOC, 0);
+    checkU32("m33 vcvt.u32 5e9", m33_vcvt_to_int(mcu, core, false, 5e9f, &fpscr), 0xffffffffu);
+    checkU32("m33 vcvt.u32 5e9 IOC", fpscr & IOC, IOC);
+    checkU32("m33 vcvt.u32 -0.5", m33_vcvt_to_int(mcu, core, false, -0.5f, &fpscr), 0);
+    checkU32("m33 vcvt.u32 -0.5 IOC", fpscr & IOC, 0);
+    checkU32("m33 vcvt.u32 -1.0", m33_vcvt_to_int(mcu, core, false, -1.0f, &fpscr), 0);
+    checkU32("m33 vcvt.u32 -1.0 IOC", fpscr & IOC, IOC);
+    checkU32("m33 vcvt.s32 -3.7", m33_vcvt_to_int(mcu, core, true, -3.7f, &fpscr), (uint32_t)-3);
+    checkU32("m33 vcvt.s32 -3.7 IOC", fpscr & IOC, 0);
+    checkU32("m33 vcvt.s32 -2^31", m33_vcvt_to_int(mcu, core, true, -2147483648.0f, &fpscr), 0x80000000u);
+    checkU32("m33 vcvt.s32 -2^31 IOC", fpscr & IOC, 0);
+    checkU32("m33 vcvt.s32 3e9", m33_vcvt_to_int(mcu, core, true, 3e9f, &fpscr), 0x7fffffffu);
+    checkU32("m33 vcvt.s32 3e9 IOC", fpscr & IOC, IOC);
+    checkU32("m33 vcvt.s32 -3e9", m33_vcvt_to_int(mcu, core, true, -3e9f, &fpscr), 0x80000000u);
+    checkU32("m33 vcvt.s32 -3e9 IOC", fpscr & IOC, IOC);
+    checkU32("m33 vcvt.s32 NaN", m33_vcvt_to_int(mcu, core, true, __builtin_nanf(""), &fpscr), 0);
+    checkU32("m33 vcvt.s32 NaN IOC", fpscr & IOC, IOC);
   }
 
   // ─── Cortex-M0+ add/sub/mul (Thumb-16; no div on this core) ────────────

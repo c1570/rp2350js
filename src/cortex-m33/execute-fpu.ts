@@ -211,26 +211,31 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
       // Per ARM FPToFixed: NaN converts to 0 (+IOC); out-of-range saturates
       // to the destination type's min/max (+IOC).
       const signed = opc3 === 0xd;
-      const src = bitsToFloat(regs.s[sm]);
-      let intVal: number;
+      const src: Float64 = bitsToFloat(regs.s[sm]);
+      let result: Uint32 = 0;
       if (Number.isNaN(src)) {
-        intVal = 0;
         fpscr |= fpu.FPSCR_IOC;
       } else {
-        const truncated = Math.trunc(src);
-        const min = signed ? -0x80000000 : 0;
-        const max = signed ? 0x7fffffff : 0xffffffff;
+        // Saturate in binary64 so the C build compares against the real limits:
+        // an int32 temporary turns the unsigned maximum into -1 and makes the
+        // cast of an out-of-range float undefined.
+        const truncated: Float64 = Math.trunc(src);
+        const min: Float64 = signed ? -0x80000000 : 0;
+        const max: Float64 = signed ? 0x7fffffff : 0xffffffff;
+        let clamped: Float64 = truncated;
         if (truncated < min) {
-          intVal = min;
+          clamped = min;
           fpscr |= fpu.FPSCR_IOC;
         } else if (truncated > max) {
-          intVal = max;
+          clamped = max;
           fpscr |= fpu.FPSCR_IOC;
-        } else {
-          intVal = truncated;
         }
+        // Map negative results to their two's-complement value in [0, 2^32), so the
+        // final cast to uint32 is defined in C as well.
+        if (clamped < 0) clamped += 0x100000000;
+        result = clamped >>> 0;
       }
-      regs.s[sd] = intVal >>> 0;
+      regs.s[sd] = result;
     } else {
       return -1;
     }
