@@ -327,7 +327,7 @@ function captureRegs(core: ICpuCore): { regs: number[]; flags?: string } {
     const c = core as RiscvCore;
     const x = new Array<number>(32);
     x[0] = 0;
-    for (let i = 1; i < 32; i++) x[i] = c.registerSet.getRegisterU(i);
+    for (let i = 1; i < 32; i++) x[i] = c.getRegisterU(i);
     return { regs: x };
   } else {
     const c = core as CortexM33Core;
