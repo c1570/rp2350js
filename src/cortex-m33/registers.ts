@@ -53,6 +53,8 @@ export class M33Registers {
   control_ns = 0;
   /** FPU single-precision registers S0-S31 (when CP10/11 enabled). */
   readonly s = new Float32Array(32);
+  /** Raw integer view of the same registers; preserves all bit patterns. */
+  readonly sRaw = new Uint32Array(this.s.buffer);
   /** FP status/control register. */
   fpscr = 0;
 

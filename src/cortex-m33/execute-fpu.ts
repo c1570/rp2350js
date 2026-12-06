@@ -7,7 +7,7 @@
 
 import { CortexM33Core } from './core';
 import * as fpu from './fpu-helpers';
-import { Float32 } from '../utils/types';
+import { Float32, Float64, Uint32 } from '../utils/types';
 
 function getSd(hw0: number, hw1: number): number {
   return (((hw1 >>> 12) & 0xf) << 1) | ((hw0 >>> 6) & 1);
@@ -179,22 +179,31 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
       const signed = (hw1 >>> 7) & 1;
       const bits = floatToBits(regs.s[sm]);
       regs.s[sd] = Math.fround(signed ? bits | 0 : bits >>> 0);
-    } else if (opc3 === 0xa) {
-      // VCVT.F32.{S32,U32} Sd, Sm, #fbits — fixed-point-to-float (the
-      // "integer" form opc3=0x8 does no scaling). hw1[7]=1 signed, 0 unsigned.
-      // fbits = 32 - esc, esc = 2*hw1[3:0] + hw1[5]. The source operand is
-      // bit-reinterpreted from Sm; for this encoding Sm shares fields with
-      // the scale so we use Sd as Sm (matches all firmware instances).
-      const signed = (hw1 >>> 7) & 1;
+    } else if ((opc3 === 0xa || opc3 === 0xb) && coproc === 10) {
+      // VCVT.F32.{S16,U16,S32,U32} Sdm, Sdm, #fbits (Armv8-M C2.4.324).
+      // hw0[0] is U (0 signed, 1 unsigned); hw1[7] is sx (0 16-bit,
+      // 1 32-bit). The source and destination share Sdm; imm4:i encodes
+      // the integer width minus fbits, not a second source register.
+      const unsigned = opc3 === 0xb;
+      const width = nBit ? 32 : 16;
       const esc = 2 * (hw1 & 0xf) + ((hw1 >>> 5) & 1);
-      const fbits = 32 - esc;
-      const src = regs.s[sd];
-      const bits = floatToBits(src);
-      const intVal = signed ? bits | 0 : bits >>> 0;
-      const scale = Math.pow(2, fbits);
-      regs.s[sd] = Math.fround(intVal / scale);
-      regs.fpscr = fpscr;
-      return 1;
+      const fbits = width - esc;
+      if (fbits < 0) return -1;
+      // An integer operand is an arbitrary bit pattern, including patterns
+      // that look like NaNs if read as floats. Read the aliased raw register.
+      const bits: Uint32 = regs.sRaw[sd];
+      // Use explicit binary64 intermediates so the TypeScript-to-C build
+      // preserves unsigned 32-bit values and fractional scaling as well.
+      let intVal: Float64 = width === 32 ? bits : bits & 0xffff;
+      if (!unsigned) {
+        if (width === 32 && intVal >= 0x80000000) intVal -= 0x100000000;
+        else if (width === 16 && intVal >= 0x8000) intVal -= 0x10000;
+      }
+      // The conversion always rounds to nearest, independently of FPSCR.RMode.
+      const exact: Float64 = intVal / Math.pow(2, fbits);
+      const rounded: Float32 = Math.fround(exact);
+      regs.s[sd] = rounded;
+      if (rounded !== exact) fpscr |= fpu.FPSCR_IXC;
     } else if (opc3 === 0xc || opc3 === 0xd) {
       // VCVT.{U32,S32}.F32 Sd, Sm — float-to-int, round-toward-zero form
       // (hw1[7]=1; the FPSCR-rounding-mode "VCVTR" form is hw1[7]=0 and isn't

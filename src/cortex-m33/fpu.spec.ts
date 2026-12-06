@@ -455,6 +455,93 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
       expect(core.regs.s[0]).toBeCloseTo(-3.0, 6);
     });
 
+    it('VCVT.F32.U32 s15, s15, #3 decodes the odd destination and unsigned 32-bit source', () => {
+      const { chip, core } = setup();
+      core.regs.sRaw[15] = 1001;
+      put32(chip, SRAM, 0xeefb, 0x7aee);
+      core.PC = SRAM;
+      core.executeInstruction();
+      expect(core.regs.s[15]).toBe(125.125);
+      expect(core.regs.fpscr & 0x10).toBe(0);
+    });
+
+    it('VCVT.F32.S32 uses signed interpretation and the fraction bits', () => {
+      const { chip, core } = setup();
+      core.regs.sRaw[0] = -25 >>> 0;
+      put32(chip, SRAM, 0xeeba, 0x0aee); // s0, #3
+      core.PC = SRAM;
+      core.executeInstruction();
+      expect(core.regs.s[0]).toBe(-3.125);
+    });
+
+    it('fixed-point conversions use the low 16 bits and distinguish signed from unsigned', () => {
+      const { chip, core } = setup();
+      core.regs.sRaw[0] = 0x1234fff8;
+      put32(chip, SRAM, 0xeeba, 0x0a66); // vcvt.f32.s16 s0, s0, #3
+      core.PC = SRAM;
+      core.executeInstruction();
+      expect(core.regs.s[0]).toBe(-1);
+      core.regs.sRaw[0] = 0x1234fff8;
+      put32(chip, SRAM, 0xeebb, 0x0a66); // vcvt.f32.u16 s0, s0, #3
+      core.PC = SRAM;
+      core.executeInstruction();
+      expect(core.regs.s[0]).toBe(8191);
+    });
+
+    it('VCVT.F32.U32 preserves raw integer patterns and sets cumulative IXC on rounding', () => {
+      const { chip, core } = setup();
+      core.regs.sRaw[15] = 0x7f800001; // would look like an sNaN as a float
+      core.regs.fpscr = 1; // preserve an existing IOC flag
+      put32(chip, SRAM, 0xeefb, 0x7aee);
+      core.PC = SRAM;
+      core.executeInstruction();
+      expect(core.regs.s[15]).toBe(267386880);
+      expect(core.regs.fpscr & 0x11).toBe(0x11);
+    });
+
+    it('VCVT.F32.U32 #32 rounds ties to nearest even regardless of FPSCR.RMode', () => {
+      const { chip, core } = setup();
+      core.regs.sRaw[0] = 0x01000001;
+      core.regs.fpscr = 1 << 22; // round towards +infinity for other operations
+      put32(chip, SRAM, 0xeebb, 0x0ac0);
+      core.PC = SRAM;
+      core.executeInstruction();
+      expect(core.regs.s[0]).toBe(0.00390625);
+      expect(core.regs.fpscr & 0x10).toBe(0x10);
+      expect(core.regs.fpscr & (3 << 22)).toBe(1 << 22);
+    });
+
+    it('fixed-point conversions handle both integer limits and a zero input', () => {
+      const { chip, core } = setup();
+      core.regs.sRaw[15] = 0xffffffff;
+      put32(chip, SRAM, 0xeefb, 0x7aee); // unsigned #3
+      core.PC = SRAM;
+      core.executeInstruction();
+      expect(core.regs.s[15]).toBe(536870912);
+      expect(core.regs.fpscr & 0x10).toBe(0x10);
+      core.regs.sRaw[15] = 0x80000000;
+      core.regs.fpscr = 0;
+      put32(chip, SRAM, 0xeefa, 0x7aee); // signed #3
+      core.PC = SRAM;
+      core.executeInstruction();
+      expect(core.regs.s[15]).toBe(-268435456);
+      expect(core.regs.fpscr & 0x10).toBe(0);
+      core.regs.sRaw[15] = 0;
+      put32(chip, SRAM, 0xeefb, 0x7aee);
+      core.PC = SRAM;
+      core.executeInstruction();
+      expect(core.regs.s[15]).toBe(0);
+    });
+
+    it('VCVT.F32.U16 permits zero fraction bits', () => {
+      const { chip, core } = setup();
+      core.regs.sRaw[0] = 0xabcdffff;
+      put32(chip, SRAM, 0xeebb, 0x0a48);
+      core.PC = SRAM;
+      core.executeInstruction();
+      expect(core.regs.s[0]).toBe(65535);
+    });
+
     it('VCVT.U32.F32 s0, s0 converts a float to an unsigned int bit pattern', () => {
       const { chip, core } = setup();
       core.regs.s[0] = 7.0;
