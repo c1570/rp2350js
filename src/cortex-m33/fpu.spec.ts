@@ -463,6 +463,28 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
       expect(getS(core, 0)).toBeCloseTo(-3.0, 6);
     });
 
+    it('VCVT.F32.U32 and VCVT.F32.S32 set IXC only when the integer does not fit exactly', () => {
+      const { chip, core } = setup();
+      core.regs.s[0] = 0x01000000; // 2^24, exact
+      put32(chip, SRAM, 0xeeb8, 0x0a40); // vcvt.f32.u32 s0, s0
+      core.PC = SRAM;
+      core.executeInstruction();
+      expect(getS(core, 0)).toBe(16777216);
+      expect(core.regs.fpscr & 0x10).toBe(0);
+      core.regs.s[0] = 0xffffffff; // 2^32 - 1 rounds up to 2^32
+      core.PC = SRAM;
+      core.executeInstruction();
+      expect(getS(core, 0)).toBe(4294967296);
+      expect(core.regs.fpscr & 0x10).toBe(0x10);
+      core.regs.fpscr = 0;
+      core.regs.s[0] = -16777217 >>> 0; // -(2^24 + 1), a tie, rounds to even
+      put32(chip, SRAM, 0xeeb8, 0x0ac0); // vcvt.f32.s32 s0, s0
+      core.PC = SRAM;
+      core.executeInstruction();
+      expect(getS(core, 0)).toBe(-16777216);
+      expect(core.regs.fpscr & 0x10).toBe(0x10);
+    });
+
     it('VCVT.F32.U32 s15, s15, #3 decodes the odd destination and unsigned 32-bit source', () => {
       const { chip, core } = setup();
       core.regs.s[15] = 1001;

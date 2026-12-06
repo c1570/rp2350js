@@ -170,9 +170,15 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
     } else if (opc3 === 0x8) {
       // VCVT.F32.{U32,S32} Sd, Sm — int-to-float; Sm holds the integer's bits.
       // hw1[7]: 1 = signed (S32), 0 = unsigned (U32).
+      // Rounds to nearest like every other FPU op here; FPSCR.RMode isn't modelled.
       const signed = (hw1 >>> 7) & 1;
-      const bits = regs.s[sm];
-      regs.s[sd] = floatToBits(Math.fround(signed ? bits | 0 : bits >>> 0));
+      const bits: Uint32 = regs.s[sm];
+      // A binary64 intermediate holds any 32-bit integer exactly, in C as well.
+      let exact: Float64 = bits;
+      if (signed && exact >= 0x80000000) exact -= 0x100000000;
+      const rounded: Float32 = Math.fround(exact);
+      regs.s[sd] = floatToBits(rounded);
+      if (rounded !== exact) fpscr |= fpu.FPSCR_IXC;
     } else if ((opc3 === 0xa || opc3 === 0xb) && coproc === 10) {
       // VCVT.F32.{S16,U16,S32,U32} Sdm, Sdm, #fbits (Armv8-M C2.4.324).
       // hw0[0] is U (0 signed, 1 unsigned); hw1[7] is sx (0 16-bit,
