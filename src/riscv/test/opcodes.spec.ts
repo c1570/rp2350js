@@ -758,5 +758,52 @@ describe('RISC-V opcode regression', () => {
 
     // cm.mva01s s7, s2      -> 0xafea        ; a0 <- s7, a1 <- s2
     run(cpu, 'cm.mva01s s7, s2', { 23: 0x33, 18: 0x44 }, 0xafea, 2, { 10: 0x33, 11: 0x44 });
+
+    // Reserved compressed encodings raise an illegal-instruction trap (mcause 2),
+    // as on Hazard3, and leave registers and sp untouched.
+    cpu.csrs[0x305] = TRAPHANDLER; // mtvec
+    const reserved: [string, number][] = [
+      ['c.lui x5, 0', 0x6281],
+      ['c.addi16sp sp, 0', 0x6101],
+      ['c.lwsp x0, 0(sp)', 0x4002],
+      ['c.jr x0', 0x8002],
+      ['cm.push rlist=0', 0xb802],
+      ['cm.pop rlist=3', 0xba32],
+      ['cm.popretz rlist=1', 0xbc12],
+      ['cm.popret rlist=2', 0xbe22],
+    ];
+    for (const [desc, enc] of reserved) {
+      cpu.csrs[0x342] = 0;
+      run(cpu, desc, { 2: STACK, 5: 0x5555 }, enc, TRAPHANDLER - SCRATCH, { 2: STACK, 5: 0x5555 });
+      expect(cpu.csrs[0x342], desc).toBe(2); // mcause: illegal instruction
+    }
+
+    // MISC-MEM accepts only fence (rd = rs1 = 0) and the exact fence.i word;
+    // lr.w requires rs2 = 0. Everything else in those spaces is illegal.
+    const legal32: [string, number][] = [
+      ['fence', 0x0ff0000f],
+      ['fence rw,rw', 0x0330000f],
+      ['fence.tso', 0x8330000f],
+      ['fence.i', 0x0000100f],
+      ['lr.w.aqrl a0, (a1)', 0x1605a52f],
+    ];
+    for (const [desc, enc] of legal32) {
+      run(cpu, desc, { 11: STACK }, enc, 4, {});
+    }
+    const reserved32: [string, number][] = [
+      ['MISC-MEM funct3=2', 0x0000200f],
+      ['fence with rd=x1', 0x0ff0008f],
+      ['fence with rs1=x1', 0x0ff0800f],
+      ['fence.i with imm=1', 0x0010100f],
+      ['lr.w with rs2=x1', 0x1015a52f],
+    ];
+    for (const [desc, enc] of reserved32) {
+      cpu.csrs[0x342] = 0;
+      run(cpu, desc, { 1: 0x1111, 10: 0x5555, 11: STACK }, enc, TRAPHANDLER - SCRATCH, {
+        1: 0x1111,
+        10: 0x5555,
+      });
+      expect(cpu.csrs[0x342], desc).toBe(2); // mcause: illegal instruction
+    }
   });
 });

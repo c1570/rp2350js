@@ -204,7 +204,11 @@ function decodeStandard(inst: number): Int53 {
           throw Error(`Invalid LOAD func3 ${f3}`);
       }
     case 0x0f:
-      return emit(T_FENCE, 0, 0, 0, 0, LEN_32);
+      // Hazard3 accepts fence with rd = rs1 = 0 (any fm/pred/succ) and the exact fence.i word
+      if ((inst & 0xfffff) === 0x0000f || inst >>> 0 === 0x0000100f) {
+        return emit(T_FENCE, 0, 0, 0, 0, LEN_32);
+      }
+      return emit(T_INVALID, 0, 0, 0, 0, LEN_32);
     case 0x13: {
       const sh = shamt(inst),
         f7 = func7(inst),
@@ -267,6 +271,7 @@ function decodeStandard(inst: number): Int53 {
       const funct5 = (inst >>> 27) & 0x1f;
       switch (funct5) {
         case 0x02:
+          if (s2 !== 0) return emit(T_INVALID, 0, 0, 0, 0, LEN_32); // lr.w requires rs2 = 0
           return emit(T_LR_W, r, s1, 0, 0, LEN_32);
         case 0x03:
           return emit(T_SC_W, r, s1, s2, 0, LEN_32);
@@ -574,6 +579,10 @@ function decodeC1(inst: number): Int53 {
     }
     case 3: {
       const r = dec_rd(inst);
+      // Reserved when the immediate is zero (Hazard3 raises illegal instruction)
+      if ((inst & (C_CI_MASK_12 | C_CI_MASK_6_4 | C_CI_MASK_3_2)) === 0) {
+        return emit(T_INVALID, 0, 0, 0, 0, LEN_16);
+      }
       if (r === 2) {
         let nzimm = 0;
         nzimm |= (inst & 0x1000) >> 3;
@@ -709,6 +718,7 @@ function decodeC2(inst: number): Int53 {
       offset |= (inst & C_CI_MASK_12) >> 7;
       offset |= (inst & C_CI_MASK_6_4) >> 2;
       offset |= (inst & C_CI_MASK_3_2) << 4;
+      if (dec_rd(inst) === 0) return emit(T_INVALID, 0, 0, 0, 0, LEN_16); // reserved
       return emit(T_LW, dec_rd(inst), 2, 0, offset, LEN_16);
     }
     case 4: {
@@ -716,7 +726,10 @@ function decodeC2(inst: number): Int53 {
       const rs1v = (inst & 0xf80) >> 7;
       const rs2v = (inst & 0x7c) >> 2;
       if (cr_funct4 === 0b1000) {
-        if (rs2v === 0) return emit(T_JALR, 0, rs1v, 0, 0, LEN_16);
+        if (rs2v === 0) {
+          if (rs1v === 0) return emit(T_INVALID, 0, 0, 0, 0, LEN_16); // c.jr x0 is reserved
+          return emit(T_JALR, 0, rs1v, 0, 0, LEN_16);
+        }
         return emit(T_ADD, dec_rd(inst), 0, rs2v, 0, LEN_16);
       } else if (cr_funct4 === 0b1001) {
         if (rs1v === 0 && rs2v === 0) return emit(T_EBREAK, 0, 0, 0, 0, LEN_16);
@@ -727,6 +740,9 @@ function decodeC2(inst: number): Int53 {
     }
     case 5: {
       const masked = inst & 0b1111111100000011;
+      const isPushPop = (masked & 0b1111100111111111) === 0b1011100000000010;
+      // rlist values 0-3 are reserved for cm.push/cm.pop/cm.popret/cm.popretz
+      if (isPushPop && ((inst >>> 4) & 0xf) < 4) return emit(T_INVALID, 0, 0, 0, 0, LEN_16);
       if (masked === 0b1011100000000010) {
         const rlist = (inst & 0b11110000) >>> 4;
         return emit(T_CM_PUSH, 0, 0, rlist, (inst & 0b1100) << 2, LEN_16);
