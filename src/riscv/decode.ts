@@ -488,6 +488,10 @@ function dec_rs1_short(inst: number): number {
 function dec_rs2_short(inst: number): number {
   return ((inst & 0x1c) >> 2) | 0b1000;
 }
+// Zcmp sreg field: 0-1 select s0-s1 (x8-x9), 2-7 select s2-s7 (x18-x23)
+function dec_zcmp_sreg(sreg: number): number {
+  return sreg < 2 ? 8 + sreg : 16 + sreg;
+}
 
 function sign_extend(x: number, sign_position: number): number {
   const sign = (x >> sign_position) & 1;
@@ -741,13 +745,13 @@ function decodeC2(inst: number): Int53 {
       }
       const masked2 = inst & 0b1111110001100011;
       if (masked2 === 0b1010110000100010) {
-        const r1s = 8 + ((inst >>> 7) & 1);
-        const r2s = 8 + ((inst >>> 2) & 1);
+        const r1s = dec_zcmp_sreg((inst >>> 7) & 7);
+        const r2s = dec_zcmp_sreg((inst >>> 2) & 7);
         return emit(T_CM_MVSA01, r1s, r2s, 10, 11, LEN_16);
       }
       if (masked2 === 0b1010110001100010) {
-        const r1s = 8 + ((inst >>> 7) & 1);
-        const r2s = 8 + ((inst >>> 2) & 1);
+        const r1s = dec_zcmp_sreg((inst >>> 7) & 7);
+        const r2s = dec_zcmp_sreg((inst >>> 2) & 7);
         return emit(T_CM_MVA01S, 10, 11, r1s, r2s, LEN_16);
       }
       break;

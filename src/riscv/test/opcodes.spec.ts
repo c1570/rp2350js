@@ -751,5 +751,12 @@ describe('RISC-V opcode regression', () => {
 
     // cm.mva01s s0, s1      -> 0xac66        ; a0 <- s0, a1 <- s1
     run(cpu, 'cm.mva01s s0, s1', { 8: 0xcc, 9: 0xdd }, 0xac66, 2, { 10: 0xcc, 11: 0xdd });
+
+    // sreg values 2-7 map to s2-s7 (x18-x23)
+    // cm.mvsa01 s3, s4      -> 0xadb2        ; s3 <- a0, s4 <- a1
+    run(cpu, 'cm.mvsa01 s3, s4', { 10: 0x11, 11: 0x22 }, 0xadb2, 2, { 19: 0x11, 20: 0x22 });
+
+    // cm.mva01s s7, s2      -> 0xafea        ; a0 <- s7, a1 <- s2
+    run(cpu, 'cm.mva01s s7, s2', { 23: 0x33, 18: 0x44 }, 0xafea, 2, { 10: 0x33, 11: 0x44 });
   });
 });
