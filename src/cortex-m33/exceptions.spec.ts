@@ -341,7 +341,7 @@ describe('Cortex-M33 exception entry/return + NVIC', () => {
       core.regs.sp = SRAM + 0x1000;
       core.regs.msp = SRAM + 0x1000;
       core.regs.control |= 0x4; // FPCA = 1 → FP frame pushed on entry
-      core.regs.s[0] = 42.0; // integer-valued float survives >>> 0
+      core.regs.s[0] = 0x7f800001; // a signalling-NaN pattern must come back bit-exact
 
       core.executeInstruction(); // NOP
       chip.writeUint32(0xe000e200, 1 << 0); // pend IRQ 0
@@ -354,7 +354,7 @@ describe('Cortex-M33 exception entry/return + NVIC', () => {
       core.executeInstruction(); // BX lr → exception return + FP unstack
       // S0 must be restored from the frame SP (frameSp+0x20), not the stale
       // fpcar.
-      expect(core.regs.s[0]).toBe(42);
+      expect(core.regs.s[0]).toBe(0x7f800001);
     });
 
     it('SysTick CVR write clears COUNTFLAG', () => {

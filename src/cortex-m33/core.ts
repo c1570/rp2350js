@@ -389,7 +389,7 @@ export class CortexM33Core implements ICpuCore {
         st.fpccr |= FPCCR_LSPACT;
       } else {
         for (let i = 0; i < 16; i++) {
-          this.chip.writeUint32((fpRegionSp + i * 4) >>> 0, regs.s[i] >>> 0);
+          this.chip.writeUint32((fpRegionSp + i * 4) >>> 0, regs.s[i]);
         }
         this.chip.writeUint32((fpRegionSp + 64) >>> 0, regs.fpscr);
         this.chip.writeUint32((fpRegionSp + 68) >>> 0, 0);
@@ -512,7 +512,7 @@ export class CortexM33Core implements ICpuCore {
     if (!(st.fpccr & FPCCR_LSPACT)) return;
     const fpRegionSp = st.fpcar;
     for (let i = 0; i < 16; i++) {
-      this.chip.writeUint32((fpRegionSp + i * 4) >>> 0, regs.s[i] >>> 0);
+      this.chip.writeUint32((fpRegionSp + i * 4) >>> 0, regs.s[i]);
     }
     this.chip.writeUint32((fpRegionSp + 64) >>> 0, regs.fpscr);
     st.fpccr &= ~FPCCR_LSPACT;

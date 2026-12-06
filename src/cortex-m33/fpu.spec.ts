@@ -29,78 +29,86 @@ function u32ToF32(u: number): number {
   return new DataView(buf).getFloat32(0, true);
 }
 
+function getS(core: RP2350['armCore0'], i: number): number {
+  return u32ToF32(core.regs.s[i]);
+}
+
+function setS(core: RP2350['armCore0'], i: number, f: number) {
+  core.regs.s[i] = f32ToU32(f);
+}
+
 describe('Cortex-M33 FPU (VFPv5-SP)', () => {
   it('VADD.F32 s0 = s1 + s2', () => {
     const { chip, core } = setup();
-    core.regs.s[1] = 1.5;
-    core.regs.s[2] = 2.5;
+    setS(core, 1, 1.5);
+    setS(core, 2, 2.5);
     put32(chip, SRAM, 0xee30, 0x0a81); // vadd.f32 s0, s1, s2
     core.PC = SRAM;
     core.executeInstruction();
-    expect(core.regs.s[0]).toBeCloseTo(4.0, 6);
+    expect(getS(core, 0)).toBeCloseTo(4.0, 6);
   });
 
   it('VSUB.F32 s0 = s1 - s2', () => {
     const { chip, core } = setup();
-    core.regs.s[1] = 5.5;
-    core.regs.s[2] = 2.0;
+    setS(core, 1, 5.5);
+    setS(core, 2, 2.0);
     put32(chip, SRAM, 0xee30, 0x0ac1); // vsub.f32 s0, s1, s2
     core.PC = SRAM;
     core.executeInstruction();
-    expect(core.regs.s[0]).toBeCloseTo(3.5, 6);
+    expect(getS(core, 0)).toBeCloseTo(3.5, 6);
   });
 
   it('VMUL.F32 s0 = s1 * s2', () => {
     const { chip, core } = setup();
-    core.regs.s[1] = 3.0;
-    core.regs.s[2] = 4.0;
+    setS(core, 1, 3.0);
+    setS(core, 2, 4.0);
     put32(chip, SRAM, 0xee20, 0x0a81); // vmul.f32 s0, s1, s2
     core.PC = SRAM;
     core.executeInstruction();
-    expect(core.regs.s[0]).toBeCloseTo(12.0, 6);
+    expect(getS(core, 0)).toBeCloseTo(12.0, 6);
   });
 
   it('VDIV.F32 s0 = s1 / s2', () => {
     const { chip, core } = setup();
-    core.regs.s[1] = 10.0;
-    core.regs.s[2] = 4.0;
+    setS(core, 1, 10.0);
+    setS(core, 2, 4.0);
     put32(chip, SRAM, 0xee80, 0x0a81); // vdiv.f32 s0, s1, s2
     core.PC = SRAM;
     core.executeInstruction();
-    expect(core.regs.s[0]).toBeCloseTo(2.5, 6);
+    expect(getS(core, 0)).toBeCloseTo(2.5, 6);
   });
 
   it('VSQRT.F32 s0 = sqrt(s1)', () => {
     const { chip, core } = setup();
-    core.regs.s[1] = 16.0;
+    setS(core, 1, 16.0);
     put32(chip, SRAM, 0xeeb1, 0x0ae0); // vsqrt.f32 s0, s1
     core.PC = SRAM;
     core.executeInstruction();
-    expect(core.regs.s[0]).toBeCloseTo(4.0, 6);
+    expect(getS(core, 0)).toBeCloseTo(4.0, 6);
   });
 
   it('VABS.F32 s0 = abs(s1)', () => {
     const { chip, core } = setup();
-    core.regs.s[1] = -3.5;
+    setS(core, 1, -3.5);
     put32(chip, SRAM, 0xeeb0, 0x0ae0); // vabs.f32 s0, s1
     core.PC = SRAM;
     core.executeInstruction();
-    expect(core.regs.s[0]).toBeCloseTo(3.5, 6);
+    expect(getS(core, 0)).toBeCloseTo(3.5, 6);
   });
 
   it('VNEG.F32 s0 = -s1', () => {
     const { chip, core } = setup();
-    core.regs.s[1] = 2.25;
+    setS(core, 1, 2.25);
     put32(chip, SRAM, 0xeeb1, 0x0a60); // vneg.f32 s0, s1
     core.PC = SRAM;
     core.executeInstruction();
-    expect(core.regs.s[0]).toBeCloseTo(-2.25, 6);
+    expect(getS(core, 0)).toBeCloseTo(-2.25, 6);
   });
 
   it('VCMP.F32 sets FPSCR NZCV', () => {
     const { chip, core } = setup();
-    core.regs.s[0] = 5.0;
-    core.regs.s[1] = 3.0;
+    setS(core, 0, 5.0);
+    setS(core, 1, 3.0);
     put32(chip, SRAM, 0xeeb4, 0x0a60); // vcmp.f32 s0, s1
     core.PC = SRAM;
     core.executeInstruction();
@@ -116,12 +124,12 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
     put32(chip, SRAM, 0xed91, 0x0a00); // vldr s0, [r1]
     core.PC = SRAM;
     core.executeInstruction();
-    expect(core.regs.s[0]).toBeCloseTo(3.14, 5);
+    expect(getS(core, 0)).toBeCloseTo(3.14, 5);
   });
 
   it('VSTR s0, [r1] stores to memory', () => {
     const { chip, core } = setup();
-    core.regs.s[0] = 2.718;
+    setS(core, 0, 2.718);
     core.regs.r[1] = SRAM + 0x100;
     put32(chip, SRAM, 0xed81, 0x0a00); // vstr s0, [r1]
     core.PC = SRAM;
@@ -135,12 +143,12 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
     put32(chip, SRAM, 0xee00, 0x1a10); // vmov s0, r1
     core.PC = SRAM;
     core.executeInstruction();
-    expect(core.regs.s[0]).toBeCloseTo(42.5, 5);
+    expect(getS(core, 0)).toBeCloseTo(42.5, 5);
   });
 
   it('VMOV r0, s1 transfers FPU to ARM', () => {
     const { chip, core } = setup();
-    core.regs.s[1] = 99.0;
+    setS(core, 1, 99.0);
     put32(chip, SRAM, 0xee10, 0x0a90); // vmov r0, s1
     core.PC = SRAM;
     core.executeInstruction();
@@ -170,12 +178,12 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
     put32(chip, SRAM, 0xeeb7, 0x0a00); // vmov.f32 s0, #1.0
     core.PC = SRAM;
     core.executeInstruction();
-    expect(core.regs.s[0]).toBeCloseTo(1.0, 6);
+    expect(getS(core, 0)).toBeCloseTo(1.0, 6);
   });
 
   it('VPUSH {s0} / VPOP {s0} round-trip', () => {
     const { chip, core } = setup();
-    core.regs.s[0] = 3.14159;
+    setS(core, 0, 3.14159);
     core.regs.sp = SRAM + 0x1000;
     core.regs.msp = SRAM + 0x1000;
     put32(chip, SRAM, 0xed2d, 0x0a01); // vpush {s0}
@@ -183,9 +191,9 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
     core.PC = SRAM;
     core.executeInstruction(); // vpush
     core.PC = SRAM + 4;
-    core.regs.s[0] = 0; // clear before pop
+    setS(core, 0, 0); // clear before pop
     core.executeInstruction(); // vpop
-    expect(core.regs.s[0]).toBeCloseTo(3.14159, 5);
+    expect(getS(core, 0)).toBeCloseTo(3.14159, 5);
   });
 
   it('VMOV s0, s1, r3, r0 (MCRR, two ARM → two FP)', () => {
@@ -196,15 +204,15 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
     put32(chip, SRAM, 0xec40, 0x3a10);
     core.PC = SRAM;
     core.executeInstruction();
-    expect(core.regs.s[0]).toBeCloseTo(1.5, 6);
-    expect(core.regs.s[1]).toBeCloseTo(-2.25, 6);
+    expect(getS(core, 0)).toBeCloseTo(1.5, 6);
+    expect(getS(core, 1)).toBeCloseTo(-2.25, 6);
   });
 
   it('VMOV r3, r0, s0, s1 (MRRC, two FP → two ARM)', () => {
     // vmov r3, r0, s0, s1: hw0=0xec50, hw1=0x3a10
     const { chip, core } = setup();
-    core.regs.s[0] = 3.5;
-    core.regs.s[1] = -7.0;
+    setS(core, 0, 3.5);
+    setS(core, 1, -7.0);
     put32(chip, SRAM, 0xec50, 0x3a10);
     core.PC = SRAM;
     core.executeInstruction();
@@ -223,9 +231,9 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
     put32(chip, SRAM, 0xec93, 0x4a03);
     core.PC = SRAM;
     core.executeInstruction();
-    expect(core.regs.s[8]).toBeCloseTo(1.0, 6);
-    expect(core.regs.s[9]).toBeCloseTo(2.0, 6);
-    expect(core.regs.s[10]).toBeCloseTo(3.0, 6);
+    expect(getS(core, 8)).toBeCloseTo(1.0, 6);
+    expect(getS(core, 9)).toBeCloseTo(2.0, 6);
+    expect(getS(core, 10)).toBeCloseTo(3.0, 6);
   });
 
   it('VSTM r3!, {s0, s1} stores 2 S regs to arbitrary base', () => {
@@ -233,8 +241,8 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
     const { chip, core } = setup();
     const base = SRAM + 0x200;
     core.regs.r[3] = base;
-    core.regs.s[0] = 10.5;
-    core.regs.s[1] = -20.25;
+    setS(core, 0, 10.5);
+    setS(core, 1, -20.25);
     put32(chip, SRAM, 0xec83, 0x0a02);
     core.PC = SRAM;
     core.executeInstruction();
@@ -252,8 +260,8 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
     core.regs.msp = SRAM + 0x2000;
     core.regs.sp = SRAM + 0x2000;
     // CPACR not set — CP10/CP11 disabled.
-    core.regs.s[1] = 1.5;
-    core.regs.s[2] = 2.5;
+    setS(core, 1, 1.5);
+    setS(core, 2, 2.5);
     put32(chip, SRAM, 0xee30, 0x0a81); // vadd.f32 s0, s1, s2
     chip.writeUint16(SRAM + 0x300, 0xbf00); // NOP in HardFault handler
     core.PC = SRAM;
@@ -287,7 +295,7 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
     it('VSTR S0, [R9, #4] uses the U bit, not Rn bit3', () => {
       // Rn=9 (bit3=1) + U=1 + imm8=4 → offset +16.
       const { chip, core } = setup();
-      core.regs.s[0] = 2.718;
+      setS(core, 0, 2.718);
       core.regs.r[9] = SRAM + 0x100;
       // VSTR S0,[R9,#4]: P=1,U=1,W=0,L=0,D=0,Rn=9 → hw0=0xed89, hw1=0x0a04.
       put32(chip, SRAM, 0xed89, 0x0a04);
@@ -299,7 +307,7 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
     });
     it('VSTR S0, [R1, #-8] decodes the U=0 (subtract) form', () => {
       const { chip, core } = setup();
-      core.regs.s[0] = 1.5;
+      setS(core, 0, 1.5);
       core.regs.r[1] = SRAM + 0x100;
       // VSTR S0,[R1,#-8]: P=1,U=0,W=0,L=0 → hw0=0xed01, hw1=0x0a02 (imm8=2→off 8).
       put32(chip, SRAM, 0xed01, 0x0a02);
@@ -315,7 +323,7 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
       put32(chip, SRAM, 0xedd1, 0x0a00);
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[1]).toBeCloseTo(3.14, 5);
+      expect(getS(core, 1)).toBeCloseTo(3.14, 5);
     });
 
     it('VMOV S2, R0 (Vn=1, non-zero) writes S2', () => {
@@ -325,11 +333,11 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
       put32(chip, SRAM, 0xee01, 0x0a10);
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[2]).toBeCloseTo(42.5, 5);
+      expect(getS(core, 2)).toBeCloseTo(42.5, 5);
     });
     it('VMOV R0, S3 (Vn=1,N=1) reads S3', () => {
       const { chip, core } = setup();
-      core.regs.s[3] = 7.25;
+      setS(core, 3, 7.25);
       // VMOV R0, S3: Vn=1, N=1, L=1 → hw0=0xee11, hw1=0x0a90.
       put32(chip, SRAM, 0xee11, 0x0a90);
       core.PC = SRAM;
@@ -339,19 +347,19 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
 
     it('VNMUL.F32 s0 = -(s1 * s2) negates the product', () => {
       const { chip, core } = setup();
-      core.regs.s[1] = 2.0;
-      core.regs.s[2] = 3.0;
+      setS(core, 1, 2.0);
+      setS(core, 2, 3.0);
       // VNMUL: opc1=2, hw1[6]=1 → hw0=0xee20, hw1=0x0a81|0x40=0x0ac1.
       put32(chip, SRAM, 0xee20, 0x0ac1);
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[0]).toBeCloseTo(-6.0, 6);
+      expect(getS(core, 0)).toBeCloseTo(-6.0, 6);
     });
 
     it('VCMP with NaN sets C=1 (unordered)', () => {
       const { chip, core } = setup();
-      core.regs.s[0] = 5.0;
-      core.regs.s[1] = NaN;
+      setS(core, 0, 5.0);
+      setS(core, 1, NaN);
       // vcmp.f32 s0, s1: hw0=0xeeb4, hw1=0x0a60.
       put32(chip, SRAM, 0xeeb4, 0x0a60);
       core.PC = SRAM;
@@ -364,23 +372,23 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
 
     it('VDIV -1.0/0.0 = -Infinity (div-by-zero sign)', () => {
       const { chip, core } = setup();
-      core.regs.s[1] = -1.0;
-      core.regs.s[2] = 0.0;
+      setS(core, 1, -1.0);
+      setS(core, 2, 0.0);
       // vdiv.f32 s0, s1, s2: hw0=0xee80, hw1=0x0a81.
       put32(chip, SRAM, 0xee80, 0x0a81);
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[0]).toBe(-Infinity);
+      expect(getS(core, 0)).toBe(-Infinity);
     });
 
     it('VDIV 1.0/-0.0 = -Infinity', () => {
       const { chip, core } = setup();
-      core.regs.s[1] = 1.0;
-      core.regs.s[2] = -0.0;
+      setS(core, 1, 1.0);
+      setS(core, 2, -0.0);
       put32(chip, SRAM, 0xee80, 0x0a81);
       core.PC = SRAM;
       core.executeInstruction();
-      expect(Object.is(core.regs.s[0], -Infinity)).toBe(true);
+      expect(Object.is(getS(core, 0), -Infinity)).toBe(true);
     });
 
     it('FZ=1 flushes positive denormal input to +0 and sets IDC', () => {
@@ -391,12 +399,12 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
       // checkInput on s1. Denormal: exp=0, frac=1 → 2^-149 ≈ 1.4e-45.
       const dnBuf = new ArrayBuffer(4);
       new DataView(dnBuf).setUint32(0, 0x00000001, true);
-      core.regs.s[1] = new DataView(dnBuf).getFloat32(0, true);
-      core.regs.s[2] = 0.0;
+      setS(core, 1, new DataView(dnBuf).getFloat32(0, true));
+      setS(core, 2, 0.0);
       put32(chip, SRAM, 0xee30, 0x0a81); // vadd.f32 s0, s1, s2
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[0]).toBe(0); // flushed to +0, not left denormal
+      expect(getS(core, 0)).toBe(0); // flushed to +0, not left denormal
       expect(core.regs.fpscr & 0x80).not.toBe(0); // IDC set
     });
 
@@ -405,14 +413,14 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
       core.regs.fpscr = 0x100;
       const dnBuf = new ArrayBuffer(4);
       new DataView(dnBuf).setUint32(0, 0x80000001, true); // negative denormal
-      core.regs.s[1] = new DataView(dnBuf).getFloat32(0, true);
-      core.regs.s[2] = 1.0;
+      setS(core, 1, new DataView(dnBuf).getFloat32(0, true));
+      setS(core, 2, 1.0);
       // VMUL s0,s1,s2: -0 * 1.0 = -0 (distinguishes -0 from +0).
       put32(chip, SRAM, 0xee20, 0x0a81); // vmul.f32 s0, s1, s2
       core.PC = SRAM;
       core.executeInstruction();
       // Must be -0 (sign preserved), not +0.
-      expect(Object.is(core.regs.s[0], -0)).toBe(true);
+      expect(Object.is(getS(core, 0), -0)).toBe(true);
     });
 
     it('IDC set on denormal input even when FZ=0', () => {
@@ -420,8 +428,8 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
       core.regs.fpscr = 0; // FZ=0
       const dnBuf = new ArrayBuffer(4);
       new DataView(dnBuf).setUint32(0, 0x00000001, true);
-      core.regs.s[1] = new DataView(dnBuf).getFloat32(0, true);
-      core.regs.s[2] = 0.0;
+      setS(core, 1, new DataView(dnBuf).getFloat32(0, true));
+      setS(core, 2, 0.0);
       put32(chip, SRAM, 0xee30, 0x0a81); // vadd.f32 s0, s1, s2
       core.PC = SRAM;
       core.executeInstruction();
@@ -439,134 +447,151 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
 
     it('VCVT.F32.U32 s0, s0 converts an unsigned int bit pattern to float', () => {
       const { chip, core } = setup();
-      core.regs.s[0] = u32ToF32(7); // Sm holds int 7, bit-reinterpreted
+      core.regs.s[0] = 7; // Sm holds int 7, bit-reinterpreted
       put32(chip, SRAM, 0xeeb8, 0x0a40); // vcvt.f32.u32 s0, s0
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[0]).toBeCloseTo(7.0, 6);
+      expect(getS(core, 0)).toBeCloseTo(7.0, 6);
     });
 
     it('VCVT.F32.S32 s0, s0 converts a signed int bit pattern to float', () => {
       const { chip, core } = setup();
-      core.regs.s[0] = u32ToF32(-3 >>> 0); // Sm holds int -3, bit-reinterpreted
+      core.regs.s[0] = -3 >>> 0; // Sm holds int -3, bit-reinterpreted
       put32(chip, SRAM, 0xeeb8, 0x0ac0); // vcvt.f32.s32 s0, s0
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[0]).toBeCloseTo(-3.0, 6);
+      expect(getS(core, 0)).toBeCloseTo(-3.0, 6);
     });
 
     it('VCVT.F32.U32 s15, s15, #3 decodes the odd destination and unsigned 32-bit source', () => {
       const { chip, core } = setup();
-      core.regs.sRaw[15] = 1001;
+      core.regs.s[15] = 1001;
       put32(chip, SRAM, 0xeefb, 0x7aee);
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[15]).toBe(125.125);
+      expect(getS(core, 15)).toBe(125.125);
       expect(core.regs.fpscr & 0x10).toBe(0);
     });
 
     it('VCVT.F32.S32 uses signed interpretation and the fraction bits', () => {
       const { chip, core } = setup();
-      core.regs.sRaw[0] = -25 >>> 0;
+      core.regs.s[0] = -25 >>> 0;
       put32(chip, SRAM, 0xeeba, 0x0aee); // s0, #3
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[0]).toBe(-3.125);
+      expect(getS(core, 0)).toBe(-3.125);
     });
 
     it('fixed-point conversions use the low 16 bits and distinguish signed from unsigned', () => {
       const { chip, core } = setup();
-      core.regs.sRaw[0] = 0x1234fff8;
+      core.regs.s[0] = 0x1234fff8;
       put32(chip, SRAM, 0xeeba, 0x0a66); // vcvt.f32.s16 s0, s0, #3
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[0]).toBe(-1);
-      core.regs.sRaw[0] = 0x1234fff8;
+      expect(getS(core, 0)).toBe(-1);
+      core.regs.s[0] = 0x1234fff8;
       put32(chip, SRAM, 0xeebb, 0x0a66); // vcvt.f32.u16 s0, s0, #3
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[0]).toBe(8191);
+      expect(getS(core, 0)).toBe(8191);
     });
 
     it('VCVT.F32.U32 preserves raw integer patterns and sets cumulative IXC on rounding', () => {
       const { chip, core } = setup();
-      core.regs.sRaw[15] = 0x7f800001; // would look like an sNaN as a float
+      core.regs.r[0] = 0x7f800001; // would look like an sNaN as a float
       core.regs.fpscr = 1; // preserve an existing IOC flag
-      put32(chip, SRAM, 0xeefb, 0x7aee);
+      put32(chip, SRAM, 0xee07, 0x0a90); // vmov s15, r0
+      put32(chip, SRAM + 4, 0xeefb, 0x7aee); // vcvt.f32.u32 s15, s15, #3
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[15]).toBe(267386880);
+      expect(core.regs.s[15]).toBe(0x7f800001);
+      core.executeInstruction();
+      expect(getS(core, 15)).toBe(267386880);
       expect(core.regs.fpscr & 0x11).toBe(0x11);
     });
 
     it('VCVT.F32.U32 #32 rounds ties to nearest even regardless of FPSCR.RMode', () => {
       const { chip, core } = setup();
-      core.regs.sRaw[0] = 0x01000001;
+      core.regs.s[0] = 0x01000001;
       core.regs.fpscr = 1 << 22; // round towards +infinity for other operations
       put32(chip, SRAM, 0xeebb, 0x0ac0);
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[0]).toBe(0.00390625);
+      expect(getS(core, 0)).toBe(0.00390625);
       expect(core.regs.fpscr & 0x10).toBe(0x10);
       expect(core.regs.fpscr & (3 << 22)).toBe(1 << 22);
     });
 
     it('fixed-point conversions handle both integer limits and a zero input', () => {
       const { chip, core } = setup();
-      core.regs.sRaw[15] = 0xffffffff;
+      core.regs.s[15] = 0xffffffff;
       put32(chip, SRAM, 0xeefb, 0x7aee); // unsigned #3
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[15]).toBe(536870912);
+      expect(getS(core, 15)).toBe(536870912);
       expect(core.regs.fpscr & 0x10).toBe(0x10);
-      core.regs.sRaw[15] = 0x80000000;
+      core.regs.s[15] = 0x80000000;
       core.regs.fpscr = 0;
       put32(chip, SRAM, 0xeefa, 0x7aee); // signed #3
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[15]).toBe(-268435456);
+      expect(getS(core, 15)).toBe(-268435456);
       expect(core.regs.fpscr & 0x10).toBe(0);
-      core.regs.sRaw[15] = 0;
+      core.regs.s[15] = 0;
       put32(chip, SRAM, 0xeefb, 0x7aee);
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[15]).toBe(0);
+      expect(getS(core, 15)).toBe(0);
     });
 
     it('VCVT.F32.U16 permits zero fraction bits', () => {
       const { chip, core } = setup();
-      core.regs.sRaw[0] = 0xabcdffff;
+      core.regs.s[0] = 0xabcdffff;
       put32(chip, SRAM, 0xeebb, 0x0a48);
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[0]).toBe(65535);
+      expect(getS(core, 0)).toBe(65535);
+    });
+
+    it('VNEG.F32 and VABS.F32 change only the sign bit of a NaN', () => {
+      const { chip, core } = setup();
+      core.regs.s[1] = 0x7f800001;
+      put32(chip, SRAM, 0xeeb1, 0x0a60); // vneg.f32 s0, s1
+      put32(chip, SRAM + 4, 0xeeb0, 0x0ae0); // vabs.f32 s0, s0
+      core.PC = SRAM;
+      core.executeInstruction();
+      expect(core.regs.s[0]).toBe(0xff800001);
+      core.regs.s[1] = core.regs.s[0];
+      core.executeInstruction();
+      expect(core.regs.s[0]).toBe(0x7f800001);
+      expect(core.regs.fpscr & 0x1).toBe(0);
     });
 
     it('VCVT.U32.F32 s0, s0 converts a float to an unsigned int bit pattern', () => {
       const { chip, core } = setup();
-      core.regs.s[0] = 7.0;
+      setS(core, 0, 7.0);
       put32(chip, SRAM, 0xeebc, 0x0ac0); // vcvt.u32.f32 s0, s0
       core.PC = SRAM;
       core.executeInstruction();
-      expect(f32ToU32(core.regs.s[0])).toBe(7);
+      expect(core.regs.s[0]).toBe(7);
     });
 
     it('VCVT.S32.F32 s0, s0 converts a float to a signed int bit pattern, truncating toward zero', () => {
       const { chip, core } = setup();
-      core.regs.s[0] = -3.7;
+      setS(core, 0, -3.7);
       put32(chip, SRAM, 0xeebd, 0x0ac0); // vcvt.s32.f32 s0, s0
       core.PC = SRAM;
       core.executeInstruction();
-      expect(f32ToU32(core.regs.s[0]) | 0).toBe(-3);
+      expect(core.regs.s[0] | 0).toBe(-3);
     });
 
     it('VCVT.S32.F32 saturates and sets IOC on overflow instead of wrapping', () => {
       const { chip, core } = setup();
-      core.regs.s[0] = 1e20; // way out of int32 range
+      setS(core, 0, 1e20); // way out of int32 range
       put32(chip, SRAM, 0xeebd, 0x0ac0); // vcvt.s32.f32 s0, s0
       core.PC = SRAM;
       core.executeInstruction();
-      expect(f32ToU32(core.regs.s[0]) | 0).toBe(0x7fffffff);
+      expect(core.regs.s[0] | 0).toBe(0x7fffffff);
       expect(core.regs.fpscr & 0x1).not.toBe(0); // IOC set
     });
 
@@ -574,28 +599,28 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
       // vcvt.u32.f32 s15, s15 = 0xeefc 0x7ae7 — exercises the D-bit masking
       // above with an odd Sd/Sm (s15).
       const { chip, core } = setup();
-      core.regs.s[15] = 10.0;
+      setS(core, 15, 10.0);
       put32(chip, SRAM, 0xeefc, 0x7ae7);
       core.PC = SRAM;
       core.executeInstruction();
-      expect(f32ToU32(core.regs.s[15])).toBe(10);
+      expect(core.regs.s[15]).toBe(10);
     });
 
     it('VABS.F32 s15, s15 (odd Sd — same D-bit group-detection bug, non-VCVT op)', () => {
       // vabs.f32 s15, s15 = 0xeef0 0x7ae7 (verified against `arm-none-eabi-as`).
       const { chip, core } = setup();
-      core.regs.s[15] = -4.5;
+      setS(core, 15, -4.5);
       put32(chip, SRAM, 0xeef0, 0x7ae7);
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[15]).toBeCloseTo(4.5, 6);
+      expect(getS(core, 15)).toBeCloseTo(4.5, 6);
     });
 
     it('VCMP.F32 Sd, #0.0 compares against an immediate zero (opc3=5, not the register form)', () => {
       // vcmp.f32 s15, #0.0 = 0xeef5 0x7a40 — the immediate-zero form
       // (opc3=5), distinct from the register-register VCMP form (opc3=4).
       const { chip, core } = setup();
-      core.regs.s[15] = -2.5;
+      setS(core, 15, -2.5);
       put32(chip, SRAM, 0xeef5, 0x7a40);
       core.PC = SRAM;
       core.executeInstruction();
@@ -606,7 +631,7 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
 
     it('VCMP.F32 Sd, #0.0 with Sd=0.0 sets Z=1', () => {
       const { chip, core } = setup();
-      core.regs.s[0] = 0.0;
+      setS(core, 0, 0.0);
       put32(chip, SRAM, 0xeeb5, 0x0a40); // vcmp.f32 s0, #0.0
       core.PC = SRAM;
       core.executeInstruction();
@@ -619,12 +644,12 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
       // 0b1100), missing the whole three-register arithmetic dispatch
       // (VADD/VSUB/VMUL/VDIV) for any odd destination register.
       const { chip, core } = setup();
-      core.regs.s[16] = 10.0;
-      core.regs.s[14] = 4.0;
+      setS(core, 16, 10.0);
+      setS(core, 14, 4.0);
       put32(chip, SRAM, 0xeec8, 0x7a07);
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[15]).toBeCloseTo(2.5, 6);
+      expect(getS(core, 15)).toBeCloseTo(2.5, 6);
     });
   });
 
@@ -632,46 +657,46 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
     // All encodings verified against `arm-none-eabi-as -march=armv8-m.main+fp`.
     it('VFMA.F32 s0, s1, s2: Sd = Sd + Sn*Sm', () => {
       const { chip, core } = setup();
-      core.regs.s[0] = 1.0;
-      core.regs.s[1] = 3.0;
-      core.regs.s[2] = 4.0;
+      setS(core, 0, 1.0);
+      setS(core, 1, 3.0);
+      setS(core, 2, 4.0);
       put32(chip, SRAM, 0xeea0, 0x0a81); // vfma.f32 s0, s1, s2
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[0]).toBeCloseTo(1.0 + 3.0 * 4.0, 6);
+      expect(getS(core, 0)).toBeCloseTo(1.0 + 3.0 * 4.0, 6);
     });
 
     it('VFMS.F32 s0, s1, s2: Sd = Sd - Sn*Sm', () => {
       const { chip, core } = setup();
-      core.regs.s[0] = 20.0;
-      core.regs.s[1] = 3.0;
-      core.regs.s[2] = 4.0;
+      setS(core, 0, 20.0);
+      setS(core, 1, 3.0);
+      setS(core, 2, 4.0);
       put32(chip, SRAM, 0xeea0, 0x0ac1); // vfms.f32 s0, s1, s2
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[0]).toBeCloseTo(20.0 - 3.0 * 4.0, 6);
+      expect(getS(core, 0)).toBeCloseTo(20.0 - 3.0 * 4.0, 6);
     });
 
     it('VFNMA.F32 s0, s1, s2: Sd = -Sd - Sn*Sm', () => {
       const { chip, core } = setup();
-      core.regs.s[0] = 1.0;
-      core.regs.s[1] = 3.0;
-      core.regs.s[2] = 4.0;
+      setS(core, 0, 1.0);
+      setS(core, 1, 3.0);
+      setS(core, 2, 4.0);
       put32(chip, SRAM, 0xee90, 0x0ac1); // vfnma.f32 s0, s1, s2
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[0]).toBeCloseTo(-1.0 - 3.0 * 4.0, 6);
+      expect(getS(core, 0)).toBeCloseTo(-1.0 - 3.0 * 4.0, 6);
     });
 
     it('VFNMS.F32 s0, s1, s2: Sd = -Sd + Sn*Sm', () => {
       const { chip, core } = setup();
-      core.regs.s[0] = 1.0;
-      core.regs.s[1] = 3.0;
-      core.regs.s[2] = 4.0;
+      setS(core, 0, 1.0);
+      setS(core, 1, 3.0);
+      setS(core, 2, 4.0);
       put32(chip, SRAM, 0xee90, 0x0a81); // vfnms.f32 s0, s1, s2
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[0]).toBeCloseTo(-1.0 + 3.0 * 4.0, 6);
+      expect(getS(core, 0)).toBeCloseTo(-1.0 + 3.0 * 4.0, 6);
     });
 
     it('VFMS.F32 s14, s11, s15 (odd Sn/Sm, the exact instruction that crashed parsing a float literal)', () => {
@@ -679,25 +704,25 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
       // exercises the FMA family's own dispatch (VFMA/VFMS/VFNMA/VFNMS)
       // rather than the D-bit masking covered above.
       const { chip, core } = setup();
-      core.regs.s[14] = 20.0;
-      core.regs.s[11] = 3.0;
-      core.regs.s[15] = 4.0;
+      setS(core, 14, 20.0);
+      setS(core, 11, 3.0);
+      setS(core, 15, 4.0);
       put32(chip, SRAM, 0xeea5, 0x7ae7);
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[14]).toBeCloseTo(20.0 - 3.0 * 4.0, 6);
+      expect(getS(core, 14)).toBeCloseTo(20.0 - 3.0 * 4.0, 6);
     });
 
     it('VFMA.F32 with an odd Sd also dispatches correctly (D-bit masking applies here too)', () => {
       // vfma.f32 s15, s11, s10 = 0xeee5 0x7a85.
       const { chip, core } = setup();
-      core.regs.s[15] = 1.0;
-      core.regs.s[11] = 3.0;
-      core.regs.s[10] = 4.0;
+      setS(core, 15, 1.0);
+      setS(core, 11, 3.0);
+      setS(core, 10, 4.0);
       put32(chip, SRAM, 0xeee5, 0x7a85);
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[15]).toBeCloseTo(1.0 + 3.0 * 4.0, 6);
+      expect(getS(core, 15)).toBeCloseTo(1.0 + 3.0 * 4.0, 6);
     });
 
     it('fused multiply-add avoids intermediate rounding (single rounding step)', () => {
@@ -707,14 +732,14 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
       const { chip, core } = setup();
       const a = Math.fround(16777217 / 3); // an odd float32 mantissa pattern
       const b = Math.fround(3);
-      core.regs.s[0] = 0;
-      core.regs.s[1] = a;
-      core.regs.s[2] = b;
+      setS(core, 0, 0);
+      setS(core, 1, a);
+      setS(core, 2, b);
       put32(chip, SRAM, 0xeea0, 0x0a81); // vfma.f32 s0, s1, s2
       core.PC = SRAM;
       core.executeInstruction();
       // The fused result rounds (0 + a*b) once, from the exact double product.
-      expect(core.regs.s[0]).toBe(Math.fround(0 + a * b));
+      expect(getS(core, 0)).toBe(Math.fround(0 + a * b));
     });
   });
 
@@ -727,15 +752,15 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
       put32(chip, SRAM, 0xed90, 0x0b00); // vldr d0, [r0]
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.s[0]).toBeCloseTo(1.5, 6);
-      expect(core.regs.s[1]).toBeCloseTo(-2.5, 6);
+      expect(getS(core, 0)).toBeCloseTo(1.5, 6);
+      expect(getS(core, 1)).toBeCloseTo(-2.5, 6);
     });
 
     it('VSTR d1 stores both halves', () => {
       const { chip, core } = setup();
       core.regs.r[0] = SRAM + 0x40;
-      core.regs.s[2] = 4.0;
-      core.regs.s[3] = -0.5;
+      setS(core, 2, 4.0);
+      setS(core, 3, -0.5);
       put32(chip, SRAM, 0xed80, 0x1b01); // vstr d1, [r0, #4]
       core.PC = SRAM;
       core.executeInstruction();

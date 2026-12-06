@@ -14,10 +14,10 @@
 //    instructions on each core (RISC-V, Cortex-M33, Cortex-M0+) with boundary
 //    operands — the cases where a uint-vs-int mixup in the generated C silently
 //    changes the result (see the section comment near the end for details).
-//  - save states: stateF64Lo/Hi/From and stateF32ToBits/FromBits (hand-written
-//    bit-punning bodies again), the SaveStateStream primitives against a raw
-//    buffer, and whole-chip serialize/unserialize with USB, DMA, ADC and timer
-//    work in flight, on both core architectures.
+//  - save states: stateF64Lo/Hi/From (hand-written bit-punning bodies again), the
+//    SaveStateStream primitives against a raw buffer, and whole-chip
+//    serialize/unserialize with USB, DMA, ADC and timer work in flight, on both
+//    core architectures.
 //
 // Exits non-zero and prints a diagnostic on the first mismatch.
 #include "../build/transpile/rp2350js-c.h"
@@ -402,13 +402,11 @@ static void check_state_stream(void) {
   SaveStateStream_u32(out, (int32_t)0xdeadbeefu);
   SaveStateStream_i32(out, -12345);
   SaveStateStream_f64(out, 1.5e300);
-  const float floats[3] = {0.0f, -0.0f, 3.14159f};
-  SaveStateStream_f32array(out, (float*)floats, 3);
   const uint8_t bytes[5] = {1, 2, 3, 4, 5};
   SaveStateStream_u8array(out, (uint8_t*)bytes, 5);
   checkBool("stream stays ok in bounds", out->ok, true);
   const int32_t words = out->pos;
-  checkI32("stream word count", words, 1 + 1 + 2 + 3 + 2);
+  checkI32("stream word count", words, 1 + 1 + 2 + 2);
   checkU32("stream u8array zero-pads to a word",
            (uint32_t)buf[words * 4 - 1] << 16 | (uint32_t)buf[words * 4 - 2] << 8 | buf[words * 4 - 3], 0);
   SaveStateStream_skip(out, 1000);
@@ -419,10 +417,6 @@ static void check_state_stream(void) {
   checkU32("stream u32 round trip", (uint32_t)SaveStateStream_u32(in, 0), 0xdeadbeefu);
   checkI32("stream i32 round trip", SaveStateStream_i32(in, 0), -12345);
   checkF64("stream f64 round trip", SaveStateStream_f64(in, 0.0), 1.5e300);
-  float back[3] = {1.0f, 1.0f, 1.0f};
-  SaveStateStream_f32array(in, back, 3);
-  checkU32("stream f32array keeps the bits of -0.0", (uint32_t)floatToBits(back[1]), 0x80000000u);
-  checkF32("stream f32array round trip", back[2], 3.14159f);
   uint8_t backBytes[5] = {0};
   SaveStateStream_u8array(in, backBytes, 5);
   checkBool("stream u8array round trip", memcmp(backBytes, bytes, 5) == 0, true);
@@ -933,15 +927,13 @@ int main(void) {
   checkU32("f64ToU32Sat(42.9)", (uint32_t)f64ToU32Sat(42.9), 42u);
   checkU32("f64ToU32Sat(5000000000.5)", (uint32_t)f64ToU32Sat(5000000000.5), 0xffffffffu);
 
-  // stateF64Lo/Hi/From and stateF32ToBits/FromBits: the save-state stream's own
+  // stateF64Lo/Hi/From: the save-state stream's own
   // bit-reinterpretation bodies. 0.1 has no finite binary representation, so a
   // numeric conversion would not round-trip its bits (0x3FB999999999999A).
   checkU32("stateF64Lo(0.1)", (uint32_t)stateF64Lo(0.1), 0x9999999Au);
   checkU32("stateF64Hi(0.1)", (uint32_t)stateF64Hi(0.1), 0x3FB99999u);
   checkF64("stateF64From(lo, hi) of 0.1", stateF64From((int32_t)0x9999999Au, (int32_t)0x3FB99999u), 0.1);
   checkU32("stateF64Hi(-0.0)", (uint32_t)stateF64Hi(-0.0), 0x80000000u);
-  checkU32("stateF32ToBits(3.14159f)", (uint32_t)stateF32ToBits(3.14159f), 0x40490FD0u);
-  checkF32("stateF32FromBits(0x40490FD0)", stateF32FromBits((int32_t)0x40490FD0u), 3.14159f);
 
   // ─── checkTraceMagic (RISC-V) ──────────────────────────────────────────
   // The `j` over the marker is 4 bytes, so the marker sits at the link address

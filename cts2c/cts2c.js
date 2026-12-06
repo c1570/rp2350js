@@ -2369,8 +2369,6 @@ function emitImpl(node, out) {
           'stateF64Lo',
           'stateF64Hi',
           'stateF64From',
-          'stateF32ToBits',
-          'stateF32FromBits',
         ].includes(name)
       ) {
         const fn = freeFunctions.get(name);
@@ -2411,12 +2409,6 @@ function emitImpl(node, out) {
             );
             out.push(`  double __pun_d; memcpy(&__pun_d, &__pun_bits, sizeof(__pun_d));`);
             out.push(`  return __pun_d;`);
-          } else if (name === 'stateF32ToBits') {
-            out.push(`  uint32_t __pun_bits; memcpy(&__pun_bits, &${p[0]}, sizeof(__pun_bits));`);
-            out.push(`  return (int32_t)__pun_bits;`);
-          } else if (name === 'stateF32FromBits') {
-            out.push(`  float __pun_f; memcpy(&__pun_f, &${p[0]}, sizeof(__pun_f));`);
-            out.push(`  return __pun_f;`);
           }
           out.push('}');
           out.push('');

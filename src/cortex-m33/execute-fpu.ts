@@ -19,9 +19,10 @@ function getSm(hw0: number, hw1: number): number {
   return ((hw1 & 0xf) << 1) | ((hw1 >>> 5) & 1);
 }
 
-// Reinterprets an f32 as its raw uint32 bits (and back) via a shared backing buffer —
-// every VMOV/VLDR/VSTR/VCVT below needs this. Module-scope: cts2c replaces
-// floatToBits/bitsToFloat with hand-written C bodies, so this only runs under Node and
+// regs.s holds raw register bits, as on hardware: moves, loads, stores and VCVT integer
+// operands copy them untouched, and only floating-point arithmetic converts at the edge.
+// floatToBits/bitsToFloat reinterpret through a shared backing buffer. Module-scope:
+// cts2c replaces them with hand-written C bodies, so this only runs under Node and
 // needs no per-instance state.
 const f32BitsScratch = new Float32Array(1);
 const u32BitsScratch = new Uint32Array(f32BitsScratch.buffer);
@@ -58,8 +59,8 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
     const sd = getSd(hw0, hw1);
     const sn = getSn(hw0, hw1);
     const sm = getSm(hw0, hw1);
-    const a = regs.s[sn];
-    const b = regs.s[sm];
+    const a = bitsToFloat(regs.s[sn]);
+    const b = bitsToFloat(regs.s[sm]);
     let result: Float32;
     if (opc1 === 0x3) {
       // VADD (hw1[6]=0) or VSUB (hw1[6]=1).
@@ -82,7 +83,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
       result = core.fpResultScratch.value;
       fpscr = core.fpResultScratch.fpscr;
     }
-    regs.s[sd] = Math.fround(result);
+    regs.s[sd] = floatToBits(result);
     regs.fpscr = fpscr;
     return 1;
   }
@@ -106,14 +107,14 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
     const negateProduct = (hw1 & 0x40) !== 0; // VFMS/VFNMA (hw1[6]=1 in both families)
     fpu.f32fma(
       fpscr,
-      regs.s[sd],
-      regs.s[sn],
-      regs.s[sm],
+      bitsToFloat(regs.s[sd]),
+      bitsToFloat(regs.s[sn]),
+      bitsToFloat(regs.s[sm]),
       negateAddend,
       negateProduct,
       core.fpResultScratch
     );
-    regs.s[sd] = core.fpResultScratch.value;
+    regs.s[sd] = floatToBits(core.fpResultScratch.value);
     regs.fpscr = core.fpResultScratch.fpscr;
     return 1;
   }
@@ -140,45 +141,38 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
       const repB = b ? 0x1f : 0;
       const payload = imm8 & 0x3f;
       const bits = ((sign << 31) | (notB << 30) | (repB << 25) | (payload << 19)) >>> 0;
-      regs.s[sd] = bitsToFloat(bits);
+      regs.s[sd] = bits;
       return 1;
     }
 
     // Unary/misc: opcode = (hw0[3:0], hw1[7]).
     const opc3 = hw0 & 0xf;
     const nBit = (hw1 >>> 7) & 1;
-    let result: Float32;
     if (opc3 === 0 && nBit === 1) {
-      result = Math.fround(Math.abs(regs.s[sm]));
-      regs.s[sd] = result;
+      // VABS and VNEG only touch the sign bit, NaN payloads included.
+      regs.s[sd] = regs.s[sm] & 0x7fffffff;
     } else if (opc3 === 1 && nBit === 1) {
-      fpu.f32sqrt(fpscr, regs.s[sm], core.fpResultScratch);
-      result = core.fpResultScratch.value;
+      fpu.f32sqrt(fpscr, bitsToFloat(regs.s[sm]), core.fpResultScratch);
       fpscr = core.fpResultScratch.fpscr;
-      regs.s[sd] = result;
+      regs.s[sd] = floatToBits(core.fpResultScratch.value);
     } else if (opc3 === 1 && nBit === 0) {
-      result = Math.fround(-regs.s[sm]);
-      regs.s[sd] = result;
+      regs.s[sd] = (regs.s[sm] ^ 0x80000000) >>> 0;
     } else if (opc3 === 4 || opc3 === 5) {
       // VCMP.F32 Sd, Sm (opc3=4) or VCMP.F32 Sd, #0.0 (opc3=5, Sm field
       // unused/must be 0). hw1[7] additionally distinguishes VCMP from the
       // signaling-NaN VCMPE form in both cases; not modeled — same
       // simplification the existing register-register VCMP already made
       // (f32cmp treats every NaN as invalid regardless of E).
-      const operand2: Float32 = opc3 === 5 ? 0 : regs.s[sm];
-      fpscr = fpu.f32cmp(fpscr, regs.s[sd], operand2);
+      const operand2: Float32 = opc3 === 5 ? 0 : bitsToFloat(regs.s[sm]);
+      fpscr = fpu.f32cmp(fpscr, bitsToFloat(regs.s[sd]), operand2);
     } else if (opc3 === 0 && nBit === 0) {
       regs.s[sd] = regs.s[sm];
     } else if (opc3 === 0x8) {
-      // VCVT.F32.{U32,S32} Sd, Sm — int-to-float. `regs.s[sm]` holds the
-      // source as a bit-reinterpreted integer (however it got there, e.g. a
-      // preceding `VMOV Sm, Rt`), not a real float value, so reinterpret its
-      // bits as an integer before converting — Math.fround(regs.s[sm]) would
-      // wrongly treat the bit pattern as if it were already a float.
+      // VCVT.F32.{U32,S32} Sd, Sm — int-to-float; Sm holds the integer's bits.
       // hw1[7]: 1 = signed (S32), 0 = unsigned (U32).
       const signed = (hw1 >>> 7) & 1;
-      const bits = floatToBits(regs.s[sm]);
-      regs.s[sd] = Math.fround(signed ? bits | 0 : bits >>> 0);
+      const bits = regs.s[sm];
+      regs.s[sd] = floatToBits(Math.fround(signed ? bits | 0 : bits >>> 0));
     } else if ((opc3 === 0xa || opc3 === 0xb) && coproc === 10) {
       // VCVT.F32.{S16,U16,S32,U32} Sdm, Sdm, #fbits (Armv8-M C2.4.324).
       // hw0[0] is U (0 signed, 1 unsigned); hw1[7] is sx (0 16-bit,
@@ -189,9 +183,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
       const esc = 2 * (hw1 & 0xf) + ((hw1 >>> 5) & 1);
       const fbits = width - esc;
       if (fbits < 0) return -1;
-      // An integer operand is an arbitrary bit pattern, including patterns
-      // that look like NaNs if read as floats. Read the aliased raw register.
-      const bits: Uint32 = regs.sRaw[sd];
+      const bits: Uint32 = regs.s[sd];
       // Use explicit binary64 intermediates so the TypeScript-to-C build
       // preserves unsigned 32-bit values and fractional scaling as well.
       let intVal: Float64 = width === 32 ? bits : bits & 0xffff;
@@ -202,7 +194,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
       // The conversion always rounds to nearest, independently of FPSCR.RMode.
       const exact: Float64 = intVal / Math.pow(2, fbits);
       const rounded: Float32 = Math.fround(exact);
-      regs.s[sd] = rounded;
+      regs.s[sd] = floatToBits(rounded);
       if (rounded !== exact) fpscr |= fpu.FPSCR_IXC;
     } else if (opc3 === 0xc || opc3 === 0xd) {
       // VCVT.{U32,S32}.F32 Sd, Sm — float-to-int, round-toward-zero form
@@ -213,7 +205,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
       // Per ARM FPToFixed: NaN converts to 0 (+IOC); out-of-range saturates
       // to the destination type's min/max (+IOC).
       const signed = opc3 === 0xd;
-      const src = regs.s[sm];
+      const src = bitsToFloat(regs.s[sm]);
       let intVal: number;
       if (Number.isNaN(src)) {
         intVal = 0;
@@ -232,10 +224,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
           intVal = truncated;
         }
       }
-      // Sd stores the integer result bit-reinterpreted as a float, matching
-      // the same convention `regs.s[]` already uses elsewhere in this file
-      // (e.g. VMOV Sn,Rt) — a later `VMOV Rt, Sd` reads it back out.
-      regs.s[sd] = bitsToFloat(intVal >>> 0);
+      regs.s[sd] = intVal >>> 0;
     } else {
       return -1;
     }
@@ -255,12 +244,12 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
     const sm = sn + 1;
     if (isLoad) {
       // MRRC: FP → ARM
-      regs.r[rt] = floatToBits(regs.s[sn]);
-      regs.r[rt2] = floatToBits(regs.s[sm]);
+      regs.r[rt] = regs.s[sn];
+      regs.r[rt2] = regs.s[sm];
     } else {
       // MCRR: ARM → FP
-      regs.s[sn] = bitsToFloat(regs.r[rt] >>> 0);
-      regs.s[sm] = bitsToFloat(regs.r[rt2] >>> 0);
+      regs.s[sn] = regs.r[rt] >>> 0;
+      regs.s[sm] = regs.r[rt2] >>> 0;
     }
     return 1;
   }
@@ -291,9 +280,9 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
     // VMOV Sn, Rt (L=0) / VMOV Rt, Sn (L=1). Sn is independent of Rt.
     const sn = getSn(hw0, hw1);
     if (l === 0) {
-      regs.s[sn] = bitsToFloat(regs.r[rt]);
+      regs.s[sn] = regs.r[rt];
     } else {
-      regs.r[rt] = floatToBits(regs.s[sn]);
+      regs.r[rt] = regs.s[sn];
     }
     return 1;
   }
@@ -314,14 +303,14 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
     const base = rn === 15 ? (regs.pc & ~0x3) >>> 0 : regs.r[rn];
     const addr = (u ? base + offset : base - offset) >>> 0;
     if (isLoad) {
-      regs.s[sd] = bitsToFloat(core.chip.readUint32(addr));
+      regs.s[sd] = core.chip.readUint32(addr);
       if (coproc === 11) {
-        regs.s[sd + 1] = bitsToFloat(core.chip.readUint32((addr + 4) >>> 0));
+        regs.s[sd + 1] = core.chip.readUint32((addr + 4) >>> 0);
       }
     } else {
-      core.chip.writeUint32(addr, floatToBits(regs.s[sd]));
+      core.chip.writeUint32(addr, regs.s[sd]);
       if (coproc === 11) {
-        core.chip.writeUint32((addr + 4) >>> 0, floatToBits(regs.s[sd + 1]));
+        core.chip.writeUint32((addr + 4) >>> 0, regs.s[sd + 1]);
       }
     }
     return 2;
@@ -348,9 +337,9 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
     let addr = u ? regs.r[rn] >>> 0 : (regs.r[rn] - count * 4) >>> 0;
     for (let i = 0; i < count; i++) {
       if (isLoad) {
-        regs.s[sd + i] = bitsToFloat(core.chip.readUint32(addr));
+        regs.s[sd + i] = core.chip.readUint32(addr);
       } else {
-        core.chip.writeUint32(addr, floatToBits(regs.s[sd + i]));
+        core.chip.writeUint32(addr, regs.s[sd + i]);
       }
       addr = (addr + 4) >>> 0;
     }
@@ -366,7 +355,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
     const imm8 = hw1 & 0xff;
     let addr = (regs.sp - imm8 * 4) >>> 0;
     for (let i = 0; i < imm8; i++) {
-      core.chip.writeUint32(addr, floatToBits(regs.s[sd + i]));
+      core.chip.writeUint32(addr, regs.s[sd + i]);
       addr = (addr + 4) >>> 0;
     }
     regs.sp = (regs.sp - imm8 * 4) >>> 0;
@@ -377,7 +366,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
     const imm8 = hw1 & 0xff;
     let addr = regs.sp;
     for (let i = 0; i < imm8; i++) {
-      regs.s[sd + i] = bitsToFloat(core.chip.readUint32(addr));
+      regs.s[sd + i] = core.chip.readUint32(addr);
       addr = (addr + 4) >>> 0;
     }
     regs.sp = (regs.sp + imm8 * 4) >>> 0;

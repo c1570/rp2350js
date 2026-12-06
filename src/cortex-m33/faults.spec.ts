@@ -75,7 +75,7 @@ describe('Cortex-M33 FP lazy stacking', () => {
     chip.writeUint32(0xe000e100, 1 << 0); // enable
     chip.writeUint32(0xe000e200, 1 << 0); // pend
     core.regs.control |= 1 << 2; // FPCA
-    core.regs.s[0] = 3.14;
+    core.regs.s[0] = 0x4048f5c3; // 3.14f
     core.regs.fpscr = 0x00080000;
     core.regs.sp = SRAM + 0x1000;
     core.regs.msp = SRAM + 0x1000;
@@ -85,7 +85,7 @@ describe('Cortex-M33 FP lazy stacking', () => {
     core.executeInstruction();
     expect(core.regs.lr & 0x10).toBe(0); // FType=0
     const s0 = chip.readUint32(SRAM + 0x0f98 + 0x20);
-    expect(s0).not.toBe(0);
+    expect(s0).toBe(0x4048f5c3);
     expect(core.regs.control & (1 << 2)).toBe(0);
   });
 
@@ -115,7 +115,7 @@ describe('Cortex-M33 FP lazy stacking', () => {
     chip.writeUint32(0xe000e100, 1 << 0); // enable
     chip.writeUint32(0xe000e200, 1 << 0); // pend
     core.regs.control |= 1 << 2;
-    core.regs.s[0] = 1.0;
+    core.regs.s[0] = 0x3f800000; // 1.0f
     core.regs.fpscr = 0x1000000;
     core.regs.sp = SRAM + 0x1000;
     core.regs.msp = SRAM + 0x1000;
@@ -126,7 +126,7 @@ describe('Cortex-M33 FP lazy stacking', () => {
     const fpcar = chip.readUint32(0xe000ef38);
     expect(chip.readUint32(fpcar)).toBe(0); // before flush
     core.flushLazyFp();
-    expect(chip.readUint32(fpcar)).not.toBe(0); // after flush
+    expect(chip.readUint32(fpcar)).toBe(0x3f800000); // after flush
     expect(chip.readUint32(0xe000ef34) & 1).toBe(0); // LSPACT cleared
   });
 });

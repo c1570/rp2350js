@@ -222,20 +222,6 @@ describe('SaveStateStream', () => {
     expect(tooLongBytes.ok).toBe(false);
   });
 
-  it('round-trips single-precision values as their raw bits', () => {
-    // Signed zero, both infinities, a NaN, the smallest subnormal and the largest finite.
-    const bits = new Uint32Array([
-      0, 0x80000000, 0x7f800000, 0xff800000, 0x7fc00000, 0x00000001, 0x7f7fffff, 0x40490fdb,
-    ]);
-    const data = new Uint8Array(64);
-    const out = new SaveStateStream(true, false).attach(data, data.length);
-    out.f32array(new Float32Array(bits.buffer), 8);
-    const copy = new Float32Array(8);
-    const input = new SaveStateStream(false, false).attach(data, data.length);
-    input.f32array(copy, 8);
-    expect(Array.from(new Uint32Array(copy.buffer))).toEqual(Array.from(bits));
-  });
-
   it('skip() reserves room when measuring and respects the buffer otherwise', () => {
     const measure = new SaveStateStream(true, true);
     measure.u32(1);

@@ -51,10 +51,12 @@ export class M33Registers {
   basepri_ns = 0;
   faultmask_ns = 0;
   control_ns = 0;
-  /** FPU single-precision registers S0-S31 (when CP10/11 enabled). */
-  readonly s = new Float32Array(32);
-  /** Raw integer view of the same registers; preserves all bit patterns. */
-  readonly sRaw = new Uint32Array(this.s.buffer);
+  /**
+   * FPU registers S0-S31 (when CP10/11 enabled) as raw 32-bit patterns. They hold
+   * integers as often as floats, and keeping bits makes every pattern (signalling-NaN
+   * look-alikes included) survive moves, loads, stores and exception stacking.
+   */
+  readonly s = new Uint32Array(32);
   /** FP status/control register. */
   fpscr = 0;
 
@@ -82,7 +84,7 @@ export class M33Registers {
     this.basepri_ns = s.i32(this.basepri_ns);
     this.faultmask_ns = s.i32(this.faultmask_ns);
     this.control_ns = s.i32(this.control_ns);
-    s.f32array(this.s, 32);
+    s.u32array(this.s, 32);
     this.fpscr = s.i32(this.fpscr);
   }
 

@@ -38,11 +38,8 @@ const HEADER_TOTAL_WORDS = 5;
 export const SAVE_STATE_HEADER_WORDS = 8;
 
 // Reinterprets a Float64 as its two uint32 halves (and back) via a shared backing
-// buffer, and a Float32 as its raw bits. Module-scope: cts2c replaces these functions
-// with memcpy-based C bodies (see cts2c.js), so they only run under Node and need no
-// per-instance state.
-const f32Scratch = new Float32Array(1);
-const f32BitsScratch = new Uint32Array(f32Scratch.buffer);
+// buffer. Module-scope: cts2c replaces these functions with memcpy-based C bodies (see
+// cts2c.js), so they only run under Node and need no per-instance state.
 const f64Scratch = new Float64Array(1);
 const u32Scratch = new Uint32Array(f64Scratch.buffer);
 
@@ -60,16 +57,6 @@ export function stateF64From(lo: number, hi: number): Float64 {
   u32Scratch[0] = lo;
   u32Scratch[1] = hi;
   return f64Scratch[0];
-}
-
-export function stateF32ToBits(v: Float32): number {
-  f32Scratch[0] = v;
-  return f32BitsScratch[0];
-}
-
-export function stateF32FromBits(bits: number): Float32 {
-  f32BitsScratch[0] = bits;
-  return f32Scratch[0];
 }
 
 /**
@@ -215,13 +202,6 @@ export class SaveStateStream {
       for (let i = 0; i < len; i++) {
         a[i] = words[p + i] | 0;
       }
-    }
-  }
-
-  // Raw bits, not numeric values: only the bits are exact for a Float32Array.
-  f32array(a: Float32Array, len: number) {
-    for (let i = 0; i < len; i++) {
-      a[i] = stateF32FromBits(this.u32(stateF32ToBits(a[i])));
     }
   }
 

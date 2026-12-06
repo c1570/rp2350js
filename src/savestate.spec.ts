@@ -192,7 +192,7 @@ function digest(chip: TestChip) {
     // S registers by raw bits: NaNs and signed zeros do not survive JSON.
     coreState = [chip.armCore0, chip.armCore1].map((core) => [
       core.regs.r,
-      new Uint32Array(core.regs.s.buffer, core.regs.s.byteOffset, 32),
+      core.regs.s,
       // As 32-bit patterns: a restore hands plain number fields back in their int32
       // form, which is the same register.
       core.regs.xpsr >>> 0,
@@ -830,19 +830,20 @@ describe('ARM core state', () => {
   });
 
   it('saves the single-precision registers as their exact bits', () => {
-    // Signed zero, ±Infinity, a NaN, the smallest subnormal and the largest finite.
+    // Signed zero, ±Infinity, a quiet and a signalling NaN, the smallest subnormal,
+    // the largest finite and pi.
     const bits = new Uint32Array([
-      0, 0x80000000, 0x7f800000, 0xff800000, 0x7fc00000, 0x00000001, 0x7f7fffff, 0x40490fdb,
+      0, 0x80000000, 0x7f800000, 0xff800000, 0x7fc00000, 0x7f800001, 0x00000001, 0x7f7fffff,
+      0x40490fdb,
     ]);
     const chip = newChip(armBlink);
-    chip.armCore0.regs.s.set(new Float32Array(bits.buffer));
+    chip.armCore0.regs.s.set(bits);
     const data = stateBuffer(chip);
     expect(chip.serialize(data, data.length)).toBe(true);
 
     const fresh = newChip(armBlink);
     expect(fresh.unserialize(data, data.length)).toBe(true);
-    const restored = new Uint32Array(fresh.armCore0.regs.s.buffer);
-    expect(Array.from(restored.slice(0, 8))).toEqual(Array.from(bits));
+    expect(Array.from(fresh.armCore0.regs.s.slice(0, bits.length))).toEqual(Array.from(bits));
   });
 });
 
