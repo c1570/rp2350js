@@ -102,6 +102,18 @@ describeParity('cts2c Node-vs-C parity (blink_simple, 5M cycles)', () => {
   );
 
   test(
+    'RISC-V flash_test matches Node, with a save state taken mid-way through its cycles',
+    () => {
+      // flash_test erases/programs flash through the QMI model (and re-runs boot2 after
+      // every operation); the full state at the snapshot includes the flash image.
+      const out = runParity('demo/riscv_flash/flash_test.hex', 'riscv', true, RESTORE_AT);
+      expect(out).toMatch(PASS_TRACE);
+      expect(out).toMatch(PASS_SAVE_RESTORE);
+    },
+    RUN_TIMEOUT_MS
+  );
+
+  test(
     'ARM save state is the same bytes on Node and C, and replays',
     () => {
       const out = runParity('demo/m33_blink/blink_simple.hex', 'arm', true, RESTORE_AT);

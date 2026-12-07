@@ -1,5 +1,5 @@
 
-/home/malte/project/private/pico-examples/blink_simple/blink_simple/blink_simple.elf:     file format elf32-littleriscv
+blink_simple.elf:     file format elf32-littleriscv
 
 Sections:
 Idx Name          Size      VMA       LMA       File off  Algn
@@ -52,7 +52,7 @@ Idx Name          Size      VMA       LMA       File off  Algn
  23 .debug_frame  000022c0  00000000  00000000  00055bb8  2**2
                   CONTENTS, READONLY, DEBUGGING, OCTETS
 
-/home/malte/project/private/pico-examples/blink_simple/blink_simple/blink_simple.elf:     file format elf32-littleriscv
+blink_simple.elf:     file format elf32-littleriscv
 
 
 Disassembly of section .text:

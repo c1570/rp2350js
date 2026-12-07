@@ -28,7 +28,10 @@ export class RP2350PADS<ChipType extends IRPChip = IRPChip>
   getPinFromOffset(offset: number): GPIOPin {
     const gpioIndex = (offset - this.firstPadRegister) >>> 2;
     if (this.bank === 'qspi') {
-      return this.rpchip.qspi[gpioIndex];
+      // Pad registers run SCLK, SD0-SD3, SS; rpchip.qspi is ordered SCLK, SS, SD0-SD3
+      // (the IO_QSPI order).
+      const qspiIndex = gpioIndex === 0 ? 0 : gpioIndex === 5 ? 1 : gpioIndex + 1;
+      return this.rpchip.qspi[qspiIndex];
     } else {
       return this.rpchip.gpio[gpioIndex];
     }

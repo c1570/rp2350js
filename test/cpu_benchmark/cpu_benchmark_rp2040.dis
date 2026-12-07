@@ -1,5 +1,5 @@
 
-/home/amp/rp2040js/test/cpu_benchmark/build/cpu_benchmark.elf:     file format elf32-littlearm
+cpu_benchmark.elf:     file format elf32-littlearm
 
 Sections:
 Idx Name          Size      VMA       LMA       File off  Algn
@@ -66,7 +66,7 @@ Idx Name          Size      VMA       LMA       File off  Algn
  30 .debug_line_str 000002c6  00000000  00000000  0004d288  2**0
                   CONTENTS, READONLY, DEBUGGING, OCTETS
 
-/home/amp/rp2040js/test/cpu_benchmark/build/cpu_benchmark.elf:     file format elf32-littlearm
+cpu_benchmark.elf:     file format elf32-littlearm
 
 
 Disassembly of section .boot2:

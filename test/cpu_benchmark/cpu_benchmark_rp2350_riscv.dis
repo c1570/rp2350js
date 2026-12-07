@@ -1,5 +1,5 @@
 
-/home/amp/rp2040js/test/cpu_benchmark/build-rp2350-riscv/cpu_benchmark.elf:     file format elf32-littleriscv
+cpu_benchmark.elf:     file format elf32-littleriscv
 
 Sections:
 Idx Name          Size      VMA       LMA       File off  Algn
@@ -68,7 +68,7 @@ Idx Name          Size      VMA       LMA       File off  Algn
  31 .debug_frame  000023f4  00000000  00000000  00069004  2**2
                   CONTENTS, READONLY, DEBUGGING, OCTETS
 
-/home/amp/rp2040js/test/cpu_benchmark/build-rp2350-riscv/cpu_benchmark.elf:     file format elf32-littleriscv
+cpu_benchmark.elf:     file format elf32-littleriscv
 
 
 Disassembly of section .text:

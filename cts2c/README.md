@@ -39,6 +39,7 @@ generated emulator: UART output, GPIO listeners, stepping.
     # more thorough check, takes minutes
     npx tsx cts2c/cts2c-ensure-parity.ts demo/riscv_blink/blink_simple.hex 400000000 riscv
     npx tsx cts2c/cts2c-ensure-parity.ts demo/riscv_pio_blink/pio_blink.hex 400000000 riscv
+    npx tsx cts2c/cts2c-ensure-parity.ts demo/riscv_flash/flash_test.hex 400000000 riscv
     npx tsx cts2c/cts2c-ensure-parity.ts demo/m33_blink/blink_simple.hex 400000000 arm
     npx tsx cts2c/cts2c-ensure-parity.ts demo/hello_serial_rp2040/hello_serial.hex 400000000 rp2040
 

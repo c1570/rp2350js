@@ -1,5 +1,5 @@
 
-/home/malte/project/pico-examples/build/hello_world/serial/hello_serial.elf:     file format elf32-littlearm
+hello_serial.elf:     file format elf32-littlearm
 
 Sections:
 Idx Name          Size      VMA       LMA       File off  Algn
@@ -66,7 +66,7 @@ Idx Name          Size      VMA       LMA       File off  Algn
  30 .debug_line_str 000003e2  00000000  00000000  00057b54  2**0
                   CONTENTS, READONLY, DEBUGGING, OCTETS
 
-/home/malte/project/pico-examples/build/hello_world/serial/hello_serial.elf:     file format elf32-littlearm
+hello_serial.elf:     file format elf32-littlearm
 
 
 Disassembly of section .boot2:

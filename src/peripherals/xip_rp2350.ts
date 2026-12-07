@@ -22,6 +22,7 @@ const QMI_NO_COMMAND = -1;
 enum QmiReadKind {
   None,
   Status,
+  Status2,
   ReadId,
 }
 
@@ -90,6 +91,17 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
   private readAddr = 0;
   private dummySkip = 0;
   private wel = false;
+  /** Status register 1 bits 7:2 (block protect etc.); WIP and WEL are not stored here. */
+  private sr1 = 0;
+  /** Status register 2 (bit 1 = QE). Non-volatile on the chip, so a chip reset keeps it.
+   * Starts at 0 like a factory W25Q, so the first boot2 run takes its SR-write path. */
+  private sr2 = 0;
+  /** Data bytes of the WRITE STATUS (01h / 31h) command in flight. */
+  private statusWriteBytes = new Uint8Array(2);
+  private statusWriteCount = 0;
+  /** An AUTO_CS0N frame is open: CS0 asserted by the pushes since the CPU last saw
+   * the drained FIFO (the same model as AUTO_CS1N for PSRAM). */
+  private flashAutoFrameOpen = false;
   private rxFifo = new Uint8Array(32);
   private rxFifoHead = 0;
   private rxFifoCount = 0;
@@ -101,6 +113,10 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
       // Seeing the TX FIFO drained is what makes AUTO_CS1N drop chip-select.
       if (!this.cs1Explicit()) {
         this.psramFrameOpen = false;
+      }
+      if (this.flashAutoFrameOpen) {
+        this.flashAutoFrameOpen = false;
+        this.endTransaction();
       }
       const rxEmpty = this.rxFifoCount === 0;
       return (
@@ -137,6 +153,10 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
         this.psramFrameOpen = false;
       }
       this.cs1WasExplicit = explicit;
+      if (this.flashAutoFrameOpen && !this.cs0Auto()) {
+        this.flashAutoFrameOpen = false;
+        this.endTransaction();
+      }
       this.syncCs();
       return;
     }
@@ -189,6 +209,20 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
         this.rpchip.flash[at] &= this.progBytes[i];
       }
       this.invalidateFlash(pageBase, 0x100);
+      this.wel = false;
+    } else if ((this.cmd === 0x01 || this.cmd === 0x31) && this.statusWriteCount > 0) {
+      // WRITE STATUS completes at CS deassert, and only with WEL set
+      if (this.wel) {
+        if (this.cmd === 0x01) {
+          this.sr1 = this.statusWriteBytes[0] & 0xfc;
+          if (this.statusWriteCount > 1) {
+            this.sr2 = this.statusWriteBytes[1];
+          }
+        } else {
+          this.sr2 = this.statusWriteBytes[0];
+        }
+        this.wel = false;
+      }
     }
     this.cmd = QMI_NO_COMMAND;
     this.readKind = QmiReadKind.None;
@@ -203,7 +237,13 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
 
   private statusByte() {
     // WIP=0 (synchronous), WEL tracked.
-    return this.wel ? 0x02 : 0x00;
+    return this.sr1 | (this.wel ? 0x02 : 0x00);
+  }
+
+  /** CS0 asserted automatically around TX pushes (AUTO_CS0N without ASSERT_CS0N). */
+  private cs0Auto(): boolean {
+    const csr = this.directCsr;
+    return this.directCsrEn && (csr & 0x40) !== 0 && (csr & 0x04) === 0;
   }
 
   /** CS1 held by ASSERT_CS1N. The flash path is bitbanged by the bootrom, so CS1 is
@@ -264,6 +304,9 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
       return;
     }
     this.psramFrameOpen = false;
+    if (this.cs0Auto()) {
+      this.flashAutoFrameOpen = true;
+    }
     // NOTE: bytes are parsed as a continuous stream regardless of
     // chip-select. The bootrom frames groups with CS edges (which reset the
     // parser via begin/endTransaction) but clocks command bytes outside of
@@ -286,6 +329,14 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
           break;
         case 0x05: // RDSR
           this.readKind = QmiReadKind.Status;
+          break;
+        case 0x35: // RDSR2
+          this.readKind = QmiReadKind.Status2;
+          break;
+        case 0x01: // WRITE STATUS (SR1, optionally SR2)
+        case 0x31: // WRITE STATUS 2
+          this.statusWriteCount = 0;
+          this.readKind = QmiReadKind.None;
           break;
         case 0x9f: // RDID (W25Q128 JEDEC ID: EF 40 18, repeating)
           this.readKind = QmiReadKind.ReadId;
@@ -318,6 +369,22 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
       }
       return;
     }
+    if (this.readKind === QmiReadKind.Status2) {
+      if (!nopush) {
+        this.pushRx(this.sr2);
+      }
+      return;
+    }
+    if (this.cmd === 0x01 || this.cmd === 0x31) {
+      const maxBytes = this.cmd === 0x01 ? 2 : 1;
+      if (this.statusWriteCount < maxBytes) {
+        this.statusWriteBytes[this.statusWriteCount++] = byte;
+      }
+      if (!nopush) {
+        this.pushRx(0xff);
+      }
+      return;
+    }
     if (this.readKind === QmiReadKind.ReadId) {
       // W25Q128 JEDEC ID, repeating. Index advances on every clock (pushed
       // or not) so NOPUSH clocks stay in step, mirroring the READ path.
@@ -334,8 +401,14 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
         if (this.addrBytesCount === 3) {
           this.readAddr = (this.addrBytes[0] << 16) | (this.addrBytes[1] << 8) | this.addrBytes[2];
         }
+        if (!nopush) {
+          this.pushRx(0xff); // address clocks still shift in a (meaningless) RX byte
+        }
       } else if (this.dummySkip > 0) {
         this.dummySkip--;
+        if (!nopush) {
+          this.pushRx(0xff);
+        }
       } else if (!nopush) {
         this.pushRx(this.rpchip.flash[this.readAddr]);
         this.readAddr = (this.readAddr + 1) & 0xffffff;
@@ -356,6 +429,7 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
               this.rpchip.flash[i] = 0xff;
             }
             this.invalidateFlash(base, 0x1000);
+            this.wel = false;
             this.cmd = QMI_NO_COMMAND;
           }
         }
@@ -370,6 +444,7 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
         this.progBytes[this.progBytesCount++] = byte;
         if (this.progBytesCount >= 256) {
           this.invalidateFlash(pageBase, 0x100);
+          this.wel = false;
           this.cmd = QMI_NO_COMMAND;
         }
       }
@@ -398,6 +473,11 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
     this.readAddr = s.i32(this.readAddr);
     this.dummySkip = s.i32(this.dummySkip);
     this.wel = s.bool(this.wel);
+    this.sr1 = s.i32(this.sr1);
+    this.sr2 = s.i32(this.sr2);
+    s.u8array(this.statusWriteBytes, 2);
+    this.statusWriteCount = s.i32(this.statusWriteCount);
+    this.flashAutoFrameOpen = s.bool(this.flashAutoFrameOpen);
     s.u8array(this.rxFifo, 32);
     this.rxFifoHead = s.i32(this.rxFifoHead);
     this.rxFifoCount = s.i32(this.rxFifoCount);

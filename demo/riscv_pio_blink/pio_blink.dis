@@ -1,5 +1,5 @@
 
-/home/malte/project/private/pico-examples/pio/pio_blink/pio_blink.elf:     file format elf32-littleriscv
+pio_blink.elf:     file format elf32-littleriscv
 
 Sections:
 Idx Name          Size      VMA       LMA       File off  Algn
@@ -50,7 +50,7 @@ Idx Name          Size      VMA       LMA       File off  Algn
  22 .debug_frame  000027e8  00000000  00000000  00083448  2**2
                   CONTENTS, READONLY, DEBUGGING, OCTETS
 
-/home/malte/project/private/pico-examples/pio/pio_blink/pio_blink.elf:     file format elf32-littleriscv
+pio_blink.elf:     file format elf32-littleriscv
 
 
 Disassembly of section .text:

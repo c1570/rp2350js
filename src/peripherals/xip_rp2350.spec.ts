@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { RP2040 } from '../rp2040';
 import { RP2350 } from '../rp2350';
 
 // QMI direct-mode flash model (bootrom flash_range_erase/program path).
@@ -60,8 +61,9 @@ describe('RP2350 QMI direct-mode flash model', () => {
     tx(0x00);
     tx(0x00); // two data clocks
     cs(false);
-    expect((chip.readUint32(QMI) >>> 18) & 7).toBe(3); // CSR RXLEVEL: opcode dummy + 2 data
-    expect(chip.readUint32(QMI_RX)).toBe(0xff); // dummy from the opcode push
+    // Every pushed clock shifts in one RX byte: opcode + 3 address + 2 data
+    expect((chip.readUint32(QMI) >>> 18) & 7).toBe(6); // CSR RXLEVEL
+    for (let i = 0; i < 4; i++) expect(chip.readUint32(QMI_RX)).toBe(0xff); // opcode + address
     expect(chip.readUint32(QMI_RX)).toBe(0x0f);
     expect(chip.readUint32(QMI_RX)).toBe(0xf0);
   });
@@ -74,6 +76,75 @@ describe('RP2350 QMI direct-mode flash model', () => {
     tx(0x00); // status clock → one RX push
     cs(false);
     expect(chip.readUint32(QMI_RX)).toBe(0x02); // WEL=1, WIP=0
+  });
+
+  // boot2 (boot2_w25q080) runs its status-register cycle in direct mode with
+  // AUTO_CS0N: each run of pushes is one frame, ended when the CPU polls the CSR.
+  const AUTO_CS0N = 0x41; // AUTO_CS0N | EN
+
+  function autoFrame(chip: RP2350, bytes: number[]) {
+    for (const b of bytes) chip.writeUint32(QMI_TX, b);
+    chip.readUint32(QMI); // wait_qmi_ready: the drained FIFO ends the frame
+    return bytes.map(() => chip.readUint32(QMI_RX));
+  }
+
+  it('AUTO_CS0N: runs boot2 status-register cycle without touching flash', () => {
+    const { chip } = setup();
+    const flashBefore = chip.flash.slice();
+    chip.writeUint32(QMI, AUTO_CS0N);
+    expect(autoFrame(chip, [0x35, 0x35])[1]).toBe(0x00); // SR2: QE clear
+    autoFrame(chip, [0x06]); // WREN
+    autoFrame(chip, [0x01, 0x00, 0x02]); // WRITE STATUS: SR1=00, SR2=02
+    expect(autoFrame(chip, [0x05, 0x05])[1]).toBe(0x00); // WIP=0, WEL cleared
+    expect(autoFrame(chip, [0x35, 0x35])[1]).toBe(0x02); // QE now set
+    expect(chip.flash).toEqual(flashBefore);
+  });
+
+  it('WRITE STATUS without WREN leaves the status registers unchanged', () => {
+    const { chip } = setup();
+    chip.writeUint32(QMI, AUTO_CS0N);
+    autoFrame(chip, [0x01, 0x00, 0x02]);
+    expect(autoFrame(chip, [0x35, 0x35])[1]).toBe(0x00);
+  });
+
+  it('WEL clears when a page program completes', () => {
+    const { chip, cs, tx } = setup();
+    cs(true);
+    tx(0x06 | NOPUSH); // WREN
+    cs(false);
+    cs(true);
+    for (const b of [0x02, 0x04, 0x00, 0x10, 0x0f]) tx(b | NOPUSH); // PAGE_PROGRAM 1 byte
+    cs(false);
+    cs(true);
+    tx(0x05 | NOPUSH); // RDSR
+    tx(0x00);
+    cs(false);
+    expect(chip.readUint32(QMI_RX)).toBe(0x00); // WEL=0
+  });
+});
+
+describe('PADS_QSPI', () => {
+  // Pad registers on both chips: SCLK 0x04, SD0..SD3 0x08..0x14, SS 0x18
+  const pads = [
+    [0x04, 'SCLK'],
+    [0x08, 'SD0'],
+    [0x0c, 'SD1'],
+    [0x10, 'SD2'],
+    [0x14, 'SD3'],
+    [0x18, 'SS'],
+  ] as const;
+
+  it.each([
+    ['RP2040', () => new RP2040(), 0x40020000],
+    ['RP2350', () => new RP2350(), 0x40040000],
+  ])('%s maps each pad register to its own QSPI pin', (_, newChip, padsQspi) => {
+    const chip = newChip();
+    pads.forEach(([offset], i) => chip.writeUint32(padsQspi + offset, 0x80 | i));
+    for (const [offset, name] of pads) {
+      const pin = chip.qspi[chip.qspi.findIndex((p) => p.name === name)];
+      expect(pin.padValue, name).toBe(chip.readUint32(padsQspi + offset));
+      expect(pin.padValue & 0x7, name).toBe(pads.findIndex(([o]) => o === offset));
+    }
   });
 });
 

@@ -76,6 +76,31 @@ describe('RP2350', () => {
       expect(repeats.slice(10).map((t, i) => t - repeats[9 + i])).toEqual(Array(9).fill(50000));
       expect((output.match(/cancelled\.\.\. 1/g) || []).length).equals(2);
     }, 20000);
+
+    it('should run flash_test (JEDEC size probe, SDK erase/program/verify cycles)', () => {
+      // Boots through the bootrom, so crt0 runs the embedded boot2 as well; every SDK
+      // flash call re-runs it to restore XIP.
+      const rp2350 = new RP2350({ loadFirmware: './demo/riscv_flash/flash_test.hex' });
+      const imageBefore = rp2350.flash.slice();
+      let output = '';
+      rp2350.uart[0].onByte = (value: number) => {
+        output = output + String.fromCharCode(value);
+      };
+      for (let i = 0; i < 10_000_000 && !/flash test (PASS|FAIL)/.test(output); i++) {
+        rp2350.step();
+      }
+      expect(output).toContain('jedec ef 40 18');
+      expect(output).toContain('flash size 16777216');
+      expect(output.match(/cycle \d ok/g)).toEqual(['cycle 0 ok', 'cycle 1 ok', 'cycle 2 ok']);
+      expect(output).toContain('flash test PASS');
+      // Only the test region (the top 4 sectors) may change: boot2's status-register
+      // cycle and the probe's commands must not program flash elsewhere.
+      const testBase = rp2350.flash.length - 4 * 4096;
+      const changed = rp2350.flash
+        .subarray(0, testBase)
+        .findIndex((byte, i) => byte !== imageBefore[i]);
+      expect(changed).toBe(-1);
+    }, 20000);
   });
 
   it('should run pio_blink', () => {
