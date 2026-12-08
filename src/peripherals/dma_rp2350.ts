@@ -135,9 +135,9 @@ const CHAIN_TO_SHIFT = 13;
 const RING_SEL = 1 << 12;
 const RING_SIZE_MASK = 0xf;
 const RING_SIZE_SHIFT = 8;
-const INCR_WRITE_REV = 1 << 7; //TODO
+const INCR_WRITE_REV = 1 << 7;
 const INCR_WRITE = 1 << 6;
-const INCR_READ_REV = 1 << 5; //TODO
+const INCR_READ_REV = 1 << 5;
 const INCR_READ = 1 << 4;
 const DATA_SIZE_MASK = 0x3;
 const DATA_SIZE_SHIFT = 2;
@@ -172,6 +172,20 @@ enum TransferKind {
   Swap16,
   Direct32,
   Swap32,
+}
+
+/** Address change per transfer: INCR counts up (down with REV); REV alone counts up by twice the size. */
+function addressStep(incr: number, rev: number, dataSize: number): number {
+  if (incr) return rev ? -dataSize : dataSize;
+  return rev ? dataSize * 2 : 0;
+}
+
+/** Adds step to addr; with a ring mask only the address bits inside the ring change. */
+function nextAddress(addr: number, step: number, ringMask: number): number {
+  if (ringMask) {
+    return ((addr & ~ringMask) | ((addr + step) & ringMask)) >>> 0;
+  }
+  return (addr + step) >>> 0;
 }
 
 export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCallback {
@@ -335,19 +349,15 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
       default:
         this.transfer8();
     }
-    if (ctrl & INCR_READ) {
-      if (ringMask && !(ctrl & RING_SEL)) {
-        this.readAddr = (this.readAddr & ~ringMask) | ((this.readAddr + dataSize) & ringMask);
-      } else {
-        this.readAddr += dataSize;
-      }
+    // Hardware (checked on an RP2350A): INCR with REV counts down by the transfer size, REV
+    // alone counts up by twice the transfer size, and a ring wraps in both directions.
+    const readStep = addressStep(ctrl & INCR_READ, ctrl & INCR_READ_REV, dataSize);
+    if (readStep !== 0) {
+      this.readAddr = nextAddress(this.readAddr, readStep, ctrl & RING_SEL ? 0 : ringMask);
     }
-    if (ctrl & INCR_WRITE) {
-      if (ringMask && ctrl & RING_SEL) {
-        this.writeAddr = (this.writeAddr & ~ringMask) | ((this.writeAddr + dataSize) & ringMask);
-      } else {
-        this.writeAddr += dataSize;
-      }
+    const writeStep = addressStep(ctrl & INCR_WRITE, ctrl & INCR_WRITE_REV, dataSize);
+    if (writeStep !== 0) {
+      this.writeAddr = nextAddress(this.writeAddr, writeStep, ctrl & RING_SEL ? ringMask : 0);
     }
     cycles += this.rpchip.takeXipStall();
     dma.lastChannel = this.index;
