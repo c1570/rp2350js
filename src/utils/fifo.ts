@@ -8,7 +8,7 @@ export class FIFO {
 
   // Track capacity separately since typed array `.length` is erased when
   // transpiled to C.
-  private readonly capacity: number;
+  readonly capacity: number;
 
   constructor(size: number) {
     this.buffer = new Uint32Array(size);

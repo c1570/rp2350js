@@ -159,8 +159,24 @@ export class RP2040 implements IRPChip {
 
   readonly dma = new RPDMA(this, 'DMA', IRQ.DMA_IRQ0);
   readonly pio: Array<RPPIO> = [
-    new RPPIO(this, 'PIO0', IRQ.PIO0_IRQ0, 0, DREQChannel.DREQ_PIO0_RX0, DREQChannel.DREQ_PIO0_TX0),
-    new RPPIO(this, 'PIO1', IRQ.PIO1_IRQ0, 1, DREQChannel.DREQ_PIO1_RX0, DREQChannel.DREQ_PIO1_TX0),
+    new RPPIO(
+      this,
+      'PIO0',
+      IRQ.PIO0_IRQ0,
+      0,
+      DREQChannel.DREQ_PIO0_RX0,
+      DREQChannel.DREQ_PIO0_TX0,
+      4
+    ),
+    new RPPIO(
+      this,
+      'PIO1',
+      IRQ.PIO1_IRQ0,
+      1,
+      DREQChannel.DREQ_PIO1_RX0,
+      DREQChannel.DREQ_PIO1_TX0,
+      4
+    ),
   ];
   readonly usbCtrl = new RPUSBController(this, 'USB', IRQ.USBCTRL);
   readonly spi = [
@@ -633,11 +649,13 @@ export class RP2040 implements IRPChip {
     let smCount = 0;
     let pioCount = 0;
     for (const pio of this.pio) {
-      if (pio.machinesRunning) {
+      if (pio.machinesActive) {
         this.pioActivePios[pioCount] = pio;
         pioCount++;
+        // Enabled machines and those with a sticky pin write, which StateMachine.step()
+        // replays every cycle, in write priority order
         for (let i = 0; i < 4; i++) {
-          if (pio.machinesRunning & (1 << i)) {
+          if (pio.machinesActive & (1 << i)) {
             this.pioActiveSms[smCount] = pio.machines[i];
             smCount++;
           }
@@ -652,7 +670,7 @@ export class RP2040 implements IRPChip {
   stepPios(cycles: number) {
     for (let cycle = 0; cycle < cycles; cycle++) {
       for (let i = 0; i < this.pioActiveSmCount; i++) {
-        this.pioActiveSms[i].stepUnchecked();
+        this.pioActiveSms[i].step();
       }
       for (let i = 0; i < this.pioActivePioCount; i++) {
         this.pioActivePios[i].checkChangedPins();

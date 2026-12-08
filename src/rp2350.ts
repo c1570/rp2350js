@@ -274,7 +274,8 @@ export class RP2350 implements IRPChip {
       IRQ2350.PIO0_IRQ_0,
       0,
       DREQChannel2350.DREQ_PIO0_RX0,
-      DREQChannel2350.DREQ_PIO0_TX0
+      DREQChannel2350.DREQ_PIO0_TX0,
+      8
     ),
     new RPPIO(
       this,
@@ -282,7 +283,8 @@ export class RP2350 implements IRPChip {
       IRQ2350.PIO1_IRQ_0,
       1,
       DREQChannel2350.DREQ_PIO1_RX0,
-      DREQChannel2350.DREQ_PIO1_TX0
+      DREQChannel2350.DREQ_PIO1_TX0,
+      8
     ),
     new RPPIO(
       this,
@@ -290,7 +292,8 @@ export class RP2350 implements IRPChip {
       IRQ2350.PIO2_IRQ_0,
       2,
       DREQChannel2350.DREQ_PIO2_RX0,
-      DREQChannel2350.DREQ_PIO2_TX0
+      DREQChannel2350.DREQ_PIO2_TX0,
+      8
     ),
   ];
   readonly usbCtrl = new RPUSBController(this, 'USB', IRQ2350.USBCTRL_IRQ);
@@ -1092,7 +1095,7 @@ export class RP2350 implements IRPChip {
     return elapsed;
   }
 
-  // Exactly the enabled state machines, and the PIOs owning them; rebuilt by
+  // The enabled state machines and those with a sticky pin write, and the PIOs owning them; rebuilt by
   // updatePioActiveLists() on every enable/disable.
   readonly pioActiveSms = new Array<StateMachine>(12);
   pioActiveSmCount = 0;
@@ -1103,11 +1106,13 @@ export class RP2350 implements IRPChip {
     let smCount = 0;
     let pioCount = 0;
     for (const pio of this.pio) {
-      if (pio.machinesRunning) {
+      if (pio.machinesActive) {
         this.pioActivePios[pioCount] = pio;
         pioCount++;
+        // Enabled machines and those with a sticky pin write, which StateMachine.step()
+        // replays every cycle, in write priority order
         for (let i = 0; i < 4; i++) {
-          if (pio.machinesRunning & (1 << i)) {
+          if (pio.machinesActive & (1 << i)) {
             this.pioActiveSms[smCount] = pio.machines[i];
             smCount++;
           }
@@ -1122,7 +1127,7 @@ export class RP2350 implements IRPChip {
   stepPios(cycles: number) {
     for (let cycle = 0; cycle < cycles; cycle++) {
       for (let i = 0; i < this.pioActiveSmCount; i++) {
-        this.pioActiveSms[i].stepUnchecked();
+        this.pioActiveSms[i].step();
       }
       for (let i = 0; i < this.pioActivePioCount; i++) {
         this.pioActivePios[i].checkChangedPins();

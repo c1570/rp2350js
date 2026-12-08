@@ -2,6 +2,12 @@ import { IRPChip } from '../rpchip';
 import { FIFO } from '../utils/fifo';
 import { BasePeripheral, Peripheral } from './peripheral';
 import { SaveStateStream } from '../utils/save-state';
+import {
+  controlNeighbourPios,
+  isRp2350Register,
+  readRp2350Register,
+  writeRp2350Register,
+} from './pio_rp2350';
 
 // Generic registers
 const CTRL = 0x000;
@@ -18,15 +24,12 @@ const INSTR_MEM0 = 0x48;
 const INSTR_MEM31 = 0x0c4;
 
 const INTR = 0x128; // Raw Interrupts
-const RP2350_INTR = 0x16c;
 const IRQ0_INTE = 0x12c; // Interrupt Enable for irq0
 const IRQ0_INTF = 0x130; // Interrupt Force for irq0
 const IRQ0_INTS = 0x134; // Interrupt status after masking & forcing for irq0
 const IRQ1_INTE = 0x138; // Interrupt Enable for irq1
 const IRQ1_INTF = 0x13c; // Interrupt Force for irq1
 const IRQ1_INTS = 0x140; // Interrupt status after masking & forcing for irq1
-
-const RP2350_GPIOBASE = 0x168;
 
 // State-machine specific registers
 const TXF0 = 0x010;
@@ -65,20 +68,21 @@ const FDEBUG_RXSTALL = 1 << 0;
 // SHIFTCTRL bits
 const SHIFTCTRL_FJOIN_RX = 1 << 31;
 const SHIFTCTRL_FJOIN_TX = 1 << 30;
+// RP2350: the RX FIFO storage as random access registers for the state machine (PUT, GET)
+const SHIFTCTRL_FJOIN_RX_PUT = 1 << 15;
+const SHIFTCTRL_FJOIN_RX_GET = 1 << 14;
 const SHIFTCTRL_AUTOPUSH = 1 << 16;
 const SHIFTCTRL_AUTOPULL = 1 << 17;
 const SHIFTCTRL_IN_SHIFTDIR = 1 << 18; // 1 = shift input shift register to right (data enters from left). 0 = to left
 const SHIFTCTRL_OUT_SHIFTDIR = 1 << 19; // 1 = shift out of output shift register to right. 0 = to left
 
 // EXECCTRL bits
-const EXECCTRL_STATUS_SEL = 1 << 4;
+const EXECCTRL_STATUS_SEL = 1 << 4; // RP2040; RP2350 has STATUS_SEL in bits 6:5
+const EXECCTRL_OUT_STICKY = 1 << 17;
+const EXECCTRL_INLINE_OUT_EN = 1 << 18;
 const EXECCTRL_SIDE_PINDIR = 1 << 29;
 const EXECCTRL_SIDE_EN = 1 << 30;
 const EXECCTRL_EXEC_STALLED = 1 << 31;
-
-// TODO(RP2350) RXF0_PUTGET0 expose each RX FIFO's internal storage registers
-// TODO(RP2350) FJOIN_RX_GET FIFO mode
-// TODO(RP2350) FJOIN_RX_PUT FIFO mode
 
 export enum WaitType {
   None,
@@ -131,6 +135,16 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
 
   outPinValues: number = 0;
   outPinDirection: number = 0;
+
+  // EXECCTRL.OUT_STICKY: the most recent OUT, SET or MOV write to the pins (or the pin
+  // directions) is written again every cycle, also while the machine is disabled, until
+  // another OUT/SET replaces it, an OUT with INLINE_OUT_EN clears it, or SM_RESTART.
+  // Other writes (from other machines, or a side-set) only last one cycle.
+  stickyActive = false;
+  stickyIsDirs = false;
+  stickyValue = 0;
+  stickyFirstPin = 0;
+  stickyCount = 0;
 
   waiting = false;
   waitType = WaitType.None;
@@ -199,12 +213,33 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
   }
 
   get status() {
-    const statusN = this.execCtrl & 0xf;
-    if (this.execCtrl & EXECCTRL_STATUS_SEL) {
-      return this.rxFIFO.itemCount < statusN ? 0xffffffff : 0;
-    } else {
+    if (this.pio.isRp2040) {
+      const statusN = this.execCtrl & 0xf;
+      if (this.execCtrl & EXECCTRL_STATUS_SEL) {
+        return this.rxFIFO.itemCount < statusN ? 0xffffffff : 0;
+      } else {
+        return this.txFIFO.itemCount < statusN ? 0xffffffff : 0;
+      }
+    }
+    // RP2350: STATUS_N is 5 bits, STATUS_SEL 2 bits (0 TX level, 1 RX level, 2 IRQ flag)
+    const statusN = this.execCtrl & 0x1f;
+    const statusSel = (this.execCtrl >> 5) & 3;
+    if (statusSel === 0) {
       return this.txFIFO.itemCount < statusN ? 0xffffffff : 0;
     }
+    if (statusSel === 1) {
+      return this.rxFIFO.itemCount < statusN ? 0xffffffff : 0;
+    }
+    if (statusSel === 2) {
+      // STATUS_N[4:3]: 0 this PIO, 1 the next lower-numbered PIO, 2 the next higher; 3 reserved
+      const block = (statusN >> 3) & 3;
+      if (block === 3) return 0;
+      let target = this.pio;
+      if (block === 1) target = this.pio.neighbour(-1);
+      else if (block === 2) target = this.pio.neighbour(1);
+      return target.irq & (1 << (statusN & 7)) ? 0xffffffff : 0;
+    }
+    return 0;
   }
 
   set enabled(value: boolean) {
@@ -256,7 +291,7 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
       // PIN: branch on input pin
       case 0b110: {
         const { gpio } = this.rpchip;
-        const { jmpPin } = this;
+        const jmpPin = this.jmpPin + this.pio.gpiobase;
         return jmpPin < gpio.length ? gpio[jmpPin].inputValue : false;
       }
 
@@ -324,6 +359,16 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
   }
 
   writeOutValue(destination: number, value: number, bitCount: number) {
+    if (
+      this.execCtrl & EXECCTRL_INLINE_OUT_EN &&
+      (destination === 0b000 || destination === 0b100) &&
+      !((value >>> ((this.execCtrl >> 19) & 0x1f)) & 1)
+    ) {
+      // INLINE_OUT_EN: the data bit selected by OUT_EN_SEL is the write enable. A disabled
+      // write leaves the pins alone and ends the sticky write.
+      this.setStickyActive(false);
+      return;
+    }
     switch (destination) {
       // PINS
       case 0b000:
@@ -421,11 +466,46 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
   setOutPinDirs(value: number) {
     this.outPinDirection = value;
     this.pio.pinDirectionsChanged(value, this.outBase, this.outCount);
+    if (this.execCtrl & EXECCTRL_OUT_STICKY) {
+      this.latchSticky(true, value, this.outBase, this.outCount);
+    }
   }
 
   setOutPins(value: number) {
     this.outPinValues = value;
     this.pio.pinValuesChanged(value, this.outBase, this.outCount);
+    if (this.execCtrl & EXECCTRL_OUT_STICKY) {
+      this.latchSticky(false, value, this.outBase, this.outCount);
+    }
+  }
+
+  // Only called with OUT_STICKY set
+  private latchSticky(isDirs: boolean, value: number, firstPin: number, count: number) {
+    this.stickyIsDirs = isDirs;
+    this.stickyValue = value;
+    this.stickyFirstPin = firstPin;
+    this.stickyCount = count;
+    this.setStickyActive(true);
+  }
+
+  private setStickyActive(active: boolean) {
+    if (active !== this.stickyActive) {
+      this.stickyActive = active;
+      this.pio.stickyChanged(this.index, active);
+    }
+  }
+
+  /**
+   * Writes the sticky pin state again. Every system clock cycle, enabled or not, and also
+   * on the cycles a clock divider skips (measured on an RP2350A), before the machine's own
+   * writes and after those of lower-numbered machines.
+   */
+  replaySticky() {
+    if (this.stickyIsDirs) {
+      this.pio.pinDirectionsChanged(this.stickyValue, this.stickyFirstPin, this.stickyCount);
+    } else {
+      this.pio.pinValuesChanged(this.stickyValue, this.stickyFirstPin, this.stickyCount);
+    }
   }
 
   outInstruction(arg: number) {
@@ -468,7 +548,6 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
         const source = (arg >> 5) & 0x3;
         const index = arg & 0x1f;
         switch (source) {
-          // TODO(RP2350) PINCTRL_JMP_PIN source
           // GPIO:
           case 0b00:
             this.wait(WaitType.Pin, polarity, index);
@@ -490,6 +569,13 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
             );
             break;
           }
+
+          // JMPPIN (RP2350): the JMP pin plus an offset of 0-3
+          case 0b11:
+            if (!this.pio.isRp2040) {
+              this.wait(WaitType.Pin, polarity, (this.jmpPin + (index & 3)) & 0x1f);
+            }
+            break;
         }
         break;
       }
@@ -518,7 +604,9 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
         }
 
         if (this.shiftCtrl & SHIFTCTRL_AUTOPUSH && this.inputShiftCount >= this.pushThreshold) {
-          if (!this.rxFIFO.full) {
+          if (this.rxRandomAccess) {
+            // No RX FIFO to push to: the word is dropped
+          } else if (!this.rxFIFO.full) {
             this.rxFIFO.push(this.inputShiftReg);
             this.updateDMARx();
             this.pio.checkInterrupts();
@@ -558,7 +646,10 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
         const block = !!(arg & (1 << 5));
         const ifFullOrEmpty = !!(arg & (1 << 6));
         if (arg & 0x1f) {
-          // Unknown instruction
+          // RP2350: MOV to/from the RX FIFO storage; anything else is an unknown instruction
+          if (!this.pio.isRp2040 && arg & 0x10 && !(arg & 0x60)) {
+            this.movRxFifo(arg);
+          }
           break;
         }
         if (arg & 0x80) {
@@ -592,7 +683,9 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
           ) {
             break;
           }
-          if (!this.rxFIFO.full) {
+          if (this.rxRandomAccess) {
+            // No RX FIFO to push to: the word is dropped
+          } else if (!this.rxFIFO.full) {
             this.rxFIFO.push(this.inputShiftReg);
             this.updateDMARx();
             this.pio.checkInterrupts();
@@ -612,8 +705,6 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
       case 0b101: {
         const source = arg & 0x7;
         const op = (arg >> 3) & 0x3;
-        // TODO(RP2350) PINDIRS destination
-        // TODO(RP2350) SM IRQ flags as a source for MOV x, STATUS
         const destination = (arg >> 5) & 0x7;
         const value = this.inSourceValue(source);
         const transformedValue = this.transformMovValue(value, op) >>> 0;
@@ -712,23 +803,18 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
         out.targetPio = pio;
         out.irqBit = irqNum;
         return;
-      case 1: {
-        const pioCount = this.rpchip.pio.length;
-        const prevPio = this.rpchip.pio[(pio.index + pioCount - 1) % pioCount];
-        out.targetPio = prevPio;
+      case 1:
+        out.targetPio = pio.neighbour(-1);
         out.irqBit = irqNum;
         return;
-      }
       case 2:
         out.targetPio = pio;
         out.irqBit = (irqNum & 4) | ((irqNum + this.index) & 3);
         return;
-      case 3: {
-        const nextPio = this.rpchip.pio[(pio.index + 1) % this.rpchip.pio.length];
-        out.targetPio = nextPio;
+      case 3:
+        out.targetPio = pio.neighbour(1);
         out.irqBit = irqNum;
         return;
-      }
       default:
         out.targetPio = pio;
         out.irqBit = irqNum;
@@ -744,13 +830,17 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
     this.waitTargetPio = targetPio ?? this.pio;
   }
 
+  /** One system clock cycle: the sticky write, then the machine if it is enabled. */
   step() {
+    if (this.stickyActive) {
+      this.replaySticky();
+    }
     if (this._enabled) {
       this.stepUnchecked();
     }
   }
 
-  /** Steps the machine, assuming the caller has already checked `enabled`. */
+  /** Steps the machine, assuming the caller has already checked `enabled` and replayed the sticky write. */
   stepUnchecked() {
     // Fractional clock divider via phase accumulator: advance by 256 each
     if (this.clockDiv !== 256) {
@@ -787,10 +877,16 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
 
   setSetPinDirs(value: number) {
     this.pio.pinDirectionsChanged(value, this.setBase, this.setCount);
+    if (this.execCtrl & EXECCTRL_OUT_STICKY) {
+      this.latchSticky(true, value, this.setBase, this.setCount);
+    }
   }
 
   setSetPins(value: number) {
     this.pio.pinValuesChanged(value, this.setBase, this.setCount);
+    if (this.execCtrl & EXECCTRL_OUT_STICKY) {
+      this.latchSticky(false, value, this.setBase, this.setCount);
+    }
   }
 
   setSideset(value: number, count: number) {
@@ -832,8 +928,11 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
         this.y = value;
         break;
 
-      // reserved (discard data)
+      // PINDIRS (RP2350; reserved on RP2040)
       case 0b011:
+        if (!this.pio.isRp2040) {
+          this.setOutPinDirs(value);
+        }
         break;
 
       // EXEC
@@ -887,23 +986,12 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
         break;
       case SM0_EXECCTRL:
         this.execCtrl = ((value & 0x7fffffff) | (this.execCtrl & 0x80000000)) >>> 0;
+        if (!(this.execCtrl & EXECCTRL_OUT_STICKY)) {
+          this.setStickyActive(false);
+        }
         break;
       case SM0_SHIFTCTRL:
-        if ((value >>> 30) ^ (this.shiftCtrl >>> 30)) {
-          if (value & SHIFTCTRL_FJOIN_RX) {
-            this.rxFIFO = new FIFO(8);
-            this.txFIFO = new FIFO(0);
-          } else if (value & SHIFTCTRL_FJOIN_TX) {
-            this.rxFIFO = new FIFO(0);
-            this.txFIFO = new FIFO(8);
-          } else {
-            this.rxFIFO = new FIFO(4);
-            this.txFIFO = new FIFO(4);
-          }
-          this.updateDMATx();
-          this.updateDMARx();
-        }
-        this.shiftCtrl = value;
+        this.writeShiftCtrl(value);
         break;
       case SM0_ADDR:
         /* read-only */
@@ -919,6 +1007,69 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
         break;
       default:
         this.pio.error(`Write to invalid state machine register: ${offset}`);
+    }
+  }
+
+  // RP2350: with FJOIN_RX_PUT or FJOIN_RX_GET the RX FIFO storage is four registers the
+  // state machine reads or writes by index (MOV from/to RXFIFO) instead of a FIFO.
+  // The storage is the buffer of rxFIFO, which stays empty.
+  rxRandomAccess = false;
+
+  private writeShiftCtrl(value: number) {
+    if (!this.pio.isRp2040 && value & (SHIFTCTRL_FJOIN_RX_PUT | SHIFTCTRL_FJOIN_RX_GET)) {
+      // Setting PUT or GET clears the FIFO joins
+      value &= ~(SHIFTCTRL_FJOIN_RX | SHIFTCTRL_FJOIN_TX);
+    }
+    const joinRx = !!(value & SHIFTCTRL_FJOIN_RX);
+    const joinTx = !!(value & SHIFTCTRL_FJOIN_TX);
+    let rxSize = 4;
+    let txSize = 4;
+    if (joinRx && joinTx && !this.pio.isRp2040) {
+      rxSize = 0;
+      txSize = 0;
+    } else if (joinRx) {
+      rxSize = 8;
+      txSize = 0;
+    } else if (joinTx) {
+      rxSize = 0;
+      txSize = 8;
+    }
+    if (rxSize !== this.rxFIFO.capacity || txSize !== this.txFIFO.capacity) {
+      this.rxFIFO = new FIFO(rxSize);
+      this.txFIFO = new FIFO(txSize);
+    } else if (
+      (value ^ this.shiftCtrl) &
+      (SHIFTCTRL_FJOIN_RX | SHIFTCTRL_FJOIN_TX | SHIFTCTRL_FJOIN_RX_PUT | SHIFTCTRL_FJOIN_RX_GET)
+    ) {
+      // The RX storage keeps its contents when switching between PUT, GET and neither
+      this.rxFIFO.reset();
+    }
+    this.rxRandomAccess =
+      !this.pio.isRp2040 && !!(value & (SHIFTCTRL_FJOIN_RX_PUT | SHIFTCTRL_FJOIN_RX_GET));
+    this.shiftCtrl = value;
+    this.updateDMATx();
+    this.updateDMARx();
+  }
+
+  // MOV RXFIFO[index], ISR and MOV OSR, RXFIFO[index] (RP2350). The index is Y (modulo 4) or an immediate.
+  private movRxFifo(arg: number) {
+    if (this.rxFIFO.capacity < 4) return; // FIFOs joined
+    const index = arg & 8 ? arg & 3 : this.y & 3;
+    const storage = this.rxFIFO.buffer;
+    if (arg & 0x80) {
+      this.outputShiftReg = storage[index];
+      this.outputShiftCount = 0;
+    } else if (this.shiftCtrl & SHIFTCTRL_FJOIN_RX_PUT) {
+      storage[index] = this.inputShiftReg;
+    } else if (!(this.shiftCtrl & SHIFTCTRL_FJOIN_RX_GET)) {
+      // Without PUT it behaves as a push that leaves the ISR alone
+      if (!this.rxFIFO.full) {
+        this.rxFIFO.push(this.inputShiftReg);
+        this.updateDMARx();
+        this.pio.checkInterrupts();
+      } else {
+        this.pio.fdebug |= FDEBUG_RXSTALL << this.index;
+      }
     }
   }
 
@@ -941,7 +1092,7 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
     this.outputShiftCount = 32;
     this.inputShiftReg = 0;
     this.waiting = false;
-    // TODO any pin write left asserted due to OUT_STICKY.
+    this.setStickyActive(false);
   }
 
   clkDivRestart() {
@@ -1035,9 +1186,16 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
     this.remainingDelay = s.i32(this.remainingDelay);
     this.execCtrl = s.i32(this.execCtrl);
     this.shiftCtrl = s.i32(this.shiftCtrl);
+    this.rxRandomAccess =
+      !this.pio.isRp2040 && !!(this.shiftCtrl & (SHIFTCTRL_FJOIN_RX_PUT | SHIFTCTRL_FJOIN_RX_GET));
     this.pinCtrl = s.i32(this.pinCtrl);
     this.outPinValues = s.i32(this.outPinValues);
     this.outPinDirection = s.i32(this.outPinDirection);
+    this.stickyActive = s.bool(this.stickyActive);
+    this.stickyIsDirs = s.bool(this.stickyIsDirs);
+    this.stickyValue = s.i32(this.stickyValue);
+    this.stickyFirstPin = s.i32(this.stickyFirstPin);
+    this.stickyCount = s.i32(this.stickyCount);
     this.waiting = s.bool(this.waiting);
     this.waitType = s.i32(this.waitType) as WaitType;
     this.waitIndex = s.i32(this.waitIndex);
@@ -1065,11 +1223,14 @@ export class RPPIO<ChipType extends IRPChip = IRPChip>
   ];
 
   machinesRunning = 0;
+  // Machines with a sticky pin write; they are stepped even when disabled.
+  machinesSticky = 0;
   fdebug = 0;
   inputSyncBypass = 0;
   irq = 0;
-  // Both fixed by the chip type. readonly, so the save-state coverage test can tell.
+  // Fixed by the chip type. readonly, so the save-state coverage test can tell.
   readonly isRp2040 = this.rpchip.identifier == 'rp2040';
+  // RP2350 (see RPPIO2350)
   gpiobase = 0;
   pinValues = 0;
   pinDirections = 0;
@@ -1077,8 +1238,6 @@ export class RPPIO<ChipType extends IRPChip = IRPChip>
   oldPinDirections = 0;
   // Left over from the old run() API; nothing assigns a timer any more. Not saved.
   private runTimer: NodeJS.Timeout | null = null;
-
-  readonly irq_reg_offset: number = 0;
 
   irq0IntEnable = 0;
   irq0IntForce = 0;
@@ -1091,27 +1250,45 @@ export class RPPIO<ChipType extends IRPChip = IRPChip>
     readonly firstIrq: number,
     readonly index: number,
     readonly dreqRx_base: number,
-    readonly dreqTx_base: number
+    readonly dreqTx_base: number,
+    // Number of IRQ flags (4 on the RP2040, 8 on the RP2350); each has an interrupt bit
+    // from bit 8 up.
+    readonly irqFlagCount: number
   ) {
     super(rpchip, name);
-    switch (rpchip.identifier) {
-      case 'rp2040':
-        break;
-      case 'rp2350':
-        this.irq_reg_offset = RP2350_INTR - INTR;
-        break;
-      default:
-        throw new Error('Unknown chip id');
-    }
+  }
+
+  /** The PIO block `delta` positions up (or down) from this one, wrapping around. */
+  neighbour(delta: number): RPPIO {
+    const count = this.rpchip.pio.length;
+    return this.rpchip.pio[(this.index + count + delta) % count];
+  }
+
+  get intMask() {
+    return (((1 << this.irqFlagCount) - 1) << 8) | 0xff;
+  }
+
+  /** The machines the chip has to step: the enabled ones and those with a sticky pin write. */
+  get machinesActive() {
+    return this.machinesRunning | this.machinesSticky;
   }
 
   get stopped() {
-    return !this.machinesRunning;
+    return !this.machinesActive;
+  }
+
+  stickyChanged(index: number, active: boolean) {
+    if (active) {
+      this.machinesSticky |= 1 << index;
+    } else {
+      this.machinesSticky &= ~(1 << index);
+    }
+    this.rpchip.updatePioActiveLists();
   }
 
   get intRaw() {
     return (
-      ((this.irq & 0xf) << 8) |
+      ((this.irq & ((1 << this.irqFlagCount) - 1)) << 8) |
       (!this.machines[3].txFIFO.full ? 0x80 : 0) |
       (!this.machines[2].txFIFO.full ? 0x40 : 0) |
       (!this.machines[1].txFIFO.full ? 0x20 : 0) |
@@ -1132,6 +1309,9 @@ export class RPPIO<ChipType extends IRPChip = IRPChip>
   }
 
   readUint32(offset: number) {
+    if (!this.isRp2040 && isRp2350Register(offset)) {
+      return readRp2350Register(this, offset);
+    }
     if (offset >= SM0_CLKDIV && offset <= SM0_PINCTRL) {
       return this.machines[0].readUint32(offset - SM0_CLKDIV);
     }
@@ -1188,30 +1368,31 @@ export class RPPIO<ChipType extends IRPChip = IRPChip>
       case DBG_PADOE:
         return this.pinDirections;
       case DBG_CFGINFO:
-        return 0x200404;
-      case INTR + this.irq_reg_offset:
+        // RP2350: version 1 in bits 31:28
+        return this.isRp2040 ? 0x200404 : 0x10200404;
+      case INTR:
         return this.intRaw;
-      case IRQ0_INTE + this.irq_reg_offset:
+      case IRQ0_INTE:
         return this.irq0IntEnable;
-      case IRQ0_INTF + this.irq_reg_offset:
+      case IRQ0_INTF:
         return this.irq0IntForce;
-      case IRQ0_INTS + this.irq_reg_offset:
+      case IRQ0_INTS:
         return this.irq0IntStatus;
-      case IRQ1_INTE + this.irq_reg_offset:
+      case IRQ1_INTE:
         return this.irq1IntEnable;
-      case IRQ1_INTF + this.irq_reg_offset:
+      case IRQ1_INTF:
         return this.irq1IntForce;
-      case IRQ1_INTS + this.irq_reg_offset:
+      case IRQ1_INTS:
         return this.irq1IntStatus;
-      case RP2350_GPIOBASE:
-        if (!this.isRp2040) {
-          return this.gpiobase;
-        }
     }
     return super.readUint32(offset);
   }
 
   writeUint32(offset: number, value: number) {
+    if (!this.isRp2040 && isRp2350Register(offset)) {
+      writeRp2350Register(this, offset, value);
+      return;
+    }
     if (offset >= INSTR_MEM0 && offset <= INSTR_MEM31) {
       const index = (offset - INSTR_MEM0) >> 2;
       this.instructions[index] = value & 0xffff;
@@ -1245,27 +1426,7 @@ export class RPPIO<ChipType extends IRPChip = IRPChip>
           }
         }
         if (!this.isRp2040) {
-          // RP2350 functionality to restart "neighboring" PIO machines synchronously
-          const enableSm = !!(value & (1 << 24));
-          const disableSm = !!(value & (1 << 25));
-          const clkDivRestart = !!(value & (1 << 26));
-
-          // consider "previous" PIO on first for loop
-          const pioCount = this.rpchip.pio.length;
-          let affectedPio = this.rpchip.pio[(this.index + pioCount - 1) % pioCount];
-          let affectedMachines = value >>> 16;
-          for (let prevNext = 0; prevNext <= 1; prevNext++) {
-            for (let index = 0; index < 4; index++) {
-              if (affectedMachines & (1 << index)) {
-                if (enableSm) affectedPio.machines[index].enabled = true;
-                if (disableSm) affectedPio.machines[index].enabled = false;
-                if (clkDivRestart) affectedPio.machines[index].clkDivRestart();
-              }
-            }
-            // consider "next" PIO on second for loop
-            affectedPio = this.rpchip.pio[(this.index + 1) % pioCount];
-            affectedMachines = value >>> 20;
-          }
+          controlNeighbourPios(this, value);
         }
         break;
       }
@@ -1295,29 +1456,21 @@ export class RPPIO<ChipType extends IRPChip = IRPChip>
         this.irq |= value;
         this.irqUpdated();
         break;
-      case IRQ0_INTE + this.irq_reg_offset:
-        this.irq0IntEnable = value & 0xfff;
+      case IRQ0_INTE:
+        this.irq0IntEnable = value & this.intMask;
         this.checkInterrupts();
         break;
-      case IRQ0_INTF + this.irq_reg_offset:
-        this.irq0IntForce = value & 0xfff;
+      case IRQ0_INTF:
+        this.irq0IntForce = value & this.intMask;
         this.checkInterrupts();
         break;
-      case IRQ1_INTE + this.irq_reg_offset:
-        this.irq1IntEnable = value & 0xfff;
+      case IRQ1_INTE:
+        this.irq1IntEnable = value & this.intMask;
         this.checkInterrupts();
         break;
-      case IRQ1_INTF + this.irq_reg_offset:
-        this.irq1IntForce = value & 0xfff;
+      case IRQ1_INTF:
+        this.irq1IntForce = value & this.intMask;
         this.checkInterrupts();
-        break;
-      case RP2350_GPIOBASE:
-        // rp2040 has no GPIOBASE register, so it takes the same path as an unknown offset.
-        if (this.rpchip.identifier != 'rp2040') {
-          this.gpiobase = value & 16;
-        } else {
-          super.writeUint32(offset, value);
-        }
         break;
       default:
         super.writeUint32(offset, value);
@@ -1389,13 +1542,14 @@ export class RPPIO<ChipType extends IRPChip = IRPChip>
     if (this.stopped) {
       return;
     }
-    // `machinesRunning` (synced with each machine's `enabled` setter) skips disabled
-    // machines without calling StateMachine.step() — this runs every cycle for every
-    // PIO, so otherwise each disabled machine would pay a full call just to bail out
-    // immediately.
+    // `machinesActive` (synced with each machine's `enabled` setter and sticky state)
+    // skips idle machines without calling StateMachine.step() — this runs every cycle for
+    // every PIO, so otherwise each disabled machine would pay a full call just to bail out
+    // immediately. Machine order is write priority: higher-numbered machines win.
+    const active = this.machinesActive;
     for (let i = 0; i < this.machines.length; i++) {
-      if (this.machinesRunning & (1 << i)) {
-        this.machines[i].stepUnchecked();
+      if (active & (1 << i)) {
+        this.machines[i].step();
       }
     }
     this.checkChangedPins();
@@ -1426,8 +1580,10 @@ export class RPPIO<ChipType extends IRPChip = IRPChip>
     this.irq0IntForce = s.i32(this.irq0IntForce);
     this.irq1IntEnable = s.i32(this.irq1IntEnable);
     this.irq1IntForce = s.i32(this.irq1IntForce);
+    this.machinesSticky = 0;
     for (const machine of this.machines) {
       machine.transferState(s);
+      if (machine.stickyActive) this.machinesSticky |= 1 << machine.index;
     }
   }
 }

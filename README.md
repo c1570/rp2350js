@@ -35,7 +35,7 @@ This is a much improved fork of Uri Shaked's [rp2040js](https://github.com/wokwi
 Bootrom
 GPIOs 30-47
 BOOTRAM_BASE
-PIO updates (register locations for INTR and up, GPIOBASE, SHIFTCTRL.IN_COUNT, CTRL.NEXTPREVx, IRQ/WAIT NEXT/PREV)
+PIO updates (register locations for INTR and up, IRQx_INTE with 8 IRQ flags, GPIOBASE, SHIFTCTRL.IN_COUNT, CTRL.NEXTPREVx, IRQ/WAIT NEXT/PREV, FJOIN_RX_PUT/GET with RXFx_PUTGETy and MOV to/from RXFIFO, MOV PINDIRS, WAIT JMPPIN, STATUS_SEL IRQ)
 DMA updates (2->4 shared IRQs, 12->16 channels, CHxx_TRANS_COUNT/MODE, CTRL register offsets)
 DMA timing like an RP2350A (one engine shared by all channels with round-robin and priorities; start/chain latency, same-word and channel-switch costs, timer pacing, XIP stalls)
 DREQ updates
@@ -67,7 +67,6 @@ Exceptions other than the Hazard3 traps listed above (e.g., bus faults on invali
 PSRAM: QMI timing/format registers, XIP_CTRL write-enable, cache policy aliases (all aliases map to the same memory)
 Minor GPIO updates (IRQSUMMARY, USB pins, PROC1_INTxx)
 Minor DMA updates (INCR_READ_REV, etc.)
-PIO updates (IRQx_INTE, RXF0_PUTGET0, instruction changes, etc.)
 DMA: contention that depends on the SRAM banks used
 PWM updates (8->12 slices, second shared interrupt)
 TIMER: registers LOCK and SOURCE
