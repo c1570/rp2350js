@@ -22,7 +22,7 @@ This is a much improved fork of Uri Shaked's [rp2040js](https://github.com/wokwi
 - **MCP server** and **Agent Skill** for interfacing with coding agents (features similar to GDB); register MCP with, e.g., `opencode mcp add` and `npx ts-node demo/mcp-server.ts`; for skill CLI helper see .opencode/.claude
 - built-in cycle profiler using markers in the RP's firmware
 - optional XIP timing (`xipTiming`): -15-20% speed
-- on recent PCs, expect about **70M cycles per second** (with one RP2040/2350 core busy, all else idle; see `npm run bench:cpu`)
+- on recent PCs, expect about **70M cycles per second** (with one RP2040/2350 core busy, all else idle; see `npm run bench:cpu`; `npm run bench:pio` measures four busy PIO state machines instead)
 - can get **transpiled to C** for ~3x speed ([cts2c](/cts2c/README.md), also see releases)
 - **save states**: `chip.serialize()` / `chip.unserialize()`, `chip.serializeSize()`; flash (and PSRAM) in state only if dirty; minimal state is about 0.3-0.6 MiB
 - a restored state replays the original run exactly, with the same state bytes in the C build

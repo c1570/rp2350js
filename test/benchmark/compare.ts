@@ -1,12 +1,13 @@
-// CPU benchmark comparison harness — runs cpu_benchmark across all three archs
+// CPU benchmark comparison harness — runs benchmark across all three archs
 // (RP2040 / RP2350-ARM / RP2350-RISC-V) under both the TS emulator and the C
 // (cts2c-transpiled) emulator, then verifies the UART checksums match between
 // TS and C for every arch and reports cycles/sec side-by-side.
 //
-// Usage: npx tsx test/cpu_benchmark/compare.ts [targetCycles]
+// Usage: npx tsx test/benchmark/compare.ts [--pio] [targetCycles]
+// With --pio the firmware runs four busy PIO state machines instead of the CPU kernels.
 //
 // Prereqs:
-//   - Built firmware: test/cpu_benchmark/cpu_benchmark_{rp2040,rp2350_arm,rp2350_riscv}.hex
+//   - Built firmware: test/benchmark/benchmark_{rp2040,rp2350_arm,rp2350_riscv}.hex
 //     (run the CMake builds — see CMakeLists.txt / commit history)
 //   - C transpile: npm run cts2c:full  (this script will invoke it if the header is missing)
 import { execSync, spawnSync } from 'child_process';
@@ -14,12 +15,15 @@ import { existsSync, statSync } from 'fs';
 import { join, resolve } from 'path';
 
 const ROOT = resolve(import.meta.dirname, '../..');
-const targetCycles = process.argv[2] || '300000000';
+const pioMode = process.argv.includes('--pio');
+const targetCycles =
+  process.argv.slice(2).find((a) => a !== '--pio') || (pioMode ? '75000000' : '300000000');
+const modeArgs = pioMode ? ['--pio'] : [];
 
 const C_HEADER = join(ROOT, 'build/transpile/rp2350js-c.h');
-const C_HARNESS_SRC = join(ROOT, 'test/cpu_benchmark/run-bench.c');
+const C_HARNESS_SRC = join(ROOT, 'test/benchmark/run-bench.c');
 const C_HARNESS_BIN = join(ROOT, 'build/transpile/cpu-bench');
-const TS_RUNNER = join(ROOT, 'test/cpu_benchmark/run-bench.js');
+const TS_RUNNER = join(ROOT, 'test/benchmark/run-bench.js');
 
 type ArchResults = { lines: string[]; cyclesPerSec: number };
 type RunnerOutput = { targetCycles: number; results: Record<string, ArchResults> };
@@ -84,16 +88,18 @@ function compareLines(ts: string[], c: string[], arch: string): { ok: boolean; n
   return { ok: true };
 }
 
-console.log(`\n=== CPU Benchmark Comparison (target ${targetCycles} cycles) ===\n`);
+console.log(
+  `\n=== ${pioMode ? 'PIO' : 'CPU'} Benchmark Comparison (target ${targetCycles} cycles) ===\n`
+);
 
 ensureCHarness();
 
 console.log('\n[run] TS emulator (compiled)...');
-const tsResult = run('node', [TS_RUNNER, targetCycles], { cwd: ROOT });
+const tsResult = run('node', [TS_RUNNER, ...modeArgs, targetCycles], { cwd: ROOT });
 const tsOut = parseJSON<RunnerOutput>(tsResult.stdout);
 
 console.log('[run] C emulator...');
-const cResult = run(C_HARNESS_BIN, [targetCycles], { cwd: ROOT });
+const cResult = run(C_HARNESS_BIN, [...modeArgs, targetCycles], { cwd: ROOT });
 const cOut = parseJSON<RunnerOutput>(cResult.stdout);
 
 const archs = ['rp2040', 'arm', 'riscv'];

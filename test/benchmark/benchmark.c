@@ -8,12 +8,17 @@
  *
  * Build: see CMakeLists.txt (PICO_PLATFORM=rp2040, pico_stdlib, UART stdio).
  * Single core, no peripherals beyond UART, no SDK timer — pure CPU work.
+ *
+ * PIO mode: if the host pulls GPIO PIO_MODE_PIN high at startup, the kernels are
+ * skipped. Four PIO state machines run busy programs instead, while the core only
+ * spins and prints the PIO state. This measures the PIO emulation speed.
  */
 
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 #include "pico/stdlib.h"
+#include "hardware/pio.h"
 
 /* Iterations between UART output lines. Tuned so each batch is ~50M cycles
  * on a 125 MHz M0+ (~110k cycles/iter; 450 ≈ 49.5M cycles). */
@@ -130,10 +135,74 @@ static uint32_t bench_sort(uint32_t seed) {
     return acc;
 }
 
+/* ---- PIO mode ----------------------------------------------------------- */
+
+#define PIO_MODE_PIN 28
+#define PIO_SPIN_ITERATIONS 1000000
+
+static const struct {
+    uint8_t address;
+    uint16_t opcode;
+} pio_program[] = {
+    /* SM0: toggle pin 0 with delays, X counts 7..0, then X is inverted */
+    {0, 0xe027}, {1, 0xe101}, {2, 0xe100}, {3, 0x0041}, {4, 0xa029}, {5, 0x0000},
+    /* SM1: shift 2 bits of a counter out to pins 4-5 */
+    {8, 0xe025}, {9, 0xa0e1}, {10, 0x6002}, {11, 0x0049}, {12, 0x0008},
+    /* SM2: sample pins 4-5 into the ISR, push (no block), count */
+    {16, 0x4002}, {17, 0x4021}, {18, 0x8020}, {19, 0x0050},
+    /* SM3: IRQ flag 0 set and clear with delays */
+    {24, 0xc200}, {25, 0xc240}, {26, 0xa442},
+};
+
+static void pio_bench(void) {
+    static const struct {
+        uint8_t start, wrap_top;
+        uint32_t pinctrl;
+    } machines[4] = {
+        {0, 5, 1u << PIO_SM0_PINCTRL_SET_COUNT_LSB},                           /* SET pin 0 */
+        {8, 12, (2u << PIO_SM0_PINCTRL_OUT_COUNT_LSB) | (4u << PIO_SM0_PINCTRL_OUT_BASE_LSB)},
+        {16, 19, 4u << PIO_SM0_PINCTRL_IN_BASE_LSB},                           /* IN base pin 4 */
+        {24, 26, 0},
+    };
+    pio_hw_t *pio = pio0_hw;
+    for (unsigned i = 0; i < sizeof(pio_program) / sizeof(pio_program[0]); i++) {
+        pio->instr_mem[pio_program[i].address] = pio_program[i].opcode;
+    }
+    for (int i = 0; i < 4; i++) {
+        pio->sm[i].execctrl = ((uint32_t)machines[i].wrap_top << PIO_SM0_EXECCTRL_WRAP_TOP_LSB) |
+                              ((uint32_t)machines[i].start << PIO_SM0_EXECCTRL_WRAP_BOTTOM_LSB);
+        pio->sm[i].pinctrl = machines[i].pinctrl;
+    }
+    pio_gpio_init(pio0, 0);
+    pio_gpio_init(pio0, 4);
+    pio_gpio_init(pio0, 5);
+    pio->sm[0].instr = 0xe081; /* set pindirs, 1 */
+    pio->sm[1].instr = 0xa0eb; /* mov osr, ~null */
+    pio->sm[1].instr = 0x6082; /* out pindirs, 2 */
+    for (int i = 0; i < 4; i++) {
+        pio->sm[i].instr = machines[i].start; /* jmp start */
+    }
+    pio->ctrl = 0xf; /* enable all four state machines */
+
+    for (uint32_t iter = 1;; iter++) {
+        for (volatile uint32_t n = 0; n < PIO_SPIN_ITERATIONS; n++) {
+        }
+        printf("iter=%lu pcs=%lu,%lu,%lu,%lu fstat=0x%08lx irq=0x%lx pins=0x%08lx\n", iter,
+               pio->sm[0].addr, pio->sm[1].addr, pio->sm[2].addr, pio->sm[3].addr,
+               pio->fstat, pio->irq, gpio_get_all());
+    }
+}
+
 /* ------------------------------------------------------------------------ */
 
 int main(void) {
     stdio_init_all();
+
+    gpio_init(PIO_MODE_PIN);
+    gpio_pull_down(PIO_MODE_PIN);
+    if (gpio_get(PIO_MODE_PIN)) {
+        pio_bench();
+    }
 
     uint32_t arith_acc = 0, bitops_acc = 0, hash_acc = 0, sort_acc = 0;
     uint32_t iter = 0;
