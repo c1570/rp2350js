@@ -181,6 +181,11 @@ describe('Cortex-M33 Thumb-16 instruction execution', () => {
       expect(r.r0).toBe(5);
       expect(r.C).toBe(false);
     });
+    it('SBCS carry is 0 when Rn=0, Rm=0xFFFFFFFF and C=0', () => {
+      const r = step(0x4188, { r0: 0, r1: 0xffffffff, c: false });
+      expect(r.r0).toBe(0);
+      expect(r.C).toBe(false);
+    });
     it('SBCS normal subtract: no-borrow keeps C=1, borrow clears C', () => {
       // 10 - 3 - 0 (C=1) = 7, no borrow → C=1.
       expect(step(0x4188, { r0: 10, r1: 3, c: true }).r0).toBe(7);
@@ -269,6 +274,22 @@ describe('Cortex-M33 Thumb-16 instruction execution', () => {
       core.regs.Z = true;
       core.executeInstruction();
       expect(core.regs.pc).toBe(SRAM + 2 + ((0x04 << 1) + 2));
+    });
+    it('BLX r1 branches to r1 and links', () => {
+      const { chip, core } = setup();
+      put16(chip, SRAM, 0x4788); // blx r1
+      core.regs.r[1] = (SRAM + 0x101) >>> 0;
+      core.executeInstruction();
+      expect(core.regs.pc).toBe(SRAM + 0x100);
+      expect(core.regs.lr).toBe((SRAM + 3) >>> 0);
+    });
+    it('BLX lr branches to the old LR (pico-sdk generic_save_state)', () => {
+      const { chip, core } = setup();
+      put16(chip, SRAM, 0x47f0); // blx lr
+      core.regs.lr = (SRAM + 0x41) >>> 0;
+      core.executeInstruction();
+      expect(core.regs.pc).toBe(SRAM + 0x40);
+      expect(core.regs.lr).toBe((SRAM + 3) >>> 0);
     });
   });
 

@@ -576,8 +576,8 @@ function dispatchDpModifiedImm(core: CortexM33Core, hw0: number, hw1: number): n
     case 0b1010: // ADC
       writeDpResult(core, rd, addSubFlags(core, rnVal, imm, true, regs.C ? 1 : 0, sBit));
       return 1;
-    case 0b1011: // SBC
-      writeDpResult(core, rd, addSubFlags(core, rnVal, imm + (regs.C ? 0 : 1), false, 0, sBit));
+    case 0b1011: // SBC: Rn + NOT(imm) + C
+      writeDpResult(core, rd, addSubFlags(core, rnVal, ~imm, true, regs.C ? 1 : 0, sBit));
       return 1;
     case 0b1101: {
       // SUB / CMP (S=1, Rd=15 → flags only)
@@ -871,12 +871,8 @@ function dispatchDpShiftedReg(core: CortexM33Core, hw0: number, hw1: number): nu
     case 0b1010: // ADC
       writeDpResult(core, rd, addSubFlags(core, rnVal, shifted, true, regs.C ? 1 : 0, setFlags));
       return 1;
-    case 0b1011: // SBC
-      writeDpResult(
-        core,
-        rd,
-        addSubFlags(core, rnVal, shifted + (regs.C ? 0 : 1), false, 0, setFlags)
-      );
+    case 0b1011: // SBC: Rn + NOT(shifted) + C
+      writeDpResult(core, rd, addSubFlags(core, rnVal, ~shifted, true, regs.C ? 1 : 0, setFlags));
       return 1;
     case 0b1101: {
       // SUB / CMP (S=1, Rd=15 → flags only)
@@ -1304,6 +1300,21 @@ function dispatchMultiply(core: CortexM33Core, hw0: number, hw1: number): number
     regs.r[rd] = (prodHi + acc) >>> 0;
     return 1;
   }
+  if (op === 0b0110) {
+    // SMMLS/SMMLSR: the high 32 bits of (Ra << 32) - Rn*Rm, optionally rounded
+    // by adding 2^31 first. Same field layout as SMMLA.
+    const round = (hw1 >>> 4) & 1;
+    mul64Signed(regs.r[rn], regs.r[rm], core.mul64Scratch);
+    const lo = core.mul64Scratch.lo >>> 0;
+    // Negate the product: the low word is 2^32 - lo with a borrow from the
+    // high word unless lo is zero
+    let negHi = ~core.mul64Scratch.hi;
+    if (lo === 0) negHi = (negHi + 1) | 0;
+    const negLo = lo === 0 ? 0 : 0x100000000 - lo;
+    if (round && negLo >= 0x80000000) negHi = (negHi + 1) | 0;
+    regs.r[rd] = ((regs.r[ra] | 0) + negHi) >>> 0;
+    return 1;
+  }
   if (op === 0b0000) {
     // op1 = 000: MUL/MLA vs MLS, discriminated by op2[1:0] (hw1[5:4]).
     if ((op2 & 0x3) === 0b01) {
@@ -1366,7 +1377,8 @@ function dispatchMultiply(core: CortexM33Core, hw0: number, hw1: number): number
     mul64Signed(regs.r[rn], regs.r[rm], core.mul64Scratch);
     // Never combine the words into a JS Number: 64-bit values lose low bits.
     const lo = ((core.mul64Scratch.lo >>> 0) + accLo) >>> 0;
-    const carry = lo < accLo ? 1 : 0;
+    // Unsigned on both sides: the C build keeps these locals as int32
+    const carry = lo >>> 0 < accLo >>> 0 ? 1 : 0;
     regs.r[rdLo] = lo;
     regs.r[rdHi] = ((core.mul64Scratch.hi >>> 0) + accHi + carry) >>> 0;
     return 2;
@@ -1377,7 +1389,8 @@ function dispatchMultiply(core: CortexM33Core, hw0: number, hw1: number): number
     const accHi = regs.r[rdHi] >>> 0;
     mul64(regs.r[rn] >>> 0, regs.r[rm] >>> 0, core.mul64Scratch);
     const lo = ((core.mul64Scratch.lo >>> 0) + accLo) >>> 0;
-    const carry = lo < accLo ? 1 : 0;
+    // Unsigned on both sides: the C build keeps these locals as int32
+    const carry = lo >>> 0 < accLo >>> 0 ? 1 : 0;
     regs.r[rdLo] = lo;
     regs.r[rdHi] = ((core.mul64Scratch.hi >>> 0) + accHi + carry) >>> 0;
     return 2;

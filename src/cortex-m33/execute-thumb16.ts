@@ -60,7 +60,7 @@ function cyclesIO(core: CortexM33Core, addr: number, write = false): number {
   return 1;
 }
 
-/** Subtract with flags update (used by CMP, SUBS, RSBS, SBCS). */
+/** Subtract with flags update (used by CMP, SUBS, RSBS). */
 // `setFlags` defaults to true for CMP/CMN (which always update flags); the
 // handful of ADDS/SUBS/ADCS/NEGS/SBCS call sites that are conditionally
 // flag-setting per ARMv8-M ("setflags = !InITBlock()" — several 16-bit
@@ -298,8 +298,10 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
   // BLX (register)
   else if (opcode >> 7 === 0b010001111 && (opcode & 0x7) === 0) {
     const Rm = (opcode >> 3) & 0xf;
+    // Read the target before writing LR: `blx lr` branches to the old LR
+    const target = (regs.r[Rm] & ~1) >>> 0;
     regs.lr = (regs.pc | 0x1) >>> 0;
-    regs.pc = (regs.r[Rm] & ~1) >>> 0;
+    regs.pc = target;
     deltaCycles++;
     core.blTaken(core, true);
   }
@@ -762,7 +764,8 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
   else if (opcode >> 6 === 0b0100000110) {
     const Rm = (opcode >> 3) & 0x7;
     const Rdn = opcode & 0x7;
-    regs.r[Rdn] = subFlags(core, regs.r[Rdn], regs.r[Rm] + (1 - (regs.C ? 1 : 0)), !inItBlock);
+    // Rdn + NOT(Rm) + C, so a borrow-in with Rm = 0xffffffff still sets C correctly
+    regs.r[Rdn] = addFlags(core, regs.r[Rdn], ~regs.r[Rm], regs.C ? 1 : 0, !inItBlock);
   }
   // SEV — falls through IT arm above (bf40)
   // STMIA

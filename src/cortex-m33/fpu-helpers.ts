@@ -6,10 +6,9 @@
  * payload semantics.
  */
 
-import { Float32 } from '../utils/types';
+import { Float32, Float64 } from '../utils/types';
 
 const INF = Infinity;
-const NEG_INF = -Infinity;
 const QNAN = NaN;
 
 /** FPSCR exception flag bits. */
@@ -19,6 +18,43 @@ export const FPSCR_OFC = 1 << 2; // overflow
 export const FPSCR_UFC = 1 << 3; // underflow
 export const FPSCR_IXC = 1 << 4; // inexact
 export const FPSCR_IDC = 1 << 7; // input denormal
+/** FPSCR.DN: NaN results are the default NaN. */
+export const FPSCR_DN = 1 << 25;
+export const DEFAULT_NAN_BITS = 0x7fc00000;
+
+function isNaNBits(bits: number): boolean {
+  return (bits & 0x7fffffff) >>> 0 > 0x7f800000;
+}
+
+function isSignallingNaNBits(bits: number): boolean {
+  return isNaNBits(bits) && (bits & 0x00400000) === 0;
+}
+
+/**
+ * ARM FPProcessNaNs for up to three operands given as bit patterns, in the
+ * architecture's operand order (pass 0 for an unused operand). Returns 0 when no
+ * operand is a NaN; otherwise the result bits: the first signalling NaN quieted,
+ * else the first quiet NaN, or the default NaN when FPSCR.DN is set.
+ */
+export function processNaNs(fpscr: number, op1: number, op2: number, op3: number): number {
+  let nan = 0;
+  if (isSignallingNaNBits(op1)) nan = op1;
+  else if (isSignallingNaNBits(op2)) nan = op2;
+  else if (isSignallingNaNBits(op3)) nan = op3;
+  else if (isNaNBits(op1)) nan = op1;
+  else if (isNaNBits(op2)) nan = op2;
+  else if (isNaNBits(op3)) nan = op3;
+  if (nan === 0) return 0;
+  if ((fpscr & FPSCR_DN) !== 0) return DEFAULT_NAN_BITS;
+  return (nan | 0x00400000) >>> 0;
+}
+
+/** FPSCR with IOC set if any operand is a signalling NaN. */
+export function signallingNaNFlags(fpscr: number, op1: number, op2: number, op3: number): number {
+  return isSignallingNaNBits(op1) || isSignallingNaNBits(op2) || isSignallingNaNBits(op3)
+    ? fpscr | FPSCR_IOC
+    : fpscr;
+}
 
 /**
  * Out-parameter for the f32add/f32sub/f32mul/f32div/f32fma/f32sqrt/checkInput/
@@ -112,8 +148,8 @@ export function f32add(fpscr: number, a: Float32, b: Float32, out: FpResult): vo
   checkInput(b, fpscr, out);
   b = out.value;
   fpscr = out.fpscr;
-  const result = Math.fround(a + b);
-  postProcess(result, a, b, fpscr, 'add', out);
+  const result: Float32 = Math.fround(a + b);
+  postProcess(result, a, b, fpscr, out);
 }
 
 export function f32sub(fpscr: number, a: Float32, b: Float32, out: FpResult): void {
@@ -127,8 +163,8 @@ export function f32mul(fpscr: number, a: Float32, b: Float32, out: FpResult): vo
   checkInput(b, fpscr, out);
   b = out.value;
   fpscr = out.fpscr;
-  const result = Math.fround(a * b);
-  postProcess(result, a, b, fpscr, 'mul', out);
+  const result: Float32 = Math.fround(a * b);
+  postProcess(result, a, b, fpscr, out);
 }
 
 export function f32div(fpscr: number, a: Float32, b: Float32, out: FpResult): void {
@@ -146,8 +182,8 @@ export function f32div(fpscr: number, a: Float32, b: Float32, out: FpResult): vo
     out.fpscr = fpscr;
     return;
   }
-  const result = Math.fround(a / b);
-  postProcess(result, a, b, fpscr, 'div', out);
+  const result: Float32 = Math.fround(a / b);
+  postProcess(result, a, b, fpscr, out);
 }
 
 /**
@@ -176,15 +212,17 @@ export function f32fma(
   checkInput(b, fpscr, out);
   b = out.value;
   fpscr = out.fpscr;
-  // 0 * Infinity is invalid regardless of the addend (matches f32mul/postProcess's check).
+  // 0 * Infinity is invalid regardless of the addend; postProcess cannot see it once the product is NaN.
   if ((a === 0 || b === 0) && (Math.abs(a) === INF || Math.abs(b) === INF)) {
     fpscr |= FPSCR_IOC;
   }
-  let product = a * b;
+  // The product of two singles is exact in double precision; keep it there
+  let product: Float64 = a;
+  product *= b;
   if (negateProduct) product = -product;
-  const signedAddend = negateAddend ? -addend : addend;
-  const result = Math.fround(signedAddend + product);
-  postProcess(result, signedAddend, product, fpscr, 'add', out);
+  const signedAddend: Float32 = negateAddend ? -addend : addend;
+  const result: Float32 = Math.fround(signedAddend + product);
+  postProcess(result, signedAddend, product, fpscr, out);
 }
 
 export function f32sqrt(fpscr: number, a: Float32, out: FpResult): void {
@@ -196,27 +234,15 @@ export function f32sqrt(fpscr: number, a: Float32, out: FpResult): void {
     out.fpscr = fpscr | FPSCR_IOC;
     return;
   }
-  const result = Math.fround(Math.sqrt(a));
-  postProcess(result, a, 0, fpscr, 'sqrt', out);
+  const result: Float32 = Math.fround(Math.sqrt(a));
+  postProcess(result, a, 0, fpscr, out);
 }
 
 /** Detect overflow/underflow/inexact and update flags. */
-function postProcess(
-  result: Float32,
-  a: Float32,
-  b: Float32,
-  fpscr: number,
-  op: string,
-  out: FpResult
-): void {
+function postProcess(result: Float32, a: Float32, b: Float32, fpscr: number, out: FpResult): void {
   if (isNaN(result)) {
-    if (
-      op === 'mul' &&
-      (a === 0 || b === 0) &&
-      (a === INF || b === INF || a === NEG_INF || b === NEG_INF)
-    ) {
-      fpscr |= FPSCR_IOC;
-    }
+    // A NaN from non-NaN operands is an invalid operation (inf - inf, 0 * inf, 0 / 0)
+    if (!isNaN(a) && !isNaN(b)) fpscr |= FPSCR_IOC;
     out.value = result;
     out.fpscr = fpscr;
     return;

@@ -1,7 +1,7 @@
 // Standalone correctness checks for C function helpers cts2c.js emits in
 // place of transpiled TS (see its FunctionDeclaration name-override blocks):
 //
-//  - floatToBits/bitsToFloat/isSignNegative/readDouble/writeDouble's bit-punning
+//  - floatToBits/bitsToFloat/stateF64* bit-punning
 //    bodies, exercised with non-trivial (non-integer-valued) float/double values —
 //    deliberately NOT covered by any of the reference demos' CRC32 parity tests,
 //    which is exactly how the pre-fix bug (wrong C parameter/return types causing
@@ -911,38 +911,6 @@ int main(void) {
   uint32_t neg_bits = 0xC0200000u;
   checkU32("floatToBits(-2.5f)", (uint32_t)floatToBits(neg_f), neg_bits);
   checkF32("bitsToFloat(0xC0200000)", bitsToFloat((int32_t)neg_bits), neg_f);
-
-  // isSignNegative: real double bit-sign check, not a truncated-then-reconverted value.
-  checkBool("isSignNegative(3.14159)", isSignNegative(3.14159), false);
-  checkBool("isSignNegative(-3.14159)", isSignNegative(-3.14159), true);
-  checkBool("isSignNegative(-0.0)", isSignNegative(-0.0), true);
-  checkBool("isSignNegative(0.0)", isSignNegative(0.0), false);
-
-  // readDouble/writeDouble: round-trip a genuinely fractional double through the
-  // "halves" storage DCP registers actually use.
-  M33CoreState st;
-  uint32_t halves[16] = {0};
-  st.dcpHalves = halves;
-  double pi = 3.14159265358979;
-  writeDouble(&st, 2, pi);
-  checkF64("readDouble(writeDouble(pi))", readDouble(&st, 2), pi);
-
-  double negVal = -123456.789;
-  writeDouble(&st, 5, negVal);
-  checkF64("readDouble(writeDouble(-123456.789))", readDouble(&st, 5), negVal);
-
-  // f64ToI32Sat/f64ToU32Sat (DCP d2i/d2u): a plain `number` param truncates to
-  // int32_t at the call boundary, discarding the fractional part BEFORE the
-  // function's own truncate-toward-zero logic ever runs — 42.9 truncated to 42
-  // (int32_t) first, then to 42 again, silently matching by coincidence; the real
-  // bug shows on a value whose int32-truncated bit pattern differs from its
-  // correct double-truncated one, e.g. anything requiring the saturation checks
-  // to see the ORIGINAL fractional value, or simply a large fractional value.
-  checkI32("f64ToI32Sat(42.9)", f64ToI32Sat(42.9), 42);
-  checkI32("f64ToI32Sat(-42.9)", f64ToI32Sat(-42.9), -42);
-  checkI32("f64ToI32Sat(3000000000.5)", f64ToI32Sat(3000000000.5), 0x7fffffff);
-  checkU32("f64ToU32Sat(42.9)", (uint32_t)f64ToU32Sat(42.9), 42u);
-  checkU32("f64ToU32Sat(5000000000.5)", (uint32_t)f64ToU32Sat(5000000000.5), 0xffffffffu);
 
   // stateF64Lo/Hi/From: the save-state stream's own
   // bit-reinterpretation bodies. 0.1 has no finite binary representation, so a

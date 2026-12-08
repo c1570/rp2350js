@@ -118,7 +118,8 @@ export class CortexM33Core implements ICpuCore {
   readonly immCarryScratch: ImmCarry;
 
   /** Reusable out-parameter scratch for execute-thumb32.ts's mul64/mul64Signed (see
-   * Mul64Result's own comment) — same reasoning/pattern as fpResultScratch above. */
+   * Mul64Result's own comment) and for the 64-bit arithmetic in dcp.ts — same
+   * reasoning/pattern as fpResultScratch above. */
   readonly mul64Scratch: Mul64Result;
 
   constructor(readonly chip: RP2350, readonly coreLabel: string, readonly coreIndex: number) {

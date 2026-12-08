@@ -171,9 +171,9 @@ export interface M33CoreState {
   fpccr: number;
   fpcar: number;
   fpdscr: number;
-  // DCP (double-precision coprocessor): 8 doubles × 2 u32 halves.
-  dcpHalves: Uint32Array;
-  dcpStatus: number;
+  // DCP (double-precision coprocessor) registers: the Secure and Non-secure instances,
+  // eight words each (see cortex-m33/dcp.ts).
+  dcpRegs: Uint32Array;
   // RCP (redundancy coprocessor): per-core salt + count.
   rcpSalt: number;
   rcpSaltValid: boolean;
@@ -290,8 +290,7 @@ export class RPPPB2350<ChipType extends IRPChip = IRPChip> extends BasePeriphera
       fpccr: 0,
       fpcar: 0,
       fpdscr: 0,
-      dcpHalves: new Uint32Array(16),
-      dcpStatus: 0,
+      dcpRegs: new Uint32Array(16),
       rcpSalt: 0,
       rcpSaltValid: false,
       rcpCount: 0,
@@ -703,8 +702,7 @@ export class RPPPB2350<ChipType extends IRPChip = IRPChip> extends BasePeriphera
     st.fpccr = s.i32(st.fpccr);
     st.fpcar = s.i32(st.fpcar);
     st.fpdscr = s.i32(st.fpdscr);
-    s.u32array(st.dcpHalves, 16);
-    st.dcpStatus = s.i32(st.dcpStatus);
+    s.u32array(st.dcpRegs, 16);
     // Only ever assigned from the register array, so its live form is unsigned.
     st.rcpSalt = s.u32(st.rcpSalt);
     st.rcpSaltValid = s.bool(st.rcpSaltValid);

@@ -23,9 +23,10 @@ function putInsn32(chip: RP2350, addr: number, hw0: number, hw1: number) {
 function step32(
   hw0: number,
   hw1: number,
-  opts?: { r0?: number; r1?: number; r2?: number; r3?: number; r4?: number }
+  opts?: { r0?: number; r1?: number; r2?: number; r3?: number; r4?: number; c?: boolean }
 ) {
   const { chip, core } = setup();
+  if (opts?.c !== undefined) core.regs.C = opts.c;
   if (opts?.r0 !== undefined) core.regs.r[0] = opts.r0 >>> 0;
   if (opts?.r1 !== undefined) core.regs.r[1] = opts.r1 >>> 0;
   if (opts?.r2 !== undefined) core.regs.r[2] = opts.r2 >>> 0;
@@ -46,6 +47,7 @@ function step32(
     pc: core.regs.pc,
     N: core.regs.N,
     Z: core.regs.Z,
+    C: core.regs.C,
     Q: core.regs.Q,
   };
 }
@@ -241,6 +243,23 @@ describe('Cortex-M33 Thumb-32 instructions', () => {
       // Ra=0b1111: hw1 = (0xf<<12)|(rd=0<<8)|rm=2 = 0xf002.
       const r = step32(0xfb51, 0xf002, { r1: 0x10000, r2: 0x10000 });
       expect(r.r0).toBe(1);
+    });
+    // SMMLS/SMMLSR: hw0=0xfb6n, same field layout; result = ((Ra << 32) - Rn*Rm)[63:32],
+    // with 2^31 added first for the rounding form
+    it.each([
+      [0x10000, 0x10000, 7, false],
+      [0x10000, 0x18000, 5, false],
+      [0x10000, 0x18000, 5, true],
+      [0x10000, 0x10000, 0, false],
+      [-0x10000 >>> 0, 0x18000, 0, false],
+      [-0x10000 >>> 0, 0x18000, 0, true],
+      [0x12345678, 0x9abcdef0, 0x7fffffff, true],
+      [0x80000000, 0x80000000, 0x80000000, false],
+    ])('SMMLS(R) r0 = r3 - r1*r2: %s * %s from %s, rounded %s', (a, b, acc, round) => {
+      const product = BigInt.asIntN(32, BigInt(a)) * BigInt.asIntN(32, BigInt(b));
+      const exact = (BigInt.asIntN(32, BigInt(acc)) << 32n) - product + (round ? 0x80000000n : 0n);
+      const r = step32(0xfb61, round ? 0x3012 : 0x3002, { r1: a, r2: b, r3: acc });
+      expect(r.r0 >>> 0).toBe(Number(BigInt.asUintN(32, exact >> 32n)));
     });
     it('SMMULR rounds to nearest (away from low-word >= 2^31)', () => {
       // 0x18000*0x10000 = 0x1_8000_0000 → round → 2. hw1=0xf012 (R=1).
@@ -762,6 +781,27 @@ describe('Cortex-M33 Thumb-32 instructions', () => {
       expect(core.regs.N).toBe(false);
       expect(core.regs.C).toBe(true);
       expect(core.regs.V).toBe(false);
+    });
+
+    // SBC is Rn + NOT(op2) + C; with op2 = 0xffffffff and C = 0 the subtrahend
+    // is 2^32, which libgcc's __adddf3 relies on (sbcs.w r0, lr, r0 with lr = 0)
+    it.each([
+      // rn, op2, carry in, result, carry out
+      [0, 0xffffffff, false, 0, false],
+      [5, 0xffffffff, false, 5, false],
+      [0, 0xffffffff, true, 1, false],
+      [10, 3, true, 7, true],
+      [3, 10, true, 0xfffffff9, false],
+      [0x80000000, 0, false, 0x7fffffff, true],
+    ])('SBCS.W r0, r1, r2 (register): %s - %s with C=%s', (rn, op2, c, result, carry) => {
+      const r = step32(0xeb71, 0x0002, { r1: rn, r2: op2, c });
+      expect(r.r0 >>> 0).toBe(result);
+      expect(r.C).toBe(carry);
+    });
+    it('SBCS.W r0, r1, #0xffffffff (immediate) with C=0 borrows', () => {
+      const r = step32(0xf171, 0x30ff, { r1: 0, c: false });
+      expect(r.r0 >>> 0).toBe(0);
+      expect(r.C).toBe(false);
     });
   });
 

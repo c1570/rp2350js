@@ -220,6 +220,57 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
     expect(u32ToF32(core.regs.r[0])).toBeCloseTo(-7.0, 6);
   });
 
+  it.each([
+    // [hw1, first S register]: Sm = Vm:M
+    [0x0a11, 2], // vmov r0, r1, s2, s3
+    [0x0a30, 1], // vmov r0, r1, s1, s2
+    [0x0a1f, 30], // vmov r0, r1, s30, s31
+  ])('VMOV r0, r1, Sm, Sm+1 (MRRC, hw1=%s) reads S%i and the next', (hw1, sm) => {
+    const { chip, core } = setup();
+    for (let i = 0; i < 32; i++) core.regs.s[i] = 0x1000 + i;
+    put32(chip, SRAM, 0xec51, hw1);
+    core.PC = SRAM;
+    core.executeInstruction();
+    expect(core.regs.r[0]).toBe(0x1000 + sm);
+    expect(core.regs.r[1]).toBe(0x1000 + sm + 1);
+  });
+
+  it('VMOV s1, s2, r3, r4 (MCRR) writes S1 and S2', () => {
+    const { chip, core } = setup();
+    core.regs.r[3] = 0x11111111;
+    core.regs.r[4] = 0x22222222;
+    put32(chip, SRAM, 0xec44, 0x3a30);
+    core.PC = SRAM;
+    core.executeInstruction();
+    expect(core.regs.s[0]).toBe(0);
+    expect(core.regs.s[1] >>> 0).toBe(0x11111111);
+    expect(core.regs.s[2] >>> 0).toBe(0x22222222);
+  });
+
+  it('VMOV r0, r1, d7 (two words of a doubleword → two ARM)', () => {
+    // vmov r0, r1, d7: hw0=0xec51, hw1=0x0b17 (printf's double formatting uses it)
+    const { chip, core } = setup();
+    core.regs.s[14] = 0x89abcdef; // d7 low word
+    core.regs.s[15] = 0x01234567; // d7 high word
+    put32(chip, SRAM, 0xec51, 0x0b17);
+    core.PC = SRAM;
+    core.executeInstruction();
+    expect(core.regs.r[0] >>> 0).toBe(0x89abcdef);
+    expect(core.regs.r[1] >>> 0).toBe(0x01234567);
+  });
+
+  it('VMOV d3, r2, r5 (two ARM → a doubleword)', () => {
+    // vmov d3, r2, r5: hw0=0xec45, hw1=0x2b13
+    const { chip, core } = setup();
+    core.regs.r[2] = 0xdeadbeef;
+    core.regs.r[5] = 0x40091eb8;
+    put32(chip, SRAM, 0xec45, 0x2b13);
+    core.PC = SRAM;
+    core.executeInstruction();
+    expect(core.regs.s[6] >>> 0).toBe(0xdeadbeef);
+    expect(core.regs.s[7] >>> 0).toBe(0x40091eb8);
+  });
+
   it('VLDM r3!, {s8, s9, s10} loads 3 S regs from arbitrary base', () => {
     // vldmia r3, {s8, s9, s10}: hw0=0xec93, hw1=0x4a03
     const { chip, core } = setup();
@@ -789,5 +840,68 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
       expect(chip.readUint32(SRAM + 0x44)).toBe(f32ToU32(4.0));
       expect(chip.readUint32(SRAM + 0x48)).toBe(f32ToU32(-0.5));
     });
+  });
+});
+
+describe('Cortex-M33 FPU NaN results (FPProcessNaNs)', () => {
+  const QNAN_PAYLOAD = 0x7fc01234;
+  const SNAN = 0x7f800001;
+  const IOC = 1;
+
+  function run(hw0: number, hw1: number, s1: number, s2: number, s0 = 0, fpscr = 0) {
+    const { chip, core } = setup();
+    core.regs.s[0] = s0;
+    core.regs.s[1] = s1;
+    core.regs.s[2] = s2;
+    core.regs.fpscr = fpscr;
+    put32(chip, SRAM, hw0, hw1);
+    core.PC = SRAM;
+    core.executeInstruction();
+    return { result: core.regs.s[0] >>> 0, fpscr: core.regs.fpscr };
+  }
+
+  it.each([
+    ['vadd', 0xee30, 0x0a81],
+    ['vmul', 0xee20, 0x0a81],
+  ])('%s quiets the first signalling NaN, which takes priority over a quiet NaN', (_, hw0, hw1) => {
+    const r = run(hw0, hw1, QNAN_PAYLOAD, SNAN);
+    expect(r.result).toBe(0x7fc00001);
+    expect(r.fpscr & IOC).toBe(IOC);
+  });
+
+  it('VADD.F32 propagates a quiet NaN payload without IOC', () => {
+    const r = run(0xee30, 0x0a81, f32ToU32(1), QNAN_PAYLOAD);
+    expect(r.result).toBe(QNAN_PAYLOAD);
+    expect(r.fpscr & IOC).toBe(0);
+  });
+
+  it('VADD.F32 gives the default NaN when FPSCR.DN is set', () => {
+    const r = run(0xee30, 0x0a81, QNAN_PAYLOAD, f32ToU32(1), 0, 1 << 25);
+    expect(r.result).toBe(0x7fc00000);
+  });
+
+  it('VNMUL.F32 negates a propagated NaN', () => {
+    const r = run(0xee20, 0x0ac1, QNAN_PAYLOAD, f32ToU32(2));
+    expect(r.result).toBe((QNAN_PAYLOAD | 0x80000000) >>> 0);
+  });
+
+  it('VSUB.F32 of equal infinities gives the positive default NaN', () => {
+    const inf = f32ToU32(Infinity);
+    const r = run(0xee30, 0x0ac1, inf, inf);
+    expect(r.result).toBe(0x7fc00000);
+    expect(r.fpscr & IOC).toBe(IOC);
+  });
+
+  it('VSQRT.F32 quiets a signalling NaN', () => {
+    const r = run(0xeeb1, 0x0ae0, SNAN, 0);
+    expect(r.result).toBe(0x7fc00001);
+    expect(r.fpscr & IOC).toBe(IOC);
+  });
+
+  it('VFMA.F32 propagates a NaN addend, except for infinity times zero', () => {
+    expect(run(0xeea0, 0x0a81, f32ToU32(2), f32ToU32(3), QNAN_PAYLOAD).result).toBe(QNAN_PAYLOAD);
+    const r = run(0xeea0, 0x0a81, f32ToU32(Infinity), 0, QNAN_PAYLOAD);
+    expect(r.result).toBe(0x7fc00000);
+    expect(r.fpscr & IOC).toBe(IOC);
   });
 });

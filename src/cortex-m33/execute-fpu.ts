@@ -35,6 +35,15 @@ export function bitsToFloat(bits: number): Float32 {
   return f32BitsScratch[0];
 }
 
+/**
+ * Bits of an arithmetic result. A NaN here comes from an invalid operation on
+ * non-NaN operands, which gives the default NaN on the M33; JS and the host CPU
+ * each have their own NaN conventions.
+ */
+function resultBits(f: Float32): number {
+  return isNaN(f) ? fpu.DEFAULT_NAN_BITS : floatToBits(f);
+}
+
 export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): number {
   const regs = core.regs;
   let fpscr = regs.fpscr;
@@ -59,6 +68,14 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
     const sd = getSd(hw0, hw1);
     const sn = getSn(hw0, hw1);
     const sm = getSm(hw0, hw1);
+    const nan = fpu.processNaNs(fpscr, regs.s[sn], regs.s[sm], 0);
+    if (nan !== 0) {
+      // VNMUL negates its result, NaNs included
+      const negate = opc1 === 0x2 && (hw1 & 0x40) !== 0;
+      regs.s[sd] = negate ? (nan ^ 0x80000000) >>> 0 : nan;
+      regs.fpscr = fpu.signallingNaNFlags(fpscr, regs.s[sn], regs.s[sm], 0);
+      return 1;
+    }
     const a = bitsToFloat(regs.s[sn]);
     const b = bitsToFloat(regs.s[sm]);
     let result: Float32;
@@ -83,7 +100,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
       result = core.fpResultScratch.value;
       fpscr = core.fpResultScratch.fpscr;
     }
-    regs.s[sd] = floatToBits(result);
+    regs.s[sd] = resultBits(result);
     regs.fpscr = fpscr;
     return 1;
   }
@@ -105,6 +122,22 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
     const sm = getSm(hw0, hw1);
     const negateAddend = opc1 === 0x9; // VFNMA/VFNMS
     const negateProduct = (hw1 & 0x40) !== 0; // VFMS/VFNMA (hw1[6]=1 in both families)
+    // FPMulAdd(addend, op1, op2) sees the operands after these negations
+    const addendBits = negateAddend ? (regs.s[sd] ^ 0x80000000) >>> 0 : regs.s[sd];
+    const op1Bits = negateProduct ? (regs.s[sn] ^ 0x80000000) >>> 0 : regs.s[sn];
+    const nan = fpu.processNaNs(fpscr, addendBits, op1Bits, regs.s[sm]);
+    if (nan !== 0) {
+      let flags = fpu.signallingNaNFlags(fpscr, addendBits, op1Bits, regs.s[sm]);
+      // A quiet NaN addend still gives the default NaN for infinity times zero
+      const product0 = (op1Bits & 0x7fffffff) === 0 || (regs.s[sm] & 0x7fffffff) === 0;
+      const productInf =
+        (op1Bits & 0x7fffffff) === 0x7f800000 || (regs.s[sm] & 0x7fffffff) === 0x7f800000;
+      const invalidProduct = product0 && productInf;
+      if (invalidProduct) flags |= fpu.FPSCR_IOC;
+      regs.s[sd] = invalidProduct ? fpu.DEFAULT_NAN_BITS : nan;
+      regs.fpscr = flags;
+      return 1;
+    }
     fpu.f32fma(
       fpscr,
       bitsToFloat(regs.s[sd]),
@@ -114,7 +147,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
       negateProduct,
       core.fpResultScratch
     );
-    regs.s[sd] = floatToBits(core.fpResultScratch.value);
+    regs.s[sd] = resultBits(core.fpResultScratch.value);
     regs.fpscr = core.fpResultScratch.fpscr;
     return 1;
   }
@@ -152,9 +185,15 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
       // VABS and VNEG only touch the sign bit, NaN payloads included.
       regs.s[sd] = regs.s[sm] & 0x7fffffff;
     } else if (opc3 === 1 && nBit === 1) {
-      fpu.f32sqrt(fpscr, bitsToFloat(regs.s[sm]), core.fpResultScratch);
-      fpscr = core.fpResultScratch.fpscr;
-      regs.s[sd] = floatToBits(core.fpResultScratch.value);
+      const nan = fpu.processNaNs(fpscr, regs.s[sm], 0, 0);
+      if (nan !== 0) {
+        fpscr = fpu.signallingNaNFlags(fpscr, regs.s[sm], 0, 0);
+        regs.s[sd] = nan;
+      } else {
+        fpu.f32sqrt(fpscr, bitsToFloat(regs.s[sm]), core.fpResultScratch);
+        fpscr = core.fpResultScratch.fpscr;
+        regs.s[sd] = resultBits(core.fpResultScratch.value);
+      }
     } else if (opc3 === 1 && nBit === 0) {
       regs.s[sd] = (regs.s[sm] ^ 0x80000000) >>> 0;
     } else if (opc3 === 4 || opc3 === 5) {
@@ -243,15 +282,16 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
     return 1;
   }
 
-  // MCRR/MRRC VMOV (two ARM regs ↔ two FP regs). hw0[7:4]=0100 (MCRR, ARM→FP)
-  // or 0101 (MRRC, FP→ARM). opc1=hw1[7:4]=1, CRm=hw1[3:0] encodes the starting
-  // S register. Rt2=hw0[3:0], Rt=hw1[15:12], coproc=hw1[11:8]=10.
+  // MCRR/MRRC VMOV (two ARM regs ↔ two consecutive S regs). hw0[7:4]=0100 (MCRR,
+  // ARM→FP) or 0101 (MRRC, FP→ARM). Sm = Vm:M = hw1[3:0]:hw1[5]; Sm+1 must exist,
+  // so Sm=31 is undefined. Rt2=hw0[3:0], Rt=hw1[15:12], coproc=hw1[11:8]=10.
   if (((hw0 & 0xfff0) === 0xec40 || (hw0 & 0xfff0) === 0xec50) && coproc === 10) {
+    if ((hw1 & 0xd0) !== 0x10) return -1;
     const isLoad = (hw0 >>> 4) & 1; // 0=MCRR(ARM→FP), 1=MRRC(FP→ARM)
     const rt = (hw1 >>> 12) & 0xf;
     const rt2 = hw0 & 0xf;
-    const crm = hw1 & 0xf;
-    const sn = ((crm & 1) << 4) | ((crm >>> 1) << 1);
+    const sn = ((hw1 & 0xf) << 1) | ((hw1 >>> 5) & 1);
+    if (sn === 31) return -1;
     const sm = sn + 1;
     if (isLoad) {
       // MRRC: FP → ARM
@@ -261,6 +301,26 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
       // MCRR: ARM → FP
       regs.s[sn] = regs.r[rt] >>> 0;
       regs.s[sm] = regs.r[rt2] >>> 0;
+    }
+    return 1;
+  }
+
+  // VMOV between two ARM registers and a doubleword: VMOV Dm, Rt, Rt2 (hw0[7:4]=0100)
+  // or VMOV Rt, Rt2, Dm (0101), with coproc=11. Dm = M:Vm = hw1[5]:hw1[3:0]; its low
+  // word (S2m) pairs with Rt, its high word (S2m+1) with Rt2. The M33 has D0..D15
+  // only, so M=1 is undefined.
+  if (((hw0 & 0xfff0) === 0xec40 || (hw0 & 0xfff0) === 0xec50) && coproc === 11) {
+    if ((hw1 & 0xd0) !== 0x10) return -1;
+    const toArm = (hw0 >>> 4) & 1;
+    const rt = (hw1 >>> 12) & 0xf;
+    const rt2 = hw0 & 0xf;
+    const sLow = (hw1 & 0xf) << 1;
+    if (toArm) {
+      regs.r[rt] = regs.s[sLow];
+      regs.r[rt2] = regs.s[sLow + 1];
+    } else {
+      regs.s[sLow] = regs.r[rt] >>> 0;
+      regs.s[sLow + 1] = regs.r[rt2] >>> 0;
     }
     return 1;
   }

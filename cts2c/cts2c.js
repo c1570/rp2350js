@@ -2349,7 +2349,7 @@ function emitImpl(node, out) {
           break;
         }
       }
-      // Float/double bit-reinterpretation helpers (execute-fpu.ts/coprocessor.ts/
+      // Float/double bit-reinterpretation helpers (execute-fpu.ts/
       // utils/save-state.ts): their
       // real TS bodies alias a Float32Array/Uint32Array (or Float64Array/Uint32Array)
       // pair over one ArrayBuffer to reinterpret bits — safe in JS, but transpiled
@@ -2360,16 +2360,7 @@ function emitImpl(node, out) {
       // is always well-defined, and GCC/Clang at -O1+ fold a constant-size memcpy into
       // a scalar down to a register move, so this costs nothing once optimized.
       if (
-        [
-          'floatToBits',
-          'bitsToFloat',
-          'isSignNegative',
-          'readDouble',
-          'writeDouble',
-          'stateF64Lo',
-          'stateF64Hi',
-          'stateF64From',
-        ].includes(name)
+        ['floatToBits', 'bitsToFloat', 'stateF64Lo', 'stateF64Hi', 'stateF64From'].includes(name)
       ) {
         const fn = freeFunctions.get(name);
         if (fn) {
@@ -2384,19 +2375,6 @@ function emitImpl(node, out) {
           } else if (name === 'bitsToFloat') {
             out.push(`  float __pun_f; memcpy(&__pun_f, &${p[0]}, sizeof(__pun_f));`);
             out.push(`  return __pun_f;`);
-          } else if (name === 'isSignNegative') {
-            out.push(`  uint64_t __pun_bits; memcpy(&__pun_bits, &${p[0]}, sizeof(__pun_bits));`);
-            out.push(`  return (__pun_bits >> 63) != 0;`);
-          } else if (name === 'readDouble') {
-            out.push(
-              `  uint64_t __pun_bits = ((uint64_t)${p[0]}->dcpHalves[${p[1]} * 2 + 1] << 32) | (uint64_t)${p[0]}->dcpHalves[${p[1]} * 2];`
-            );
-            out.push(`  double __pun_d; memcpy(&__pun_d, &__pun_bits, sizeof(__pun_d));`);
-            out.push(`  return __pun_d;`);
-          } else if (name === 'writeDouble') {
-            out.push(`  uint64_t __pun_bits; memcpy(&__pun_bits, &${p[2]}, sizeof(__pun_bits));`);
-            out.push(`  ${p[0]}->dcpHalves[${p[1]} * 2] = (uint32_t)(__pun_bits & 0xffffffffu);`);
-            out.push(`  ${p[0]}->dcpHalves[${p[1]} * 2 + 1] = (uint32_t)(__pun_bits >> 32);`);
           } else if (name === 'stateF64Lo') {
             out.push(`  uint64_t __pun_bits; memcpy(&__pun_bits, &${p[0]}, sizeof(__pun_bits));`);
             out.push(`  return (int32_t)(uint32_t)(__pun_bits & 0xffffffffu);`);
@@ -4473,7 +4451,9 @@ function emitExpr(node, funcName, params, ctx, opts) {
             ceil: 'ceil',
             trunc: 'trunc',
             round: 'round',
-            abs: 'abs',
+            // C's abs() takes an int and would truncate a float argument
+            // (abs(0.5f) == 0)
+            abs: 'fabs',
             sqrt: 'sqrt',
             min: 'min',
             max: 'max',
