@@ -357,6 +357,20 @@ describe('Cortex-M33 exception entry/return + NVIC', () => {
       expect(core.regs.s[0]).toBe(0x7f800001);
     });
 
+    it('SysTick counts down from the reload value at SYST_CSR 0xe000e010', () => {
+      const chip = new RP2350({ coreArch: 'arm' });
+      chip.currentCore = 0;
+      chip.writeUint32(0xe000e014, 0xffffff); // SYST_RVR
+      chip.writeUint32(0xe000e018, 0); // SYST_CVR
+      chip.writeUint32(0xe000e010, 5); // SYST_CSR: enable, processor clock
+      expect(chip.readUint32(0xe000e010) & 5).toBe(5);
+      expect(chip.readUint32(0xe000e014)).toBe(0xffffff);
+      for (let i = 0; i < 100; i++) chip.clock.tick(10);
+      const first = chip.readUint32(0xe000e018);
+      for (let i = 0; i < 100; i++) chip.clock.tick(10);
+      expect(chip.readUint32(0xe000e018)).toBeLessThan(first);
+    });
+
     it('SysTick CVR write clears COUNTFLAG', () => {
       const chip = new RP2350({ coreArch: 'arm' });
       chip.currentCore = 0;
@@ -364,8 +378,8 @@ describe('Cortex-M33 exception entry/return + NVIC', () => {
       // Set COUNTFLAG as if SysTick had counted to 0.
       st.systickCountFlag = true;
       expect(st.systickCountFlag).toBe(true);
-      // Write any value to SYST_CVR (offset 0x018 from SYSTICK_BASE 0xe000e010).
-      chip.writeUint32(0xe000e028, 0);
+      // Write any value to SYST_CVR (0xe000e018).
+      chip.writeUint32(0xe000e018, 0);
       // COUNTFLAG must be cleared by the CVR write (ARMv8-M §B3.3).
       expect(st.systickCountFlag).toBe(false);
     });

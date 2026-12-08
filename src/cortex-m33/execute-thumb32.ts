@@ -306,6 +306,8 @@ export function executeThumb32(
       if (writeback && (!isLoad || (list & (1 << rn)) === 0)) {
         regs.r[rn] = op === 0b01 ? (regs.r[rn] + 4 * count) >>> 0 : (regs.r[rn] - 4 * count) >>> 0;
       }
+      // One cycle per register; the register loaded last is late (load-use.ts)
+      let cycles = 0;
       for (let i = 0; i < 16; i++) {
         if (list & (1 << i)) {
           if (isLoad) {
@@ -316,10 +318,14 @@ export function executeThumb32(
             core.chip.writeUint32(addr, regs.r[i]);
           }
           addr = (addr + 4) >>> 0;
-          deltaCycles++;
+          cycles++;
         }
       }
-      return deltaCycles;
+      if (!isLoad || list === 0) return cycles > 0 ? cycles : 1;
+      // Loading PC branches, with the same refill cost as the 16-bit POP
+      if (list & 0x8000) return cycles + 2;
+      core.loadDest = 31 - Math.clz32(list);
+      return cycles;
     }
     if (
       sub === 0b00 &&
@@ -442,13 +448,14 @@ export function executeThumb32(
       } else {
         regs.r[rt] = core.chip.readUint32(addr) >>> 0;
         regs.r[rt2] = core.chip.readUint32((addr + 4) >>> 0) >>> 0;
+        core.loadDest = rt2;
       }
       // Writeback: W=1 writes offsetAddr back to Rn (pre-indexed-writeback or
       // post-indexed, which encodes P=0,W=1).
       if (w && rn !== 15) {
         regs.r[rn] = offsetAddr;
       }
-      return 3;
+      return 2;
     }
     if (sub === 0b01) {
       // Data-processing (shifted register).
@@ -1057,6 +1064,7 @@ function dispatchLoadStoreSingle(
   }
 
   if (wbAddr >= 0 && rn !== 15) regs.r[rn] = wbAddr >>> 0;
+  if (isLoad && rt !== 15) core.loadDest = rt;
   // Same pipelined single-cycle cost as the 16-bit loads and stores.
   return 1;
 }

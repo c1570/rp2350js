@@ -33,7 +33,7 @@ import { SaveStateStream } from '../utils/save-state';
 // from 0xe0000000, NOT the 12-bit-only offset used by the RP2040 PPB.
 // This keeps DWT (0xe0001000) from aliasing with NVIC (0xe000e100).
 const NVIC_BASE = 0x000e100;
-const SYSTICK_BASE = 0x000e010;
+const SYSTICK_BASE = 0x000e000;
 const SCB_BASE = 0x000ed00;
 
 // SCB register offsets.

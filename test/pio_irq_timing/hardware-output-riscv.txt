@@ -1,0 +1,11 @@
+--- pio irq timing (riscv): cycles ---
+force nops           entry   40..  40  extra   84..  84  total  135.. 135
+force wfi            entry   45..  45  extra    0..   0  total    6..   6
+sm irq div1 nops     entry   42..  42  extra   82..  82  total  138.. 138
+sm irq div1 wfi      entry   49..  49  extra    0..   0  total    9..   9
+sm irq div4 nops     entry   45..  48  extra   82..  82  total  138.. 138
+sm irq div4 wfi      entry   52..  54  extra    0..   0  total   12..  14
+rx fifo div1 nops    entry   46..  46  extra   87..  87  total  143.. 143
+rx fifo div1 wfi     entry   52..  52  extra    0..   0  total   12..  12
+rx fifo div4 nops    entry   52..  55  extra   87..  87  total  143.. 143
+--- done ---

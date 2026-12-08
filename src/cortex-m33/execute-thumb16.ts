@@ -137,6 +137,10 @@ export function checkTraceMagicM33(core: CortexM33Core, opcodePC: number) {
   }
 }
 
+// Extra cycles of a wfi on an RP2350A (sleep entry and wake-up), also when an interrupt is
+// already pending.
+const WFI_CYCLES = 14;
+
 export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: number): number {
   const regs = core.regs;
   let deltaCycles = 1;
@@ -395,6 +399,7 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     } else {
       // NOP (bf00), YIELD (bf10), WFE (bf20), WFI (bf30), SEV (bf40).
       handleHint(core, opcode);
+      if (opcode === 0xbf30) deltaCycles += WFI_CYCLES;
     }
   }
   // LDMIA
@@ -402,13 +407,17 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     const Rn = (opcode >> 8) & 0x7;
     const regList = opcode & 0xff;
     let address = regs.r[Rn];
+    // One cycle per register; the register loaded last is late (load-use.ts)
+    deltaCycles = 0;
     for (let i = 0; i < 8; i++) {
       if (regList & (1 << i)) {
         regs.r[i] = readU32(core, address);
         address += 4;
         deltaCycles++;
+        core.loadDest = i;
       }
     }
+    if (deltaCycles === 0) deltaCycles = 1;
     if (!(regList & (1 << Rn))) {
       regs.r[Rn] = address >>> 0;
     }
@@ -421,6 +430,7 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     const addr = (regs.r[Rn] + imm5) >>> 0;
     deltaCycles += cyclesIO(core, addr);
     regs.r[Rt] = core.readUint32Unaligned(addr);
+    core.loadDest = Rt;
   }
   // LDR (sp + immediate)
   else if (opcode >> 11 === 0b10011) {
@@ -429,6 +439,7 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     const addr = (regs.sp + (imm8 << 2)) >>> 0;
     deltaCycles += cyclesIO(core, addr);
     regs.r[Rt] = core.readUint32Unaligned(addr);
+    core.loadDest = Rt;
   }
   // LDR (literal)
   else if (opcode >> 11 === 0b01001) {
@@ -438,6 +449,7 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     const addr = ((nextPC & 0xfffffffc) + imm8) >>> 0;
     deltaCycles += cyclesIO(core, addr);
     regs.r[Rt] = core.readUint32Unaligned(addr);
+    core.loadDest = Rt;
   }
   // LDR (register)
   else if (opcode >> 9 === 0b0101100) {
@@ -447,6 +459,7 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     const addr = (regs.r[Rm] + regs.r[Rn]) >>> 0;
     deltaCycles += cyclesIO(core, addr);
     regs.r[Rt] = core.readUint32Unaligned(addr);
+    core.loadDest = Rt;
   }
   // LDRB (immediate)
   else if (opcode >> 11 === 0b01111) {
@@ -456,6 +469,7 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     const addr = (regs.r[Rn] + imm5) >>> 0;
     deltaCycles += cyclesIO(core, addr);
     regs.r[Rt] = readU8(core, addr);
+    core.loadDest = Rt;
   }
   // LDRB (register)
   else if (opcode >> 9 === 0b0101110) {
@@ -465,6 +479,7 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     const addr = (regs.r[Rm] + regs.r[Rn]) >>> 0;
     deltaCycles += cyclesIO(core, addr);
     regs.r[Rt] = readU8(core, addr);
+    core.loadDest = Rt;
   }
   // LDRH (immediate)
   else if (opcode >> 11 === 0b10001) {
@@ -474,6 +489,7 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     const addr = (regs.r[Rn] + (imm5 << 1)) >>> 0;
     deltaCycles += cyclesIO(core, addr);
     regs.r[Rt] = core.readUint16Unaligned(addr);
+    core.loadDest = Rt;
   }
   // LDRH (register)
   else if (opcode >> 9 === 0b0101101) {
@@ -483,6 +499,7 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     const addr = (regs.r[Rm] + regs.r[Rn]) >>> 0;
     deltaCycles += cyclesIO(core, addr);
     regs.r[Rt] = core.readUint16Unaligned(addr);
+    core.loadDest = Rt;
   }
   // LDRSB
   else if (opcode >> 9 === 0b0101011) {
@@ -492,6 +509,7 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     const addr = (regs.r[Rm] + regs.r[Rn]) >>> 0;
     deltaCycles += cyclesIO(core, addr);
     regs.r[Rt] = signExtend8(readU8(core, addr)) >>> 0;
+    core.loadDest = Rt;
   }
   // LDRSH
   else if (opcode >> 9 === 0b0101111) {
@@ -501,6 +519,7 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     const addr = (regs.r[Rm] + regs.r[Rn]) >>> 0;
     deltaCycles += cyclesIO(core, addr);
     regs.r[Rt] = signExtend16(core.readUint16Unaligned(addr)) >>> 0;
+    core.loadDest = Rt;
   }
   // LSLS (immediate)
   else if (opcode >> 11 === 0b00000) {
@@ -648,11 +667,14 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
   else if (opcode >> 9 === 0b1011110) {
     const P = (opcode >> 8) & 1;
     let address = regs.sp;
+    // One cycle per register (PC included); the register loaded last is late
+    deltaCycles = P;
     for (let i = 0; i <= 7; i++) {
       if (opcode & (1 << i)) {
         regs.r[i] = readU32(core, address);
         address += 4;
         deltaCycles++;
+        if (!P) core.loadDest = i;
       }
     }
     if (P) {
@@ -681,10 +703,11 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
       if (opcode & (1 << i)) bitCount++;
     }
     let address = regs.sp - 4 * bitCount;
+    // One cycle per register, LR included
+    deltaCycles = bitCount;
     for (let i = 0; i <= 7; i++) {
       if (opcode & (1 << i)) {
         core.chip.writeUint32(address, regs.r[i]);
-        deltaCycles++;
         address += 4;
       }
     }
@@ -775,6 +798,7 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     const Rn = (opcode >> 8) & 0x7;
     const regList = opcode & 0xff;
     let address = regs.r[Rn];
+    deltaCycles = 0;
     for (let i = 0; i < 8; i++) {
       if (regList & (1 << i)) {
         core.chip.writeUint32(address, regs.r[i]);
@@ -782,6 +806,7 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
         deltaCycles++;
       }
     }
+    if (deltaCycles === 0) deltaCycles = 1;
     if (!(regList & (1 << Rn))) {
       regs.r[Rn] = address >>> 0;
     }
@@ -951,7 +976,9 @@ function handleHint(core: CortexM33Core, opcode: number) {
       }
       return;
     case 0x30: // WFI
-      core.waiting = true;
+      // An interrupt that is already pending (and masked, or the sleep would not start
+      // at all) ends the wait at once.
+      core.waiting = !core.wakeEventPending();
       return;
     case 0x40: // SEV
       core.fireSEV();

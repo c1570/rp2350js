@@ -8,6 +8,7 @@ import type { M33CoreState } from '../peripherals/ppb_rp2350';
 import { FpResult } from './fpu-helpers';
 import { Int53 } from '../utils/types';
 import { SaveStateStream } from '../utils/save-state';
+import { loadUseStall, NO_LOAD_DEST } from './load-use';
 
 /** Exception numbers per ARMv8-M. */
 export const EXC_RESET = 1;
@@ -24,6 +25,13 @@ export const EXC_SYSTICK = 15;
 /** First external IRQ vector number. */
 export const EXC_EXTERNAL = 16;
 
+// Cycles from an interrupt becoming visible to the first handler instruction, from the
+// handler's return to the interrupted code, and from a return to the first instruction of
+// a handler it tail-chains into (charged on top of the return). Fitted to an RP2350A
+// running test/m33_timing and the pico-sdk handlers in test/pio_irq_timing.
+const INTERRUPT_ENTRY_CYCLES = 16;
+const EXCEPTION_RETURN_CYCLES = 3;
+const TAIL_CHAIN_CYCLES = 6;
 const CONTROL_FPCA = 1 << 2;
 const FPCCR_LSPEN = 1 << 30;
 const FPCCR_LSPACT = 1 << 0;
@@ -66,6 +74,13 @@ export class CortexM33Core implements ICpuCore {
   addCycles(delta: number) {
     this.cycles += delta;
   }
+
+  /** Extra cycles of the instruction in flight, set when it returns from an exception. */
+  exceptionReturnCycles = 0;
+  /** The previous instruction returned from an exception: a pending one tail-chains. */
+  returnedFromException = false;
+  /** The register the previous instruction loaded (see load-use.ts), or NO_LOAD_DEST. */
+  loadDest = NO_LOAD_DEST;
 
   /** True while parked in WFI. */
   waiting = false;
@@ -172,6 +187,9 @@ export class CortexM33Core implements ICpuCore {
     this.interruptsUpdated = false;
     this.pendingSVCall = false;
     this.pendingFault = NO_PENDING_FAULT;
+    this.exceptionReturnCycles = 0;
+    this.returnedFromException = false;
+    this.loadDest = NO_LOAD_DEST;
     this.currentMode = ExecutionModeM33.Thread;
     this.secure = true;
 
@@ -201,6 +219,9 @@ export class CortexM33Core implements ICpuCore {
     this.waiting = s.bool(this.waiting);
     this.eventRegistered = s.bool(this.eventRegistered);
     this.interruptsUpdated = s.bool(this.interruptsUpdated);
+    this.exceptionReturnCycles = s.i32(this.exceptionReturnCycles);
+    this.returnedFromException = s.bool(this.returnedFromException);
+    this.loadDest = s.i32(this.loadDest);
     this.breakRewind = s.i32(this.breakRewind);
     this.currentInstrAddr = s.i32(this.currentInstrAddr);
     this.pendingSVCall = s.bool(this.pendingSVCall);
@@ -224,13 +245,28 @@ export class CortexM33Core implements ICpuCore {
       if (!(st.nvicPending[bank] & mask)) {
         st.nvicPending[bank] |= mask;
         this.interruptsUpdated = true;
-        if (this.waiting && this.checkForInterrupts()) {
+        // A pending enabled interrupt wakes wfi even when PRIMASK or BASEPRI mask it; the
+        // handler runs once the masks allow it.
+        if (this.waiting && (st.nvicEnabled[bank] & mask) !== 0) {
           this.waiting = false;
         }
       }
     } else {
       st.nvicPending[bank] &= ~mask;
     }
+  }
+
+  /** True when an exception is pending that wakes a core sleeping in wfi (PRIMASK and BASEPRI are ignored). */
+  wakeEventPending(): boolean {
+    const st = this.ppb();
+    return (
+      st.pendingNMI ||
+      this.pendingSVCall ||
+      st.pendingPendSV ||
+      st.pendingSystick ||
+      (st.nvicPending[0] & st.nvicEnabled[0]) !== 0 ||
+      (st.nvicPending[1] & st.nvicEnabled[1]) !== 0
+    );
   }
 
   /**
@@ -423,6 +459,7 @@ export class CortexM33Core implements ICpuCore {
   exceptionReturn(excReturn: number) {
     const regs = this.regs;
     const st = this.ppb();
+    this.exceptionReturnCycles = EXCEPTION_RETURN_CYCLES;
     const returnToPsp = (excReturn & 0x4) !== 0;
     const returnToHandler = (excReturn & 0x8) === 0;
     const hadFpFrame = (excReturn & 0x10) === 0;
@@ -647,6 +684,8 @@ export class CortexM33Core implements ICpuCore {
       this.cycles++;
       return 1;
     }
+    const tailChain = this.returnedFromException;
+    this.returnedFromException = false;
     if (this.interruptsUpdated) {
       if (this.checkForInterrupts()) {
         if (this.pendingFault !== NO_PENDING_FAULT) {
@@ -654,8 +693,10 @@ export class CortexM33Core implements ICpuCore {
           this.pendingFault = NO_PENDING_FAULT;
           this.deliverFault(f as Fault);
         }
-        this.cycles += 12;
-        return 12;
+        this.loadDest = NO_LOAD_DEST;
+        const entry = tailChain ? TAIL_CHAIN_CYCLES : INTERRUPT_ENTRY_CYCLES;
+        this.cycles += entry;
+        return entry;
       }
     }
 
@@ -687,6 +728,13 @@ export class CortexM33Core implements ICpuCore {
     regs.pc = (opcodePC + 2) >>> 0;
     if (wide) {
       regs.pc = (opcodePC + 4) >>> 0;
+    }
+
+    // Load-use interlock with the previous instruction (skipped instructions wait too)
+    let stall = 0;
+    if (this.loadDest !== NO_LOAD_DEST) {
+      stall = loadUseStall(opcode, opcode2, wide, this.loadDest);
+      this.loadDest = NO_LOAD_DEST;
     }
 
     let deltaCycles: number;
@@ -731,13 +779,20 @@ export class CortexM33Core implements ICpuCore {
     if (inItBlock) {
       advanceItState(this);
     }
+    deltaCycles += stall;
+    if (this.exceptionReturnCycles) {
+      deltaCycles += this.exceptionReturnCycles;
+      this.exceptionReturnCycles = 0;
+      this.returnedFromException = true;
+    }
 
     // Deliver pending synchronous fault.
     if (this.pendingFault !== NO_PENDING_FAULT) {
       const f = this.pendingFault;
       this.pendingFault = NO_PENDING_FAULT;
       this.deliverFault(f as Fault);
-      this.cycles += 12;
+      this.loadDest = NO_LOAD_DEST;
+      this.cycles += 12 + deltaCycles;
       return 12 + deltaCycles;
     }
 

@@ -1,0 +1,11 @@
+--- pio irq timing (arm): cycles ---
+force nops           entry   24..  24  extra   46..  46  total  101.. 101
+force wfi            entry   41..  41  extra    0..   0  total   24..  24
+sm irq div1 nops     entry   26..  26  extra   41..  41  total  100.. 100
+sm irq div1 wfi      entry   43..  43  extra    0..   0  total   26..  26
+sm irq div4 nops     entry   29..  32  extra   41..  41  total  100.. 100
+sm irq div4 wfi      entry   45..  47  extra    0..   0  total   28..  30
+rx fifo div1 nops    entry   30..  30  extra   48..  48  total  107.. 107
+rx fifo div1 wfi     entry   46..  46  extra    0..   0  total   29..  29
+rx fifo div4 nops    entry   36..  36  extra   48..  48  total  107.. 107
+--- done ---

@@ -1,0 +1,40 @@
+--- m33 timing: cycles per op ---
+add                          1.000 cyc/op
+ldr                          1.140 cyc/op
+ldr.w                        1.270 cyc/op
+ldrb                         1.140 cyc/op
+ldr reg                      1.150 cyc/op
+str                          1.140 cyc/op
+str.w                        1.270 cyc/op
+ldm 4                        4.270 cyc/op
+stm 4                        4.270 cyc/op
+ldrd                         2.270 cyc/op
+strd                         2.270 cyc/op
+push 2+pop 2 (pair)          4.020 cyc/op
+ldr+ldr (pair)               2.270 cyc/op
+ldr+add indep (pair)         2.260 cyc/op
+str+ldr (pair)               2.270 cyc/op
+str+ldr same (pair)          2.270 cyc/op
+ldr+use (pair)               3.260 cyc/op
+ldr+addr use (pair)          3.270 cyc/op
+ldr+str data (pair)          2.270 cyc/op
+ldr+cmp (pair)               3.260 cyc/op
+ldr+lsls (pair)              3.260 cyc/op
+ldr+add.w (pair)             3.130 cyc/op
+ldr+add.w shifted (pair)     3.140 cyc/op
+ldr.w+use (pair)             3.260 cyc/op
+ldrb+use (pair)              3.260 cyc/op
+ldr+muls (pair)              4.010 cyc/op
+ldr+gap+use (triple)         3.140 cyc/op
+ldr+overwrite (pair)         2.250 cyc/op
+ldm 2+use last (pair)        4.250 cyc/op
+ldm 2+use first (pair)       3.260 cyc/op
+ldrd+use (pair)              4.250 cyc/op
+push+pop+use (triple)        6.010 cyc/op
+--- m33 timing: interrupts ---
+irq one                      24 cycles
+irq two                      38 cycles
+irq chain                    14 cycles
+--- done ---
+--- m33 timing: cycles per op ---
+add                          1.000 cyc/op
