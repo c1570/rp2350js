@@ -8,7 +8,7 @@ import type { M33CoreState } from '../peripherals/ppb_rp2350';
 import { FpResult } from './fpu-helpers';
 import { Int53 } from '../utils/types';
 import { SaveStateStream } from '../utils/save-state';
-import { loadUseStall, NO_LOAD_DEST } from './load-use';
+import { isDcpInstruction, loadUseStall, NO_LOAD_DEST } from './load-use';
 
 /** Exception numbers per ARMv8-M. */
 export const EXC_RESET = 1;
@@ -24,6 +24,9 @@ export const EXC_PENDSV = 14;
 export const EXC_SYSTICK = 15;
 /** First external IRQ vector number. */
 export const EXC_EXTERNAL = 16;
+
+/** No late register from a DCP read or a multiply: matches no register field. */
+export const NO_DCP_REG = 16;
 
 // Cycles from an interrupt becoming visible to the first handler instruction, from the
 // handler's return to the interrupted code, and from a return to the first instruction of
@@ -81,6 +84,16 @@ export class CortexM33Core implements ICpuCore {
   returnedFromException = false;
   /** The register the previous instruction loaded (see load-use.ts), or NO_LOAD_DEST. */
   loadDest = NO_LOAD_DEST;
+  /** The previous instruction wrote the DCP: a read of it takes one cycle more. */
+  dcpWritten = false;
+  /** Registers the previous instruction left late: a DCP read's, or a multiply's result. */
+  lateLo = NO_DCP_REG;
+  lateHi = NO_DCP_REG;
+  /**
+   * lateLo/lateHi came from a DCP read: a DCP instruction's own operand read does not wait
+   * for one (test/dcp_timing).
+   */
+  lateSkipsDcp = false;
 
   /** True while parked in WFI. */
   waiting = false;
@@ -190,6 +203,10 @@ export class CortexM33Core implements ICpuCore {
     this.exceptionReturnCycles = 0;
     this.returnedFromException = false;
     this.loadDest = NO_LOAD_DEST;
+    this.dcpWritten = false;
+    this.lateLo = NO_DCP_REG;
+    this.lateHi = NO_DCP_REG;
+    this.lateSkipsDcp = false;
     this.currentMode = ExecutionModeM33.Thread;
     this.secure = true;
 
@@ -222,6 +239,10 @@ export class CortexM33Core implements ICpuCore {
     this.exceptionReturnCycles = s.i32(this.exceptionReturnCycles);
     this.returnedFromException = s.bool(this.returnedFromException);
     this.loadDest = s.i32(this.loadDest);
+    this.dcpWritten = s.bool(this.dcpWritten);
+    this.lateLo = s.i32(this.lateLo);
+    this.lateHi = s.i32(this.lateHi);
+    this.lateSkipsDcp = s.bool(this.lateSkipsDcp);
     this.breakRewind = s.i32(this.breakRewind);
     this.currentInstrAddr = s.i32(this.currentInstrAddr);
     this.pendingSVCall = s.bool(this.pendingSVCall);
@@ -735,6 +756,23 @@ export class CortexM33Core implements ICpuCore {
     if (this.loadDest !== NO_LOAD_DEST) {
       stall = loadUseStall(opcode, opcode2, wide, this.loadDest);
       this.loadDest = NO_LOAD_DEST;
+    }
+
+    // A value the previous instruction read out of the DCP, or the result of a multiply, is
+    // late by one cycle for the instruction that uses it (test/dcp_timing). A DCP
+    // instruction reading its own core-register operands does not wait for a value the DCP
+    // just read: that operand read happens late enough, which shows up instead as the extra
+    // cycle the DCP read itself pays.
+    if (this.lateLo !== NO_DCP_REG) {
+      if (
+        !(this.lateSkipsDcp && isDcpInstruction(wide, opcode, opcode2)) &&
+        (loadUseStall(opcode, opcode2, wide, this.lateLo) !== 0 ||
+          loadUseStall(opcode, opcode2, wide, this.lateHi) !== 0)
+      ) {
+        stall += 1;
+      }
+      this.lateLo = NO_DCP_REG;
+      this.lateHi = NO_DCP_REG;
     }
 
     let deltaCycles: number;

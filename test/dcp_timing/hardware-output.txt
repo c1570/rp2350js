@@ -1,0 +1,109 @@
+--- dcp timing: issue, suite 2 ---
+issue empty                  0.070 cyc/op
+issue cdp init               1.000 cyc/op
+issue cdp add0               1.000 cyc/op
+issue cdp add1               1.000 cyc/op
+issue cdp sub1               1.000 cyc/op
+issue cdp sqr0               1.000 cyc/op
+issue cdp norm               1.000 cyc/op
+issue cdp nrdf               1.000 cyc/op
+issue cdp nrdd               1.000 cyc/op
+issue cdp ntdc               1.000 cyc/op
+issue cdp nrdc               1.000 cyc/op
+issue mcrr wxmd              1.000 cyc/op
+issue mcrr wxup              1.000 cyc/op
+issue mcrr wxms              1.000 cyc/op
+issue mcrr wxmo              1.000 cyc/op
+issue mcrr wxdd              1.000 cyc/op
+issue mcrr wxdq              1.000 cyc/op
+issue mcrr wxuc              1.000 cyc/op
+issue mcrr wxic              1.000 cyc/op
+issue mcrr wxdc              1.000 cyc/op
+issue mcrr wxfc              1.000 cyc/op
+issue mcrr wxfm              1.000 cyc/op
+issue mcrr wxfd              1.000 cyc/op
+issue mcrr wxfq              1.000 cyc/op
+issue mrc rxvd               1.000 cyc/op
+issue mrc rcmp               1.000 cyc/op
+issue mrc rdfa               1.000 cyc/op
+issue mrc rdic               1.000 cyc/op
+issue mrrc rxmd              1.000 cyc/op
+issue mrrc refd              1.000 cyc/op
+issue mrrc rxms              1.000 cyc/op
+issue mrrc rxmq              1.000 cyc/op
+issue mrrc rdda              1.000 cyc/op
+issue mrrc rddq              1.000 cyc/op
+--- dcp timing: latency ---
+lat wxmd                     1.990 cyc/op
+lat wxup                     1.990 cyc/op
+lat wxms                     1.990 cyc/op
+lat wxmo                     1.990 cyc/op
+lat wxdd                     1.990 cyc/op
+lat wxdq                     1.990 cyc/op
+lat wxuc                     1.990 cyc/op
+lat wxic                     1.990 cyc/op
+lat wxdc                     1.990 cyc/op
+lat wxfc                     1.990 cyc/op
+lat wxfm                     1.990 cyc/op
+lat wxfd                     1.990 cyc/op
+lat wxfq                     1.990 cyc/op
+lat init                     1.000 cyc/op
+lat add0                     1.000 cyc/op
+lat add1                     1.000 cyc/op
+lat sub1                     1.000 cyc/op
+lat sqr0                     1.000 cyc/op
+lat norm                     1.000 cyc/op
+lat nrdd                     1.000 cyc/op
+lat ntdc                     1.000 cyc/op
+lat nrdc                     1.000 cyc/op
+lat read rxmd                1.000 cyc/op
+lat read rxvd                1.000 cyc/op
+lat wxmd+rxmd                2.990 cyc/op
+lat wxmd+wxmd                2.990 cyc/op
+lat add0+add1                2.000 cyc/op
+lat seq wxup                 1.990 cyc/op
+lat seq add                  4.990 cyc/op
+lat seq dadd                 5.990 cyc/op
+--- dcp timing: interlocks ---
+int rdda+use                 3.000 cyc/op
+int rdda+use, no dep         2.010 cyc/op
+int rdda+use hi              3.000 cyc/op
+int rxmd+use                 3.010 cyc/op
+int rxmd+use, no dep         2.000 cyc/op
+int mrc+use                  3.010 cyc/op
+int mrc+use, no dep          2.000 cyc/op
+int ldr+mcrr                 3.120 cyc/op
+int ldr+mcrr, no dep         3.120 cyc/op
+int wxup+rdda                3.000 cyc/op
+int wxup+add0+rdda           4.000 cyc/op
+int add0+rdda                2.000 cyc/op
+int add0+add0                2.000 cyc/op
+--- dcp timing: core multiplies ---
+mul mul                      0.990 cyc/op
+mul umull                    0.990 cyc/op
+mul umlal (chain)            0.990 cyc/op
+mul smmul                    1.000 cyc/op
+mul smmla                    0.990 cyc/op
+mul mul+use                  2.990 cyc/op
+mul mul+use, no dep          2.000 cyc/op
+mul umull+use lo             2.990 cyc/op
+mul umull+use hi             3.000 cyc/op
+mul umull+use, no dep        1.990 cyc/op
+mul umlal+use                3.000 cyc/op
+mul umlal+use, no dep        1.990 cyc/op
+mul umlal+mcrr               3.000 cyc/op
+mul umlal+mcrr, no dep       1.990 cyc/op
+--- dcp timing: branches ---
+br seq dadd                  6.990 cyc/op
+br seq dadd+call            10.000 cyc/op
+br call                      3.990 cyc/op
+br call x2                   7.990 cyc/op
+br seq dadd, call mid       10.990 cyc/op
+--- dcp timing: canned sequences ---
+call empty                   3.990 cyc/op
+call dadd                    6.000 cyc/op
+call dmul                   27.000 cyc/op
+call ddiv                   51.000 cyc/op
+call dsqrt                  49.000 cyc/op
+call dadd twice             13.000 cyc/op
+--- done ---

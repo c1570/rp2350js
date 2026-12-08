@@ -4,7 +4,7 @@
  * Reference: ARMv8-M Architecture Reference Manual §A6.2 (Thumb-16 encodings).
  */
 
-import { CortexM33Core } from './core';
+import { CortexM33Core, NO_DCP_REG } from './core';
 import { conditionPassed } from './conditions';
 
 const spRegister = 13;
@@ -636,6 +636,10 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     const Rdm = opcode & 0x7;
     const result = Math.imul(regs.r[Rn] | 0, regs.r[Rdm] | 0);
     regs.r[Rdm] = result >>> 0;
+    // A multiply's result is late by one cycle (test/dcp_timing)
+    core.lateLo = Rdm;
+    core.lateHi = NO_DCP_REG;
+    core.lateSkipsDcp = false;
     if (!inItBlock) {
       regs.N = (result & 0x80000000) !== 0;
       regs.Z = (result & 0xffffffff) === 0;

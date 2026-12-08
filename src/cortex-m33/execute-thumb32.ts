@@ -15,7 +15,7 @@
  * Reference: ARMv8-M Architecture Reference Manual §A6.3 (Thumb-32 encodings)
  */
 
-import { CortexM33Core, NO_PENDING_FAULT } from './core';
+import { CortexM33Core, NO_DCP_REG, NO_PENDING_FAULT } from './core';
 import { conditionPassed } from './conditions';
 import { fpuExecute } from './execute-fpu';
 import { coprocessorExecute } from './coprocessor';
@@ -495,7 +495,18 @@ export function executeThumb32(
       return dispatchDpRegister(core, hw0, hw1);
     }
     if (prefix === 0xfb00) {
-      return dispatchMultiply(core, hw0, hw1);
+      const cycles = dispatchMultiply(core, hw0, hw1);
+      // A multiply's result is late by one cycle (test/dcp_timing: `mul+use` rows). The long
+      // multiplies write two words, both of them late; the divides write one but are not
+      // multiplies, so they are left alone.
+      const op = (hw0 >>> 4) & 0xf;
+      if (op !== 0b1001 && op !== 0b1011) {
+        const is64 = (hw0 & 0x80) !== 0;
+        core.lateLo = is64 ? (hw1 >>> 12) & 0xf : (hw1 >>> 8) & 0xf;
+        core.lateHi = is64 ? (hw1 >>> 8) & 0xf : NO_DCP_REG;
+        core.lateSkipsDcp = false;
+      }
+      return cycles;
     }
     // 0xee/0xef/0xfe/0xff → coprocessor (FPU + RP2350 coprocs). The 0xfe/0xff
     // prefix is the unconditional (T2) coprocessor encoding; 0xee/0xef is T1.
@@ -1329,16 +1340,16 @@ function dispatchMultiply(core: CortexM33Core, hw0: number, hw1: number): number
     if ((op2 & 0x3) === 0b01) {
       // MLS: Rd = Ra - Rn*Rm
       regs.r[rd] = ((regs.r[ra] | 0) - Math.imul(regs.r[rn] | 0, regs.r[rm] | 0)) >>> 0;
-      return 2;
+      return 1;
     }
     if (ra === 0xf) {
       // MUL.W
       regs.r[rd] = Math.imul(regs.r[rn] | 0, regs.r[rm] | 0) >>> 0;
-      return 2;
+      return 1;
     }
     // MLA: Rd = Rn*Rm + Ra
     regs.r[rd] = (Math.imul(regs.r[rn] | 0, regs.r[rm] | 0) + (regs.r[ra] | 0)) >>> 0;
-    return 2;
+    return 1;
   }
   if (op === 0b1011) {
     // UDIV — ARMv8-M without DIV_0_TRP returns 0 on divide-by-zero.
@@ -1368,7 +1379,7 @@ function dispatchMultiply(core: CortexM33Core, hw0: number, hw1: number): number
     const lo = core.mul64Scratch.lo;
     regs.r[rdLo] = lo;
     regs.r[rdHi] = hi;
-    return 2;
+    return 1;
   }
   if (op === 0b1010) {
     // UMULL: unsigned Rn * Rm → RdHi:RdLo
@@ -1377,7 +1388,7 @@ function dispatchMultiply(core: CortexM33Core, hw0: number, hw1: number): number
     const lo = core.mul64Scratch.lo;
     regs.r[rdLo] = lo;
     regs.r[rdHi] = hi;
-    return 2;
+    return 1;
   }
   if (op === 0b1100) {
     // SMLAL: signed Rn*Rm + RdHi:RdLo → RdHi:RdLo
@@ -1390,7 +1401,7 @@ function dispatchMultiply(core: CortexM33Core, hw0: number, hw1: number): number
     const carry = lo >>> 0 < accLo >>> 0 ? 1 : 0;
     regs.r[rdLo] = lo;
     regs.r[rdHi] = ((core.mul64Scratch.hi >>> 0) + accHi + carry) >>> 0;
-    return 2;
+    return 1;
   }
   if (op === 0b1110) {
     // UMLAL: unsigned Rn*Rm + RdHi:RdLo → RdHi:RdLo
@@ -1402,7 +1413,7 @@ function dispatchMultiply(core: CortexM33Core, hw0: number, hw1: number): number
     const carry = lo >>> 0 < accLo >>> 0 ? 1 : 0;
     regs.r[rdLo] = lo;
     regs.r[rdHi] = ((core.mul64Scratch.hi >>> 0) + accHi + carry) >>> 0;
-    return 2;
+    return 1;
   }
   return -1;
 }

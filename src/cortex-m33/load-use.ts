@@ -109,6 +109,20 @@ function stall32(hw0: number, hw1: number, r: number): number {
   return 0;
 }
 
+/**
+ * True for a coprocessor 4/5 (DCP) instruction. Its operand registers come back from the
+ * coprocessor rather than through the register file, so it does not wait for a value the
+ * coprocessor has just read the way a core instruction does (test/dcp_timing).
+ */
+export function isDcpInstruction(wide: boolean, hw0: number, hw1: number): boolean {
+  if (!wide) return false;
+  const coproc = (hw1 >>> 8) & 0xf;
+  if (coproc !== 4 && coproc !== 5) return false;
+  // CDP/MCR/MRC/VCMP/VCMA are 0b1110_111x, MCRR/MRRC/LDC/STC 0b1110_110x
+  const major = hw0 & 0x0e00;
+  return major === 0x0c00 || major === 0x0e00;
+}
+
 /** Extra cycles an instruction waits for the register `loadDest` the previous one loaded. */
 export function loadUseStall(
   opcode: number,

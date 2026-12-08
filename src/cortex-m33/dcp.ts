@@ -24,7 +24,7 @@
  * The state of one instance occupies eight words of M33CoreState.dcpRegs; the Secure
  * instance is at offset 0 and the Non-secure one at offset 8.
  */
-import { CortexM33Core } from './core';
+import { NO_DCP_REG, CortexM33Core } from './core';
 import { Mul64Result } from './execute-thumb32';
 
 const XM_LO = 0;
@@ -841,6 +841,14 @@ function setEngaged(r: Uint32Array, b: number, engaged: boolean) {
  * Execute a coprocessor 4/5 instruction. Coprocessor 4 is the instance for the current
  * security state and coprocessor 5 the Non-secure one. The T2 encodings (MRC2/MRRC2) are
  * the 'peek' reads, which leave the engaged flag alone.
+ *
+ * Timing (test/dcp_timing, measured on an RP2350A): an instruction goes in in one cycle
+ * whatever the operation, so the coprocessor itself never holds the core up - a double add
+ * and a double divide cost the same as their instructions. What does cost is a read that
+ * follows a write to the coprocessor, which takes a second cycle (the write is forwarded),
+ * and the difference between issuing a read and being able to use the register it loaded,
+ * which is the same one-cycle interlock as after a load (load-use.ts). The rest of the cost
+ * of the canned sequences is their core instructions and those instructions' latencies.
  */
 export function cp45Dcp(core: CortexM33Core, hw0: number, hw1: number): number {
   const r = core.ppb().dcpRegs;
@@ -852,6 +860,10 @@ export function cp45Dcp(core: CortexM33Core, hw0: number, hw1: number): number {
   const Rt = (hw1 >>> 12) & 0xf;
   const CRm = hw1 & 0xf;
   const regs = core.regs;
+  // A read after a write to the coprocessor takes a second cycle. The flag stays set until a
+  // read takes it: an operation in between does not clear it (test/dcp_timing, `wxup+add0+rdda`
+  // costs the same as `wxup+rdda`).
+  const readCycles = core.dcpWritten ? 2 : 1;
 
   if ((hw0 & 0xefe0) === 0xec40) {
     // MCRR / MRRC
@@ -859,13 +871,19 @@ export function cp45Dcp(core: CortexM33Core, hw0: number, hw1: number): number {
     const opc1 = (hw1 >>> 4) & 0xf;
     if ((hw0 & 0x10) === 0) {
       writePair(r, b, opc1, CRm, regs.r[Rt], regs.r[Rt2]);
+      core.dcpWritten = true;
       return 1;
     }
+    core.dcpWritten = false;
     const engaged = readPair(t, r, b, opc1, CRm);
     regs.r[Rt] = t.lo;
     regs.r[Rt2] = t.hi;
     if (!peek && engaged !== 0) setEngaged(r, b, engaged < 0);
-    return 1;
+    // Both words are late, not just the last one as after LDRD
+    core.lateLo = Rt;
+    core.lateHi = Rt2;
+    core.lateSkipsDcp = true;
+    return readCycles;
   }
   if ((hw0 & 0xef00) !== 0xee00) return 1; // LDC/STC: the DCP has no memory transfers
 
@@ -876,12 +894,16 @@ export function cp45Dcp(core: CortexM33Core, hw0: number, hw1: number): number {
   }
   if ((hw0 & 0x10) === 0) return 1; // MCR: no single-word writes
 
+  core.dcpWritten = false;
   const value = readSingle(r, b, CRm, opc2);
   if (Rt === 15) {
     regs.xpsr = (regs.xpsr & 0x0fffffff) | (value & 0xf0000000);
   } else {
     regs.r[Rt] = value;
+    core.lateLo = Rt;
+    core.lateHi = NO_DCP_REG;
+    core.lateSkipsDcp = true;
   }
   if (!peek) setEngaged(r, b, false);
-  return 1;
+  return readCycles;
 }
