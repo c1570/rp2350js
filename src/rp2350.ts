@@ -394,6 +394,8 @@ export class RP2350 implements IRPChip {
   // Whether XIP stalls are charged to the current core: off while peripherals (DMA)
   // run inside stepThings, whose accesses do not belong to a core.
   private xipChargeCores: boolean;
+  // Stall cycles of XIP accesses made outside a core's instruction (DMA); see takeXipStall().
+  private xipUnchargedStall = 0;
   // Set while an instruction fetch runs through xipAccess().
   private xipFetching = false;
 
@@ -711,7 +713,16 @@ export class RP2350 implements IRPChip {
     const stall = this.xipCtrl.miss(address, core.getCycles(), write, this.currentCore, fetch);
     if (this.xipChargeCores) {
       core.addCycles(stall);
+    } else {
+      this.xipUnchargedStall += stall;
     }
+  }
+
+  /** XIP stall of the accesses made while no core is being charged (see IRPChip). */
+  takeXipStall(): number {
+    const stall = this.xipUnchargedStall;
+    this.xipUnchargedStall = 0;
+    return stall;
   }
 
   /** Reads an instruction halfword: readUint16(), with an XIP access counted as an

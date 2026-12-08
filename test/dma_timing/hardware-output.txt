@@ -1,0 +1,34 @@
+--- dma timing: mcycle ---
+copy32 n=1                              13 cyc    13.000 cyc/transfer
+copy32 n=2                              13 cyc     6.500 cyc/transfer
+copy32 n=4                              17 cyc     4.250 cyc/transfer
+copy32 n=16                             29 cyc     1.812 cyc/transfer
+copy32 n=64                             77 cyc     1.203 cyc/transfer
+copy32 n=256                           269 cyc     1.050 cyc/transfer
+copy32 n=1024                         1037 cyc     1.012 cyc/transfer
+copy32 n=1024 same bank               1037 cyc     1.012 cyc/transfer
+copy16 n=1024                         1806 cyc     1.763 cyc/transfer
+copy8 n=1024                          1929 cyc     1.883 cyc/transfer
+fill32 n=1024 (no read incr)          1717 cyc     1.676 cyc/transfer
+copy32 n=256 from flash               3917 cyc    15.300 cyc/transfer
+copy32 n=256 from flash again          269 cyc     1.050 cyc/transfer
+chain 1+1                               16 cyc     8.000 cyc/transfer
+two same banks ch0                    3529 cyc     3.446 cyc/transfer
+two same banks ch1                    3541 cyc     3.458 cyc/transfer
+two shift 4 ch0                       3606 cyc     3.521 cyc/transfer
+two shift 4 ch1                       3595 cyc     3.510 cyc/transfer
+two shift 8 ch0                       2073 cyc     2.024 cyc/transfer
+two shift 8 ch1                       2062 cyc     2.013 cyc/transfer
+four ch0                              2184 cyc     4.265 cyc/transfer
+four ch1                              2196 cyc     4.289 cyc/transfer
+four ch2                              2206 cyc     4.308 cyc/transfer
+four ch3                              2217 cyc     4.330 cyc/transfer
+two, ch0 high priority ch0            1294 cyc     1.263 cyc/transfer
+two, ch0 high priority ch1            2314 cyc     2.259 cyc/transfer
+fast + paced 1/8 ch0                  1376 cyc     1.343 cyc/transfer
+fast + paced 1/8 ch1                  1037 cyc     8.101 cyc/transfer
+paced 1/8 n=64                         525 cyc     8.203 cyc/transfer
+paced 3/100 n=64                      2136 cyc    33.375 cyc/transfer
+copy32 n=1024 with cpu loop           1291 cyc     1.260 cyc/transfer
+cpu loop during copy                   255 iterations, 5.062 cyc/iteration
+--- done ---

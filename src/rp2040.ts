@@ -92,6 +92,10 @@ export class RP2040 implements IRPChip {
   // eslint-disable-next-line @typescript-eslint/no-empty-function
   invalidateFlashDecode(address: number, len: number) {}
   /** RP2040 does not model QMI timing. */
+  takeXipStall() {
+    return 0;
+  }
+
   // eslint-disable-next-line @typescript-eslint/no-empty-function, @typescript-eslint/no-unused-vars
   chargeXipStall(cycles: number) {}
   readonly usbDPRAM = new Uint8Array(4 * KB);

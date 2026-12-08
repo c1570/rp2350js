@@ -58,6 +58,12 @@ export interface IRPChip {
    */
   chargeXipStall(cycles: number): void;
 
+  /**
+   * The XIP stall cycles accumulated by accesses that no core made (DMA reads), since the
+   * last call, and resets them. RP2040 does not model XIP latency and returns 0.
+   */
+  takeXipStall(): number;
+
   readonly usbDPRAM: Uint8Array;
   readonly usbDPRAMView: DataView;
 

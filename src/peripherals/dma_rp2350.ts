@@ -2,6 +2,7 @@ import { IRPChip } from '../rpchip';
 import { BasePeripheral, Peripheral } from './peripheral';
 import { AlarmCallback, IAlarm } from '../clock/clock';
 import { SaveStateStream } from '../utils/save-state';
+import { Float64 } from '../utils/types';
 
 export enum DREQChannel2350 {
   DREQ_PIO0_TX0,
@@ -142,6 +143,23 @@ const DATA_SIZE_MASK = 0x3;
 const DATA_SIZE_SHIFT = 2;
 const HIGH_PRIORITY = 1 << 1;
 const EN = 1 << 0;
+// Timing, fitted to an RP2350A (test/dma_timing). The channels share one engine that moves
+// a 32-bit word per cycle; start-up and channel switches cost extra cycles.
+/** Cycles from a trigger write to the first transfer. */
+const DMA_START_CYCLES = 4;
+/** Cycles from a finished channel to the start of the channel chained to it. */
+const DMA_CHAIN_CYCLES = 1;
+/** Extra cycles for each transfer of channels that alternate every transfer. */
+const DMA_SWITCH_CYCLES = 0.4;
+/** Consecutive channel changes after which alternation costs DMA_SWITCH_CYCLES. */
+const DMA_SWITCH_RUN = 3;
+/** Transfers a high priority channel makes for each one of a normal priority channel. */
+const DMA_HIGH_PRIORITY_SHARE = 4;
+/** Delay, after the other channel is ready, of a transfer that gives way to it. */
+const DMA_DEFER_NANOS = 0.001;
+/** Extra cycles for a read or write that hits the same 32-bit word as the channel's
+ * previous one (narrow transfers, a constant read address). */
+const DMA_SAME_WORD_CYCLES = 0.65;
 const CHn_CTRL_TRIG_WRITE_MASK = 0xffffff;
 const CHn_CTRL_TRIG_WC_MASK = READ_ERROR | WRITE_ERROR;
 
@@ -170,21 +188,49 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
   private chainTo = 0;
   private ringMask = 0;
   private transferAlarm: IAlarm;
+  // Timing state, in nanoseconds of simulated time
+  /** No transfer before this time (start-up latency). */
+  private earliest: Float64 = 0;
+  /** When the next timer-paced transfer is requested. */
+  private nextPace: Float64 = 0;
+  private paceStart = false;
+  /** When the channel's next transfer is ready, before waiting for the engine. */
+  private readyAt: Float64 = 0;
+  private lastReadWord = -1;
+  private lastWriteWord = -1;
+  /** A transfer is scheduled (waiting for its time or for the engine). */
+  private pending = false;
 
   constructor(readonly dma: RP2350DMA, readonly rpchip: ChipType, readonly index: number) {
     this.transferAlarm = rpchip.clock.createAlarm(this);
     this.reset();
   }
 
-  start() {
+  start(latencyCycles: number = DMA_START_CYCLES) {
     if (!(this.ctrl & EN) || this.ctrl & BUSY) {
       return;
     }
     this.ctrl |= BUSY;
     this.transCount = this.transCountReload;
+    this.earliest = this.rpchip.clock.getNanos() + latencyCycles * this.dma.cycleNanos();
+    this.paceStart = true;
+    this.lastReadWord = -1;
+    this.lastWriteWord = -1;
     if (this.transCount) {
       this.scheduleTransfer();
     }
+  }
+
+  get highPriority() {
+    return (this.ctrl & HIGH_PRIORITY) !== 0;
+  }
+
+  get pendingAt() {
+    return this.readyAt;
+  }
+
+  get isPending() {
+    return this.pending && this.active;
   }
 
   get treq() {
@@ -229,7 +275,47 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
   }
 
   fire() {
-    const { ctrl, dataSize, ringMask } = this;
+    const { ctrl, dataSize, ringMask, dma } = this;
+    const now = this.rpchip.clock.getNanos();
+    const cycleNanos = dma.cycleNanos();
+    this.pending = false;
+    if (dma.engineFree > now) {
+      // The engine is moving another channel's data
+      this.pending = true;
+      this.transferAlarm.schedule(dma.engineFree - now);
+      return;
+    }
+    const deferUntil = dma.deferralTime(this, now + cycleNanos);
+    if (deferUntil >= 0) {
+      // Retry just after the other channel's transfer has had its turn
+      this.pending = true;
+      this.transferAlarm.schedule((deferUntil > now ? deferUntil - now : 0) + DMA_DEFER_NANOS);
+      return;
+    }
+    // Cost of this transfer in cycles: one, plus repeated words and a channel switch
+    let cycles: Float64 = 1;
+    const readWord = this.readAddr >>> 2;
+    const writeWord = this.writeAddr >>> 2;
+    if (readWord === this.lastReadWord) cycles += DMA_SAME_WORD_CYCLES;
+    if (writeWord === this.lastWriteWord) cycles += DMA_SAME_WORD_CYCLES;
+    this.lastReadWord = readWord;
+    this.lastWriteWord = writeWord;
+    if (dma.lastChannel >= 0 && now - dma.engineFree <= cycleNanos) {
+      if (dma.lastChannel !== this.index) {
+        dma.switchRun++;
+        if (dma.switchRun >= DMA_SWITCH_RUN) cycles += DMA_SWITCH_CYCLES;
+      } else {
+        dma.switchRun = 0;
+      }
+    } else {
+      dma.switchRun = 0;
+    }
+    if (ctrl & HIGH_PRIORITY) {
+      dma.highPriorityStreak++;
+    } else {
+      dma.highPriorityStreak = 0;
+    }
+    this.rpchip.takeXipStall();
     switch (this.transferKind) {
       case TransferKind.Direct16:
         this.transfer16();
@@ -260,6 +346,16 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
         this.writeAddr += dataSize;
       }
     }
+    cycles += this.rpchip.takeXipStall();
+    dma.lastChannel = this.index;
+    dma.engineFree = now + cycles * cycleNanos;
+    if (
+      this.paceStart === false &&
+      this.treqValue >= TREQ.Timer0 &&
+      this.treqValue <= TREQ.Timer3
+    ) {
+      this.nextPace += this.dma.getTimer(this.treqValue) * 1000;
+    }
     if (this.transMode != 0xf) {
       this.transCount--;
     }
@@ -274,7 +370,7 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
         // `chainTo` is masked to CHAIN_TO_MASK (0-15) and `channels` is a full
         // Array(CHANNEL_COUNT === 16), so this index is always valid — no `?.`
         // needed (which cts2c can't transpile anyway).
-        this.dma.channels[this.chainTo].start();
+        this.dma.channels[this.chainTo].start(DMA_CHAIN_CYCLES);
       }
       if (this.transMode == 1) {
         this.transCount = this.transCountReload;
@@ -286,22 +382,36 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
   }
 
   scheduleTransfer() {
+    const now = this.rpchip.clock.getNanos();
+    let when: Float64 = this.earliest > now ? this.earliest : now;
     // treqValue can also name a timer or the permanent request: no DREQ channel, and
     // past the end of dreq[] (a harmless undefined in JS, an overread in C).
     if (
       (this.treqValue < DREQChannel2350.DREQ_MAX && this.dma.dreq[this.treqValue]) ||
       this.treqValue === TREQ.Permanent
     ) {
-      this.transferAlarm.schedule(0);
+      // request asserted
     } else {
-      const delay = this.dma.getTimer(this.treqValue);
-      if (delay) {
-        this.transferAlarm.schedule(delay * 1000);
+      // Timers request at X/Y of the system clock; the first request comes a period after the trigger
+      const period: Float64 = this.dma.getTimer(this.treqValue) * 1000;
+      if (!(period > 0)) {
+        this.pending = false;
+        return;
       }
+      if (this.paceStart) {
+        this.nextPace = now + period;
+        this.paceStart = false;
+      }
+      if (this.nextPace > when) when = this.nextPace;
     }
+    this.readyAt = when;
+    if (this.dma.engineFree > when) when = this.dma.engineFree;
+    this.pending = true;
+    this.transferAlarm.schedule(when - now);
   }
 
   abort() {
+    this.pending = false;
     this.ctrl &= ~BUSY;
     this.transferAlarm.cancel();
   }
@@ -437,6 +547,13 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
     this.transferKind = s.i32(this.transferKind) as TransferKind;
     this.chainTo = s.i32(this.chainTo);
     this.ringMask = s.i32(this.ringMask);
+    this.earliest = s.f64(this.earliest);
+    this.nextPace = s.f64(this.nextPace);
+    this.paceStart = s.bool(this.paceStart);
+    this.readyAt = s.f64(this.readyAt);
+    this.lastReadWord = s.i32(this.lastReadWord);
+    this.lastWriteWord = s.i32(this.lastWriteWord);
+    this.pending = s.bool(this.pending);
   }
 }
 
@@ -458,8 +575,48 @@ export class RP2350DMA<ChipType extends IRPChip = IRPChip>
 
   readonly dreq: boolean[] = Array(DREQChannel2350.DREQ_MAX);
 
+  /** When the shared transfer engine is free again, in nanoseconds of simulated time. */
+  engineFree: Float64 = 0;
+  /** The channel that made the last transfer, or -1. */
+  lastChannel = -1;
+  /** Consecutive transfers that were on a different channel than the one before. */
+  switchRun = 0;
+  /** High priority transfers since the last normal priority one. */
+  highPriorityStreak = 0;
+
   constructor(readonly rpchip: ChipType, name: string, readonly dma_irq_base: number) {
     super(rpchip, name);
+  }
+
+  cycleNanos(): Float64 {
+    return 1e9 / this.rpchip.clkSys;
+  }
+
+  /**
+   * When `channel` has to wait for another channel that is ready by `time`, the time that
+   * channel is ready (the earliest one if there are several); otherwise -1. A channel gives
+   * way to a high priority one (which leaves a normal channel one transfer in
+   * DMA_HIGH_PRIORITY_SHARE + 1), or, among channels of one priority, to the next in
+   * round-robin order after the one that transferred last.
+   */
+  deferralTime(channel: RP2350DMAChannel, time: Float64): Float64 {
+    const high = channel.highPriority;
+    const myDistance = (channel.index - this.lastChannel - 1 + CHANNEL_COUNT) % CHANNEL_COUNT;
+    let earliest: Float64 = -1;
+    for (const other of this.channels) {
+      if (other.index === channel.index || !other.isPending || other.pendingAt > time) {
+        continue;
+      }
+      let defer = false;
+      if (other.highPriority !== high) {
+        defer = !high && this.highPriorityStreak < DMA_HIGH_PRIORITY_SHARE;
+      } else {
+        const distance = (other.index - this.lastChannel - 1 + CHANNEL_COUNT) % CHANNEL_COUNT;
+        defer = distance < myDistance;
+      }
+      if (defer && (earliest < 0 || other.pendingAt < earliest)) earliest = other.pendingAt;
+    }
+    return earliest;
   }
 
   intStatus(intNum: number) {
@@ -593,7 +750,7 @@ export class RP2350DMA<ChipType extends IRPChip = IRPChip>
   }
 
   /**
-   * Returns the number of microseconds for a cycle of the given DMA timer, or 0 if the timer is disabled.
+   * Returns the number of microseconds between the requests of the given DMA timer, or 0 if the timer is disabled.
    */
   getTimer(treq: TREQ) {
     let dividend = 0,
@@ -623,7 +780,11 @@ export class RP2350DMA<ChipType extends IRPChip = IRPChip>
     if (divisor === 0) {
       return 0;
     }
-    return ((dividend / divisor) * 1e6) / this.rpchip.clkSys;
+    if (dividend === 0) {
+      return 0;
+    }
+    // The timer requests at X/Y of the system clock: a period of Y/X cycles
+    return ((divisor / dividend) * 1e6) / this.rpchip.clkSys;
   }
 
   checkInterrupts() {
@@ -643,6 +804,10 @@ export class RP2350DMA<ChipType extends IRPChip = IRPChip>
     this.timer1 = s.i32(this.timer1);
     this.timer2 = s.i32(this.timer2);
     this.timer3 = s.i32(this.timer3);
+    this.engineFree = s.f64(this.engineFree);
+    this.lastChannel = s.i32(this.lastChannel);
+    this.switchRun = s.i32(this.switchRun);
+    this.highPriorityStreak = s.i32(this.highPriorityStreak);
     for (let i = 0; i < DREQChannel2350.DREQ_MAX; i++) {
       this.dreq[i] = s.bool(this.dreq[i]);
     }

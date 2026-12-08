@@ -37,6 +37,7 @@ GPIOs 30-47
 BOOTRAM_BASE
 PIO updates (register locations for INTR and up, GPIOBASE, SHIFTCTRL.IN_COUNT, CTRL.NEXTPREVx, IRQ/WAIT NEXT/PREV)
 DMA updates (2->4 shared IRQs, 12->16 channels, CHxx_TRANS_COUNT/MODE, CTRL register offsets)
+DMA timing like an RP2350A (one engine shared by all channels with round-robin and priorities; start/chain latency, same-word and channel-switch costs, timer pacing, XIP stalls)
 DREQ updates
 PIO2_BASE
 PIO SHIFTCTRL FJOIN_RX/FJOIN_TX
@@ -66,8 +67,8 @@ Exceptions other than the Hazard3 traps listed above (e.g., bus faults on invali
 PSRAM: QMI timing/format registers, XIP_CTRL write-enable, cache policy aliases (all aliases map to the same memory)
 Minor GPIO updates (IRQSUMMARY, USB pins, PROC1_INTxx)
 Minor DMA updates (INCR_READ_REV, etc.)
-DMA contention (on hardware, the whole DMA unit does one transfer per cycle, not each channel)
 PIO updates (IRQx_INTE, RXF0_PUTGET0, instruction changes, etc.)
+DMA: contention that depends on the SRAM banks used
 PWM updates (8->12 slices, second shared interrupt)
 TIMER: registers LOCK and SOURCE
 Correct timers when changing sys_clk/PLL
