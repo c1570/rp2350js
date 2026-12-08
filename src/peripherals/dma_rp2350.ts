@@ -296,8 +296,11 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
     let cycles: Float64 = 1;
     const readWord = this.readAddr >>> 2;
     const writeWord = this.writeAddr >>> 2;
-    if (readWord === this.lastReadWord) cycles += DMA_SAME_WORD_CYCLES;
-    if (writeWord === this.lastWriteWord) cycles += DMA_SAME_WORD_CYCLES;
+    // Only SRAM costs extra for a repeated word; a FIFO or register takes a cycle each time
+    if (readWord === this.lastReadWord && this.readAddr >>> 28 === 2)
+      cycles += DMA_SAME_WORD_CYCLES;
+    if (writeWord === this.lastWriteWord && this.writeAddr >>> 28 === 2)
+      cycles += DMA_SAME_WORD_CYCLES;
     this.lastReadWord = readWord;
     this.lastWriteWord = writeWord;
     if (dma.lastChannel >= 0 && now - dma.engineFree <= cycleNanos) {

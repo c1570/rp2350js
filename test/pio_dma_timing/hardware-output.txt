@@ -1,0 +1,17 @@
+--- pio dma timing: mcycle ---
+consume div1 n=64            tx_done    138 rx_done      0 tx_empty    138
+consume div1 n=8             tx_done     40 rx_done      0 tx_empty     40
+consume div4 n=32            tx_done    232 rx_done      0 tx_empty    262
+consume div1 joined n=64     tx_done    137 rx_done      0 tx_empty    137
+produce div1 n=64            tx_done      0 rx_done     87 tx_empty      0
+produce div1 n=8             tx_done      0 rx_done     27 tx_empty      0
+produce div1 n=4             tx_done      0 rx_done     10 tx_empty      0
+produce div1 n=1             tx_done      0 rx_done     10 tx_empty      0
+produce div4 n=32            tx_done      0 rx_done    123 tx_empty      0
+echo div1 n=64               tx_done    217 rx_done    217 tx_empty    217
+echo div1 n=1 (latency)      tx_done      9 rx_done      9 tx_empty      9
+echo div4 n=16               tx_done    172 rx_done    214 tx_empty    172
+tx fifo only n=4 (sm off)    tx_done     36 rx_done      0 tx_empty      0
+tx fifo only n=1 (sm off)    tx_done      9 rx_done      0 tx_empty      0
+tx fifo only n=3 (sm off)    tx_done     37 rx_done      0 tx_empty      0
+--- done ---
