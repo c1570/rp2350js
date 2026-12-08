@@ -249,7 +249,9 @@ export class RP2350 implements IRPChip {
     this,
     'PWM_BASE',
     IRQ2350.PWM_IRQ_WRAP_0,
-    DREQChannel2350.DREQ_PWM_WRAP0
+    DREQChannel2350.DREQ_PWM_WRAP0,
+    12,
+    IRQ2350.PWM_IRQ_WRAP_1
   );
   readonly adc = new RPADC(this, 'ADC', IRQ2350.ADC_IRQ_FIFO, DREQChannel2350.DREQ_ADC);
 
@@ -989,10 +991,9 @@ export class RP2350 implements IRPChip {
 
   gpioRawOutputValue(index: number): boolean {
     const functionSelect = this.gpio[index].functionSelect;
-    const mask = 1 << index;
     switch (functionSelect) {
       case FUNCTION_PWM:
-        return !!(this.pwm.gpioValue & mask);
+        return this.pwm.getPinValue(index);
       case FUNCTION_SIO:
         return this.sio.getPinValue(index);
       case FUNCTION_PIO0:
@@ -1008,10 +1009,9 @@ export class RP2350 implements IRPChip {
 
   gpioRawOutputEnable(index: number): boolean {
     const functionSelect = this.gpio[index].functionSelect;
-    const mask = 1 << index;
     switch (functionSelect) {
       case FUNCTION_PWM:
-        return !!(this.pwm.gpioDirection & mask);
+        return this.pwm.getPinDirection(index);
       case FUNCTION_SIO:
         return this.sio.getOutputEnabled(index);
       case FUNCTION_PIO0:

@@ -6,6 +6,8 @@ import { SaveStateStream } from './save-state';
 export enum TimerMode {
   Increment,
   Decrement,
+  // Counts 0..top and back down to 0, holding the counter for two counts at each end: the
+  // period is 2 * (top + 1) counts (the PWM phase-correct mode)
   ZigZag,
 }
 
@@ -27,7 +29,7 @@ export class Timer32 {
   }
 
   set(value: number, zigZagDown = false) {
-    this.baseValue = zigZagDown ? this.topValue * 2 - value : value;
+    this.baseValue = zigZagDown ? this.topValue * 2 + 1 - value : value;
     this.baseNanos = this.clock.nanos;
     this.updated();
   }
@@ -49,7 +51,7 @@ export class Timer32 {
     }
     const zigzag = timerMode == TimerMode.ZigZag;
     const ticks: Float64 = ((this.clock.nanos - baseNanos) / 1e9) * (baseFreq / prescalerValue);
-    const topModulo = zigzag ? this.topValue * 2 : this.topValue + 1;
+    const topModulo = zigzag ? this.topValue * 2 + 2 : this.topValue + 1;
     // Float64 throughout: an int32_t in the transpiled C build would truncate the
     // sub-tick fraction that JS rounds, skewing counter reads by one tick.
     // `Math.floor(ticks) % m` plus the fraction equals `ticks % m`, in a shape cts2c emits as fmod().
@@ -72,7 +74,7 @@ export class Timer32 {
   get counter() {
     let currentValue = this.rawCounter;
     if (this.timerMode == TimerMode.ZigZag && currentValue > this.topValue) {
-      currentValue = this.topValue * 2 - currentValue;
+      currentValue = this.topValue * 2 + 1 - currentValue;
     }
     return currentValue >>> 0;
   }
@@ -239,15 +241,19 @@ export class Timer32PeriodicAlarm implements AlarmCallback {
     // on assignment, breaking the unbounded-timer (top=0xffffffff) branch.
     let cycleDelta: Uint32;
     if (mode === TimerMode.ZigZag) {
-      // A phase-correct counter crosses the target twice per 2*top period,
-      // once per slope; schedule whichever crossing comes first. A distance
-      // of 0 means "firing right now" and wraps to the next crossing.
-      const period = top * 2 || 1;
+      // A phase-correct counter passes the target twice per 2*(top+1) period: it reaches it
+      // on the way up (at count `target`) and has dropped below it on the way down (at
+      // count `period - target`; for target 0 that is the same count as the up slope's).
+      // Schedule whichever comes first. A distance of 0 means "firing right now" and wraps
+      // to the next one.
+      const period = top * 2 + 2;
       const distance = (crossing: number) => {
         const d = (crossing - rawCounter) % period;
         return d <= 0 ? d + period : d;
       };
-      cycleDelta = Math.min(distance(targetValue), distance(period - targetValue));
+      const up = distance(targetValue);
+      const down = distance(period - targetValue);
+      cycleDelta = up < down ? up : down;
     } else {
       // Delta in the counter's own direction of travel. rawCounter is
       // unwrapped for full-width (top=0xffffffff) timers and biased +period

@@ -21,24 +21,19 @@ const CHn_CC = 0x0c;
 /** Counter wrap value */
 const CHn_TOP = 0x10;
 
-/**
- * This register aliases the CSR_EN bits for all channels.
- * Writing to this register allows multiple channels to be enabled
- * or disabled simultaneously, so they can run in perfect sync.
- * For each channel, there is only one physical EN register bit,
- * which can be accessed through here or CHx_CSR.
- */
-const EN = 0xa0;
-/** Raw Interrupts */
-const INTR = 0xa4;
-/** Interrupt Enable */
-const INTE = 0xa8;
-/** Interrupt Force */
-const INTF = 0xac;
-/** Interrupt status after masking & forcing */
-const INTS = 0xb0;
-
-const INT_MASK = 0xff;
+// The registers after the channels sit at the same distances from EN on both chips:
+// EN aliases the CSR_EN bits of all channels (to enable or disable several at once), then
+// INTR (raw interrupts) and INTE/INTF/INTS (enable, force, status after masking and forcing)
+// for IRQ 0 and, on the RP2350 only, for IRQ 1.
+const EN_RP2040 = 0xa0; // 8 channels
+const EN_RP2350 = 0xf0; // 12 channels
+const INTR_FROM_EN = 0x04;
+const INTE_FROM_EN = 0x08;
+const INTF_FROM_EN = 0x0c;
+const INTS_FROM_EN = 0x10;
+const INTE1_FROM_EN = 0x14;
+const INTF1_FROM_EN = 0x18;
+const INTS1_FROM_EN = 0x1c;
 
 /* CHn_CSR bits */
 const CSR_PH_ADV = 1 << 7;
@@ -60,14 +55,14 @@ enum PWMDivMode {
 class PWMChannelAAlarmCallback implements AlarmCallback {
   constructor(private readonly channel: PWMChannel) {}
   fire() {
-    this.channel.setA(false);
+    this.channel.setA(this.channel.outputAfterCrossing(this.channel.alarmA.target));
   }
 }
 
 class PWMChannelBAlarmCallback implements AlarmCallback {
   constructor(private readonly channel: PWMChannel) {}
   fire() {
-    this.channel.setB(false);
+    this.channel.setB(this.channel.outputAfterCrossing(this.channel.alarmB.target));
   }
 }
 
@@ -108,10 +103,12 @@ class PWMChannel {
   divMode = PWMDivMode.FreeRunning;
 
   // GPIO pin indices: Table 525. Mapping of PWM channels to GPIO pins on RP2040
-  readonly pinA1 = this.index * 2;
-  readonly pinB1 = this.index * 2 + 1;
-  readonly pinA2 = this.index < 7 ? 16 + this.index * 2 : -1;
-  readonly pinB2 = this.index < 7 ? 16 + this.index * 2 + 1 : -1;
+  // On the RP2350, channels 0-7 also drive pins 16-31 and channels 8-11 drive pins 32-47.
+  readonly pinA1 = this.index < 8 ? this.index * 2 : 32 + (this.index - 8) * 2;
+  readonly pinB1 = this.pinA1 + 1;
+  readonly pinA2 =
+    this.pwm.sliceCount > 8 || this.index < 7 ? this.pinA1 + (this.index < 8 ? 16 : 8) : -1;
+  readonly pinB2 = this.pinA2 >= 0 ? this.pinA2 + 1 : -1;
 
   constructor(private pwm: RPPWM, readonly clock: SimulationClock, readonly index: number) {
     this.alarmA.enable = true;
@@ -138,8 +135,9 @@ class PWMChannel {
 
   writeRegister(offset: number, value: number) {
     switch (offset) {
-      case CHn_CSR:
-        if (value & CSR_EN && !(this.csr & CSR_EN)) {
+      case CHn_CSR: {
+        const starting = (value & CSR_EN) !== 0 && !(this.csr & CSR_EN);
+        if (starting) {
           this.updateDoubleBuffered();
         }
         this.csr = value & ~(CSR_PH_ADV | CSR_PH_RET);
@@ -154,12 +152,26 @@ class PWMChannel {
         this.updateEnable();
         this.lastBValue = this.gpioBValue;
         this.timer.mode = value & CSR_PH_CORRECT ? TimerMode.ZigZag : TimerMode.Increment;
+        if (starting) {
+          this.syncOutputs();
+        }
         break;
+      }
       case CHn_DIV: {
         this.div = value & 0x000f_ffff;
         const intValue = (value >> 4) & 0xff;
         const fracValue = value & 0xf;
-        this.timer.prescaler = (intValue ? intValue : 256) + fracValue / 16;
+        // Measured on an RP2350A: an integer part of 0 means 256, and with a fraction the
+        // divider is 16 * fraction counts shorter (256 + fraction / 16 - 16 * fraction)
+        let prescaler = 256;
+        if (intValue) {
+          prescaler = intValue + fracValue / 16;
+        } else if (fracValue) {
+          prescaler = 256 + fracValue / 16 - 16 * fracValue;
+        }
+        this.timer.prescaler = prescaler;
+        // Setting the prescaler starts the timer; a stopped slice must stay stopped
+        this.updateEnable();
         break;
       }
       case CHn_CTR:
@@ -202,10 +214,20 @@ class PWMChannel {
   wrap() {
     this.pwm.channelInterrupt(this.index);
     this.updateDoubleBuffered();
+    this.setA(this.alarmA.target > 0);
+    this.setB(this.alarmB.target > 0);
+  }
+
+  /**
+   * The output level once the counter has crossed `target`: free-running outputs go low
+   * there; phase-correct ones go low on the way up and high again on the way down (and
+   * stay low for a target of 0).
+   */
+  outputAfterCrossing(target: number): boolean {
     if (!(this.csr & CSR_PH_CORRECT)) {
-      this.setA(this.alarmA.target > 0);
-      this.setB(this.alarmB.target > 0);
+      return false;
     }
+    return this.timer.rawCounter > this.timer.top && target > 0;
   }
 
   setA(value: boolean) {
@@ -253,19 +275,19 @@ class PWMChannel {
         break;
 
       case PWMDivMode.BRisingEdge:
-        if (value) {
+        if (value && this.csr & CSR_EN) {
           this.tickCounter++;
         }
         break;
 
       case PWMDivMode.BFallingEdge:
-        if (!value) {
+        if (!value && this.csr & CSR_EN) {
           this.tickCounter++;
         }
         break;
     }
 
-    if (this.tickCounter >= this.timer.prescaler) {
+    if (this.tickCounter >= this.timer.prescaler && this.csr & CSR_EN) {
       this.timer.advance(1);
       this.tickCounter -= this.timer.prescaler;
     }
@@ -280,7 +302,8 @@ class PWMChannel {
   }
 
   set en(value: number) {
-    if (value && !(this.csr & CSR_EN)) {
+    const starting = value !== 0 && !(this.csr & CSR_EN);
+    if (starting) {
       this.updateDoubleBuffered();
     }
     if (value) {
@@ -289,6 +312,16 @@ class PWMChannel {
       this.csr &= ~CSR_EN;
     }
     this.updateEnable();
+    if (starting) {
+      this.syncOutputs();
+    }
+  }
+
+  /** The outputs are high while the counter is below the compare value; set that when the slice starts. */
+  private syncOutputs() {
+    const { counter } = this.timer;
+    this.setA(counter < this.alarmA.target);
+    this.setB(counter < this.alarmB.target);
   }
 
   transferState(s: SaveStateStream) {
@@ -313,6 +346,7 @@ export class RPPWM<ChipType extends IRPChip = IRPChip>
   extends BasePeripheral<ChipType>
   implements Peripheral
 {
+  // The RP2350 has 12 channels; an RP2040 only uses the first 8 (the others stay idle)
   readonly channels = [
     new PWMChannel(this, this.rpchip.clock as SimulationClock, 0),
     new PWMChannel(this, this.rpchip.clock as SimulationClock, 1),
@@ -322,19 +356,33 @@ export class RPPWM<ChipType extends IRPChip = IRPChip>
     new PWMChannel(this, this.rpchip.clock as SimulationClock, 5),
     new PWMChannel(this, this.rpchip.clock as SimulationClock, 6),
     new PWMChannel(this, this.rpchip.clock as SimulationClock, 7),
+    new PWMChannel(this, this.rpchip.clock as SimulationClock, 8),
+    new PWMChannel(this, this.rpchip.clock as SimulationClock, 9),
+    new PWMChannel(this, this.rpchip.clock as SimulationClock, 10),
+    new PWMChannel(this, this.rpchip.clock as SimulationClock, 11),
   ];
   private intRaw = 0;
   private intEnable = 0;
   private intForce = 0;
+  // IRQ 1 (RP2350 only)
+  private intEnable1 = 0;
+  private intForce1 = 0;
+  private readonly enOffset = this.sliceCount > 8 ? EN_RP2350 : EN_RP2040;
+  private readonly intMask = (1 << this.sliceCount) - 1;
 
+  // Output values and directions of pins 0-31; pins 32-47 (RP2350) are in the High words
   gpioValue = 0;
   gpioDirection: Uint32 = 0;
+  gpioValueHigh = 0;
+  gpioDirectionHigh: Uint32 = 0;
 
   constructor(
     readonly rpchip: ChipType,
     name: string,
     readonly pwm_wrap_irq: number,
-    readonly pwm_dreq_base: number
+    readonly pwm_dreq_base: number,
+    readonly sliceCount: number,
+    readonly pwm_wrap_irq1: number // -1 without a second IRQ
   ) {
     super(rpchip, name);
   }
@@ -343,63 +391,87 @@ export class RPPWM<ChipType extends IRPChip = IRPChip>
     return (this.intRaw & this.intEnable) | this.intForce;
   }
 
+  get intStatus1() {
+    return (this.intRaw & this.intEnable1) | this.intForce1;
+  }
+
   readUint32(offset: number) {
-    if (offset < EN) {
+    const enOffset = this.enOffset;
+    if (offset < enOffset) {
       const channel = Math.floor(offset / 0x14);
       return this.channels[channel].readRegister(offset % 0x14);
     }
-    switch (offset) {
-      case EN:
-        return (
-          (this.channels[7].en << 7) |
-          (this.channels[6].en << 6) |
-          (this.channels[5].en << 5) |
-          (this.channels[4].en << 4) |
-          (this.channels[3].en << 3) |
-          (this.channels[2].en << 2) |
-          (this.channels[1].en << 1) |
-          (this.channels[0].en << 0)
-        );
-      case INTR:
+    const hasIrq1 = this.pwm_wrap_irq1 >= 0;
+    switch (offset - enOffset) {
+      case 0: {
+        let en = 0;
+        for (let i = 0; i < this.sliceCount; i++) {
+          en |= (this.channels[i].csr & CSR_EN) << i;
+        }
+        return en;
+      }
+      case INTR_FROM_EN:
         return this.intRaw;
-      case INTE:
+      case INTE_FROM_EN:
         return this.intEnable;
-      case INTF:
+      case INTF_FROM_EN:
         return this.intForce;
-      case INTS:
+      case INTS_FROM_EN:
         return this.intStatus;
+      case INTE1_FROM_EN:
+        if (hasIrq1) return this.intEnable1;
+        break;
+      case INTF1_FROM_EN:
+        if (hasIrq1) return this.intForce1;
+        break;
+      case INTS1_FROM_EN:
+        if (hasIrq1) return this.intStatus1;
+        break;
     }
     return super.readUint32(offset);
   }
 
   writeUint32(offset: number, value: number) {
-    if (offset < EN) {
+    const enOffset = this.enOffset;
+    if (offset < enOffset) {
       const channel = Math.floor(offset / 0x14);
       return this.channels[channel].writeRegister(offset % 0x14, value);
     }
 
-    switch (offset) {
-      case EN:
-        this.channels[7].en = value & (1 << 7);
-        this.channels[6].en = value & (1 << 6);
-        this.channels[5].en = value & (1 << 5);
-        this.channels[4].en = value & (1 << 4);
-        this.channels[3].en = value & (1 << 3);
-        this.channels[2].en = value & (1 << 2);
-        this.channels[1].en = value & (1 << 1);
-        this.channels[0].en = value & (1 << 0);
+    const hasIrq1 = this.pwm_wrap_irq1 >= 0;
+    switch (offset - enOffset) {
+      case 0:
+        for (let i = this.sliceCount - 1; i >= 0; i--) {
+          this.channels[i].en = value & (1 << i);
+        }
         break;
-      case INTR:
-        this.intRaw &= ~(value & INT_MASK);
+      case INTR_FROM_EN:
+        this.intRaw &= ~(value & this.intMask);
         this.checkInterrupts();
         break;
-      case INTE:
-        this.intEnable = value & INT_MASK;
+      case INTE_FROM_EN:
+        this.intEnable = value & this.intMask;
         this.checkInterrupts();
         break;
-      case INTF:
-        this.intForce = value & INT_MASK;
+      case INTF_FROM_EN:
+        this.intForce = value & this.intMask;
         this.checkInterrupts();
+        break;
+      case INTE1_FROM_EN:
+        if (hasIrq1) {
+          this.intEnable1 = value & this.intMask;
+          this.checkInterrupts();
+          break;
+        }
+        super.writeUint32(offset, value);
+        break;
+      case INTF1_FROM_EN:
+        if (hasIrq1) {
+          this.intForce1 = value & this.intMask;
+          this.checkInterrupts();
+          break;
+        }
+        super.writeUint32(offset, value);
         break;
       default:
         super.writeUint32(offset, value);
@@ -412,8 +484,8 @@ export class RPPWM<ChipType extends IRPChip = IRPChip>
 
   /** Called after a clk_sys change: retunes every channel's counter to the new rate. */
   clkSysChanged() {
-    for (const channel of this.channels) {
-      channel.timer.frequency = this.clockFreq;
+    for (let i = 0; i < this.channels.length; i++) {
+      this.channels[i].timer.frequency = this.clockFreq;
     }
   }
 
@@ -427,41 +499,69 @@ export class RPPWM<ChipType extends IRPChip = IRPChip>
 
   checkInterrupts() {
     this.rpchip.setInterrupt(this.pwm_wrap_irq, !!this.intStatus);
+    if (this.pwm_wrap_irq1 >= 0) {
+      this.rpchip.setInterrupt(this.pwm_wrap_irq1, !!this.intStatus1);
+    }
+  }
+
+  getPinValue(index: number): boolean {
+    if (index >= 32) {
+      return !!(this.gpioValueHigh & (1 << (index - 32)));
+    }
+    return !!(this.gpioValue & (1 << index));
+  }
+
+  getPinDirection(index: number): boolean {
+    if (index >= 32) {
+      return !!(this.gpioDirectionHigh & (1 << (index - 32)));
+    }
+    return !!(this.gpioDirection & (1 << index));
+  }
+
+  // Channels 8-11 exist on an RP2040 too (idle), but their pins do not
+  private hasPin(index: number) {
+    return index < this.rpchip.gpio.length;
   }
 
   gpioSet(index: number, value: boolean) {
-    const bit = 1 << index;
-    const newGpioValue = value ? this.gpioValue | bit : this.gpioValue & ~bit;
-    if (this.gpioValue != newGpioValue) {
-      this.gpioValue = newGpioValue;
-      this.rpchip.gpio[index].checkForUpdates();
+    if (!this.hasPin(index) || this.getPinValue(index) === value) {
+      return;
     }
+    if (index >= 32) {
+      this.gpioValueHigh ^= 1 << (index - 32);
+    } else {
+      this.gpioValue ^= 1 << index;
+    }
+    this.rpchip.gpio[index].checkForUpdates();
   }
 
   gpioSetDir(index: number, output: boolean) {
-    const bit = 1 << index;
+    if (!this.hasPin(index) || this.getPinDirection(index) === output) {
+      return;
+    }
     // `>>> 0`: the bitwise ops yield a signed int32, so without it the reset value
     // 0xffffffff never compares equal to its own unchanged result.
-    const newGpioDirection: Uint32 =
-      (output ? this.gpioDirection | bit : this.gpioDirection & ~bit) >>> 0;
-    if (this.gpioDirection != newGpioDirection) {
-      this.gpioDirection = newGpioDirection;
-      this.rpchip.gpio[index].checkForUpdates();
+    if (index >= 32) {
+      this.gpioDirectionHigh = (this.gpioDirectionHigh ^ (1 << (index - 32))) >>> 0;
+    } else {
+      this.gpioDirection = (this.gpioDirection ^ (1 << index)) >>> 0;
     }
+    this.rpchip.gpio[index].checkForUpdates();
   }
 
   gpioRead(index: number) {
-    return this.rpchip.gpio[index].inputValue;
+    return this.hasPin(index) && this.rpchip.gpio[index].inputValue;
   }
 
   gpioOnInput(index: number) {
     // `&`, not `&&`: this skips pins configured as outputs. With `&&` the whole check was
     // just "is gpioDirection non-zero", which after reset is always true, so B-pin input
     // changes never reached the channels and the B-gated/edge div modes never counted.
-    if (this.gpioDirection & (1 << index)) {
+    if (this.getPinDirection(index)) {
       return;
     }
-    for (const channel of this.channels) {
+    for (let i = 0; i < this.channels.length; i++) {
+      const channel = this.channels[i];
       if (channel.pinB1 === index || channel.pinB2 === index) {
         channel.gpioBChanged();
       }
@@ -470,8 +570,9 @@ export class RPPWM<ChipType extends IRPChip = IRPChip>
 
   reset() {
     this.gpioDirection = 0xffffffff;
-    for (const channel of this.channels) {
-      channel.reset();
+    this.gpioDirectionHigh = 0xffffffff;
+    for (let i = 0; i < this.channels.length; i++) {
+      this.channels[i].reset();
     }
   }
 
@@ -479,10 +580,14 @@ export class RPPWM<ChipType extends IRPChip = IRPChip>
     this.intRaw = s.i32(this.intRaw);
     this.intEnable = s.i32(this.intEnable);
     this.intForce = s.i32(this.intForce);
+    this.intEnable1 = s.i32(this.intEnable1);
+    this.intForce1 = s.i32(this.intForce1);
     this.gpioValue = s.i32(this.gpioValue);
     this.gpioDirection = s.u32(this.gpioDirection);
-    for (const channel of this.channels) {
-      channel.transferState(s);
+    this.gpioValueHigh = s.i32(this.gpioValueHigh);
+    this.gpioDirectionHigh = s.u32(this.gpioDirectionHigh);
+    for (let i = 0; i < this.channels.length; i++) {
+      this.channels[i].transferState(s);
     }
   }
 }

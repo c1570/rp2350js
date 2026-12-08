@@ -130,44 +130,57 @@ describe('Timer32PeriodicAlarm.schedule', () => {
     expect(fireCount()).toBe(4); // at 500, 1500, 2500, 3500 µs
   });
 
-  test('zigzag: fires at both crossings of the target, once per slope', () => {
+  test('zigzag: fires on reaching the target going up and on dropping below it going down', () => {
     const { clock, timer, alarm, fireCount } = setup(TimerMode.ZigZag, 100);
     timer.set(0);
     alarm.target = 30;
     alarm.enable = true;
-    // Counter path: 0..100..0 over a 200-cycle period; crossings of 30 at
-    // rawCounter 30 (up), 170 (down), 230 (up), 370 (down), ...
+    // Counter path: 0..100, 100..0 over a 202-count period (both ends are held for two
+    // counts): 30 is reached at count 30, passed downwards at 172, reached again at 232, ...
     clock.tick(29 * US);
     expect(fireCount()).toBe(0);
     clock.tick(2 * US); // 31
     expect(fireCount()).toBe(1);
-    clock.tick(138 * US); // 169
+    clock.tick(140 * US); // 171
     expect(fireCount()).toBe(1);
-    clock.tick(2 * US); // 171
+    clock.tick(2 * US); // 173
     expect(fireCount()).toBe(2);
-    clock.tick(58 * US); // 229
+    clock.tick(58 * US); // 231
     expect(fireCount()).toBe(2);
-    clock.tick(2 * US); // 231
+    clock.tick(2 * US); // 233
     expect(fireCount()).toBe(3);
-    clock.tick(138 * US); // 369
+    clock.tick(140 * US); // 373
     expect(fireCount()).toBe(3);
-    clock.tick(2 * US); // 371
+    clock.tick(2 * US); // 375
     expect(fireCount()).toBe(4);
   });
 
-  test('zigzag: target at top fires once per period, at the peak', () => {
+  test('zigzag: the counter holds at both ends for two counts', () => {
+    const { clock, timer } = setup(TimerMode.ZigZag, 3);
+    timer.set(0);
+    const seen: number[] = [];
+    for (let count = 0; count < 10; count++) {
+      seen.push(timer.counter);
+      clock.tick(1 * US);
+    }
+    expect(seen).toEqual([0, 1, 2, 3, 3, 2, 1, 0, 0, 1]);
+  });
+
+  test('zigzag: target at top fires on both slopes, two counts apart', () => {
     const { clock, timer, alarm, fireCount } = setup(TimerMode.ZigZag, 100);
     timer.set(0);
     alarm.target = 100;
     alarm.enable = true;
-    clock.tick(99 * US);
+    clock.tick(99.5 * US);
     expect(fireCount()).toBe(0);
-    clock.tick(2 * US); // 101
+    clock.tick(1 * US); // 100.5
     expect(fireCount()).toBe(1);
-    clock.tick(198 * US); // 299
-    expect(fireCount()).toBe(1);
-    clock.tick(2 * US); // 301
+    clock.tick(2 * US); // 102.5
     expect(fireCount()).toBe(2);
+    clock.tick(198 * US); // 300.5
+    expect(fireCount()).toBe(2);
+    clock.tick(2 * US); // 302.5
+    expect(fireCount()).toBe(3);
   });
 
   test('zigzag: target 0 fires once per period, at the bottom', () => {
@@ -175,27 +188,26 @@ describe('Timer32PeriodicAlarm.schedule', () => {
     timer.set(0);
     alarm.target = 0;
     alarm.enable = true;
-    clock.tick(199 * US);
+    clock.tick(201 * US);
     expect(fireCount()).toBe(0);
-    clock.tick(2 * US); // 201
+    clock.tick(2 * US); // 203
     expect(fireCount()).toBe(1);
-    clock.tick(198 * US); // 399
+    clock.tick(200 * US); // 403
     expect(fireCount()).toBe(1);
-    clock.tick(2 * US); // 401
+    clock.tick(2 * US); // 405
     expect(fireCount()).toBe(2);
   });
 
-  test('zigzag: starting on the down slope schedules the up-slope crossing next', () => {
+  test('zigzag: starting on the down slope schedules the drop below the target next', () => {
     const { clock, timer, alarm, fireCount } = setup(TimerMode.ZigZag, 100);
-    timer.set(30, true); // down slope at counter 30 (rawCounter 170)
+    timer.set(30, true); // down slope at counter 30 (rawCounter 171)
     expect(timer.counter).toBe(30);
     alarm.target = 30;
     alarm.enable = true;
-    // Exactly on a crossing now; the next one is the up-slope crossing at
-    // rawCounter 230, i.e. 60 cycles away.
-    clock.tick(59 * US);
+    // The counter drops below 30 one count from now (rawCounter 172)
+    clock.tick(0.5 * US);
     expect(fireCount()).toBe(0);
-    clock.tick(2 * US);
+    clock.tick(1 * US);
     expect(fireCount()).toBe(1);
   });
 });

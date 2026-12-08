@@ -38,6 +38,7 @@ IRQSUMMARY (PROC0)
 BOOTRAM_BASE
 PIO updates (register locations for INTR and up, IRQx_INTE with 8 IRQ flags, GPIOBASE, SHIFTCTRL.IN_COUNT, CTRL.NEXTPREVx, IRQ/WAIT NEXT/PREV, FJOIN_RX_PUT/GET with RXFx_PUTGETy and MOV to/from RXFIFO, MOV PINDIRS, WAIT JMPPIN, STATUS_SEL IRQ, OUT_STICKY/INLINE_OUT_EN/OUT_EN_SEL)
 DMA updates (2->4 shared IRQs, 12->16 channels, CHxx_TRANS_COUNT/MODE, CTRL register offsets, INCR_READ_REV/INCR_WRITE_REV)
+PWM: 12 slices (instead of RP2040's 8), second shared interrupt
 DMA timing like an RP2350A (one engine shared by all channels with round-robin and priorities; start/chain latency, same-word and channel-switch costs, timer pacing, XIP stalls)
 DREQ updates
 PIO2_BASE
@@ -77,7 +78,6 @@ PSRAM: QMI timing/format registers, XIP_CTRL write-enable, cache policy aliases 
 Minor GPIO updates (IRQSUMMARY for PROC1 and DORMANT_WAKE, USB pins, PROC1_INTxx)
 DMA sniffer
 DMA: contention that depends on the SRAM banks used
-PWM updates (8->12 slices, second shared interrupt)
 TIMER: registers LOCK and SOURCE
 Correct timers when changing sys_clk/PLL
 QMI address translation

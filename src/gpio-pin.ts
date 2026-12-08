@@ -132,7 +132,11 @@ export class GPIOPin<ChipType extends IRPChip = IRPChip> {
     const inToPeri = this.inputValue ? 1 << 19 : 0;
     const inFromPad = this.rawInputValue ? 1 << 17 : 0;
     const oeToPad = this.outputEnable ? 1 << 13 : 0;
-    const oeFromPeri = this.rpchip.gpioRawOutputEnable(this.index) ? 1 << 12 : 0;
+    // An RP2350A reports OEFROMPERI as 0 for PWM pins, while OETOPAD follows the output enable
+    const oeFromPeri =
+      this.functionSelect !== FUNCTION_PWM && this.rpchip.gpioRawOutputEnable(this.index)
+        ? 1 << 12
+        : 0;
     const outToPad = this.outputValue ? 1 << 9 : 0;
     const outFromPeri = this.rpchip.gpioRawOutputValue(this.index) ? 1 << 8 : 0;
     return (
