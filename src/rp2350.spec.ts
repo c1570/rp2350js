@@ -54,8 +54,8 @@ describe('RP2350', () => {
         if (state == 1 && oldState == 0) gpio25toggle++;
       });
       for (let i = 0; i < 500000; i++) rp2350.step();
-      expect(gpio2toggle).equals(5);
-      expect(gpio25toggle).equals(2);
+      expect(gpio2toggle).equals(11);
+      expect(gpio25toggle).equals(5);
     });
 
     it('should run hello_timer', () => {

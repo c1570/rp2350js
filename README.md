@@ -98,7 +98,6 @@ GLITCH_DETECTOR_BASE
 
 Hazard3: User mode privilege checks (CSR access, mret, wfi)
 Xh3pmpm (Physical Memory Protection PMP)
-cycle penalties for dependent register usage, APB access
 full lr.w/sc.w reservation semantics would need (expensive) tracking of all SRAM (DMA etc.) writes
 ```
 

@@ -20,6 +20,9 @@ function int53High(packed: number): number {
 // linear chain of module lookups per dispatch — measured 14.6x slower under Node.
 // decode-tags.spec.ts fails the build if these drift from decode.ts.
 const T_INVALID = 0;
+// loadDest value that matches no register field
+const NO_LOAD = 32;
+
 const T_LB = 1;
 const T_LH = 2;
 const T_LW = 3;
@@ -207,8 +210,9 @@ export class CPU implements ICpuCore {
   }
 
   addCycles(delta: number) {
+    // mcycle follows through the retiring instruction's countPerformance(): stalls are
+    // added while an instruction executes
     this.cycles += delta;
-    if (!(this.csrs[0x320] & 1)) this.mcycle += delta; // MCOUNTINHIBIT.CY
   }
 
   interruptsUpdated = false;
@@ -228,6 +232,9 @@ export class CPU implements ICpuCore {
   private candidateCount = 0;
 
   did_just_jump = false;
+  /** Destination register of the previous instruction if it was a load, else NO_LOAD:
+   * an instruction that reads it right away stalls one cycle. */
+  private loadDest = NO_LOAD;
   /** Current privilege level: 3 = M-mode, 0 = U-mode (Hazard3 has no S-mode). */
   privilege = 3;
 
@@ -300,6 +307,7 @@ export class CPU implements ICpuCore {
     this.candidateCount = 0;
     this.interruptsUpdated = false;
 
+    this.loadDest = NO_LOAD;
     this.csrs.fill(0);
     this.csrs[0x300] = 3 << 11;
     this.privilege = 3;
@@ -340,6 +348,7 @@ export class CPU implements ICpuCore {
     this.inst_length = s.i32(this.inst_length);
     this.curPacked = s.i53(this.curPacked);
     this.btb = s.i32(this.btb);
+    this.loadDest = s.i32(this.loadDest);
   }
 
   inst_length = 0;
@@ -376,14 +385,16 @@ export class CPU implements ICpuCore {
       throw e;
     }
     this.cycles++;
-    this.countPerformance();
+    this.countPerformance(before);
     return this.cycles - before;
   }
 
-  /** Advances mcycle/minstret per MCOUNTINHIBIT after a retired instruction. */
-  private countPerformance() {
+  /** Advances mcycle by the cycles the retired instruction took (everything since
+   * `cyclesBefore`: base cycle, branch and jump penalties, stalls) and minstret by one,
+   * per MCOUNTINHIBIT. */
+  private countPerformance(cyclesBefore: Int53) {
     const mcountinhibit = this.csrs[0x320];
-    if (!(mcountinhibit & 1)) this.mcycle++; // CY
+    if (!(mcountinhibit & 1)) this.mcycle += this.cycles - cyclesBefore; // CY
     if (!(mcountinhibit & 4)) this.minstret++; // IR
   }
 
@@ -435,6 +446,10 @@ export class CPU implements ICpuCore {
     const is32 = (ops >>> 8) & 1;
     const imm = int53High(packed); // raw 21-bit immediate
     if (is32 && this.pc & 3 && this.did_just_jump) this.cycles++;
+    // Load-use stall, without a branch: (x - 1) >>> 31 is 1 only for x == 0
+    const ld = this.loadDest;
+    this.loadDest = NO_LOAD;
+    this.cycles += (((s1 ^ ld) - 1) >>> 31) | (((s2 ^ ld) - 1) >>> 31);
     this.inst_length = is32 ? 4 : 2;
 
     switch (tag) {
@@ -622,6 +637,8 @@ export class CPU implements ICpuCore {
     else if (tag === T_LW) this.setRegisterU(r, this.chip.readUint32(addr));
     else if (tag === T_LBU) this.setRegister(r, this.chip.readUint8(addr));
     else this.setRegister(r, this.chip.readUint16(addr));
+    this.loadDest = r !== 0 ? r : NO_LOAD;
+    if (addr >>> 28 === 4) this.cycles += 2; // APB read
   }
 
   private execStore(tag: number, s1: number, s2: number, imm: number) {
@@ -632,6 +649,7 @@ export class CPU implements ICpuCore {
     if (tag === T_SB) this.chip.writeUint8(addr, v & 0xff);
     else if (tag === T_SH) this.chip.writeUint16(addr, v & 0xffff);
     else this.chip.writeUint32(addr, v);
+    if (addr >>> 28 === 4) this.cycles += 3; // APB write
   }
 
   // imm is already sign-extended to 12 bits by executePacked.
@@ -769,7 +787,7 @@ export class CPU implements ICpuCore {
       this.setRegisterU(r, this.chip.readUint32(addr));
       this.lr_addr = addr & ~0xf;
       this.otherCore.invalidateLrReservation(addr);
-      this.cycles += 3;
+      this.cycles += 1;
       return;
     }
     if (tag === T_SC_W) {
@@ -780,7 +798,7 @@ export class CPU implements ICpuCore {
         this.setRegisterU(r, 1);
       }
       this.lr_addr = -1;
-      this.cycles += 3;
+      this.cycles += 1;
       return;
     }
     const v = this.getRegisterU(s2);
@@ -864,7 +882,7 @@ export class CPU implements ICpuCore {
         if (b === 0) this.setRegisterU(r, 0xffffffff);
         else if (a >>> 0 === 0x80000000 && b >>> 0 === 0xffffffff) this.setRegisterU(r, 0x80000000);
         else this.setRegister(r, (a / b) | 0);
-        this.cycles += 17;
+        this.cycles += 18;
         break;
       case T_SH2ADD:
         this.setRegister(r, ((a << 2) + b) & 0xffffffff);
@@ -902,7 +920,7 @@ export class CPU implements ICpuCore {
       case T_DIVU:
         if (b === 0) this.setRegisterU(r, 0xffffffff);
         else this.setRegister(r, ((a >>> 0) / (b >>> 0)) >>> 0);
-        this.cycles += 17;
+        this.cycles += 18;
         break;
       case T_OR:
         this.setRegister(r, a | b);
@@ -915,7 +933,7 @@ export class CPU implements ICpuCore {
         if (b === 0) this.setRegister(r, a);
         else if (a >>> 0 === 0x80000000 && b >>> 0 === 0xffffffff) this.setRegister(r, 0);
         else this.setRegister(r, a % b);
-        this.cycles += 17;
+        this.cycles += 18;
         break;
       case T_MAX:
         this.setRegister(r, a > b ? a : b);
@@ -943,7 +961,7 @@ export class CPU implements ICpuCore {
       }
       case T_REMU:
         this.setRegisterU(r, (b === 0 ? a : (a >>> 0) % (b >>> 0)) >>> 0);
-        this.cycles += 17;
+        this.cycles += 18;
         break;
     }
   }
@@ -1304,7 +1322,7 @@ export class CPU implements ICpuCore {
       this.pc = target;
       this.next_pc = 0;
     }
-    this.cycles += 2;
+    this.cycles += 3;
   }
 
   // Hazard3 branch predictor

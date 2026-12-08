@@ -1,0 +1,44 @@
+--- riscv timing: mcycle per op ---
+empty                           0.023 cyc/op
+alu_indep                       1.023 cyc/op
+alu_dep                         1.023 cyc/op
+rvc_alu                         1.015 cyc/op
+load_indep                      1.265 cyc/op
+load_use (pair)                 3.015 cyc/op
+load_use_gap (triple)           3.265 cyc/op
+load_chase                      2.015 cyc/op
+load_byte                       1.265 cyc/op
+store_indep                     1.265 cyc/op
+store_load (pair)               2.515 cyc/op
+store_store (pair)              2.515 cyc/op
+mul_indep                       1.015 cyc/op
+mul_dep                         1.015 cyc/op
+mulh                            1.015 cyc/op
+div_small                      19.015 cyc/op
+div_large                      19.015 cyc/op
+divu_large                     19.015 cyc/op
+rem_large                      19.015 cyc/op
+shift_reg                       1.015 cyc/op
+shift_imm                       1.015 cyc/op
+clz                             1.015 cyc/op
+ror                             1.015 cyc/op
+cpop                            1.015 cyc/op
+br_not_taken                    1.015 cyc/op
+br_taken_fwd                    2.015 cyc/op
+loop_inner1 (li+addi+bnez)      3.015 cyc/op
+loop_inner4 (iteration)         2.755 cyc/op
+loop_inner64 (iteration)        2.047 cyc/op
+jal                             2.015 cyc/op
+jal_aligned (jal+add)           4.023 cyc/op
+jal_misaligned (jal+add)        6.015 cyc/op
+call_ret (jal+j+jr)             9.023 cyc/op
+amoadd                          4.273 cyc/op
+lr_sc (pair)                    4.015 cyc/op
+sio_read                        1.023 cyc/op
+sio_write                       1.023 cyc/op
+apb_read                        3.023 cyc/op
+apb_write                       4.023 cyc/op
+csr_read                        1.023 cyc/op
+csr_write                       1.023 cyc/op
+ecall_roundtrip                10.031 cyc/op
+--- done ---
