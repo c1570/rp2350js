@@ -4,6 +4,9 @@ import { RP2350 } from '../rp2350';
 
 const IO_BANK0_BASE = 0x40028000;
 
+const IRQSUMMARY_PROC0_SECURE0 = 0x200;
+const IRQSUMMARY_PROC0_SECURE1 = 0x204;
+const IRQSUMMARY_LAST = 0x22c;
 const INTR0 = 0x230;
 const PROC0_INTE0 = 0x248;
 const PROC0_INTF0 = 0x260;
@@ -150,5 +153,59 @@ describe('RP2350 IO_BANK0 GPIO interrupts', () => {
     pin.setInputValue(true);
     expect(chip.readUint32(bank(PROC0_INTS0, 4)) & irqBit(4, LEVEL_LOW)).toBe(0);
     expect(chip.core0.meipa[IRQ2350.IO_IRQ_BANK0]).toBeFalsy();
+  });
+});
+
+// Pins with an enabled or forced interrupt, one bit per pin (an RP2350A reports these in the
+// PROC0 SECURE registers; the NONSECURE, PROC1 and DORMANT_WAKE ones read 0 here).
+describe('RP2350 IO_BANK0 IRQSUMMARY', () => {
+  const summary = (chip: RP2350, offset: number) => chip.readUint32(IO_BANK0_BASE + offset);
+
+  it('is 0 without interrupts', () => {
+    const chip = new RP2350();
+    for (let offset = IRQSUMMARY_PROC0_SECURE0; offset <= IRQSUMMARY_LAST; offset += 4) {
+      expect(summary(chip, offset)).toBe(0);
+    }
+  });
+
+  it('sets the bit of a pin with an active enabled interrupt', () => {
+    const chip = new RP2350();
+    chip.gpio[15].padValue |= 0x40; // IE
+    chip.gpio[29].padValue |= 0x40;
+    chip.gpio[15].setInputValue(true);
+    chip.gpio[29].setInputValue(true);
+    chip.writeUint32(bank(PROC0_INTE0, 15), irqBit(15, LEVEL_HIGH));
+    expect(summary(chip, IRQSUMMARY_PROC0_SECURE0)).toBe(1 << 15);
+    chip.writeUint32(bank(PROC0_INTE0, 29), irqBit(29, LEVEL_HIGH));
+    expect(summary(chip, IRQSUMMARY_PROC0_SECURE0)).toBe(((1 << 15) | (1 << 29)) >>> 0);
+    expect(summary(chip, IRQSUMMARY_PROC0_SECURE1)).toBe(0);
+    chip.gpio[15].setInputValue(false);
+    expect(summary(chip, IRQSUMMARY_PROC0_SECURE0)).toBe(1 << 29);
+  });
+
+  it('ignores a condition that is not enabled and includes a forced interrupt', () => {
+    const chip = new RP2350();
+    chip.gpio[15].padValue |= 0x40;
+    chip.gpio[15].setInputValue(true);
+    chip.writeUint32(bank(PROC0_INTE0, 15), irqBit(15, LEVEL_LOW));
+    expect(summary(chip, IRQSUMMARY_PROC0_SECURE0)).toBe(0);
+    chip.writeUint32(bank(PROC0_INTF0, 3), irqBit(3, EDGE_HIGH));
+    expect(summary(chip, IRQSUMMARY_PROC0_SECURE0)).toBe(1 << 3);
+  });
+
+  it('covers pins 32-47 in SECURE1 and reads 0 for the other targets', () => {
+    const chip = new RP2350();
+    chip.writeUint32(bank(PROC0_INTF0, 40), irqBit(40, EDGE_HIGH));
+    expect(summary(chip, IRQSUMMARY_PROC0_SECURE1)).toBe(1 << 8);
+    expect(summary(chip, IRQSUMMARY_PROC0_SECURE0)).toBe(0);
+    for (let offset = 0x208; offset <= IRQSUMMARY_LAST; offset += 4) {
+      expect(summary(chip, offset)).toBe(0);
+    }
+  });
+
+  it('is read-only', () => {
+    const chip = new RP2350();
+    chip.writeUint32(IO_BANK0_BASE + IRQSUMMARY_PROC0_SECURE0, 0xffffffff);
+    expect(summary(chip, IRQSUMMARY_PROC0_SECURE0)).toBe(0);
   });
 });
