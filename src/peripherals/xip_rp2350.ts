@@ -2,10 +2,25 @@ import { IRPChip } from '../rpchip';
 import { BasePeripheral, Peripheral } from './peripheral';
 import { SaveStateStream } from '../utils/save-state';
 import { RPIOQSPI } from './io_qspi_rp2350';
+import { RP2350XIPCache } from './xip_cache_rp2350';
+import { Float64 } from '../utils/types';
 
 const QMI_DIRECT_CSR = 0x00;
 const QMI_DIRECT_TX = 0x04;
 const QMI_DIRECT_RX = 0x08;
+/** M0_TIMING (0x0c) .. ATRANS7 (0x50): the XIP-mode registers, stored as written. */
+const QMI_M0_TIMING = 0x0c;
+const QMI_M0_RFMT = 0x10;
+const QMI_M1_TIMING = 0x20;
+const QMI_M1_RFMT = 0x24;
+const QMI_ATRANS7 = 0x50;
+const QMI_XIP_REG_COUNT = (QMI_ATRANS7 - QMI_M0_TIMING) / 4 + 1;
+
+// Flash busy times in nanoseconds. Page program and sector erase are measured on a
+// RP2350A (status polling after a raw command); the status write is the datasheet value.
+const FLASH_PAGE_PROGRAM_NANOS = 270_000;
+const FLASH_SECTOR_ERASE_NANOS = 36_500_000;
+const FLASH_WRITE_STATUS_NANOS = 10_000_000;
 
 const DIRECT_CSR_RESET = 0x01800000;
 const DIRECT_CSR_BUSY = 1 << 1;
@@ -106,6 +121,54 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
   private rxFifoHead = 0;
   private rxFifoCount = 0;
 
+  /** M0/M1 TIMING, RFMT, RCMD, WFMT, WCMD and ATRANS0..7, index (offset - 0x0c) / 4. */
+  private readonly xipRegs = new Uint32Array(QMI_XIP_REG_COUNT);
+  /** Wired by RP2350: the cache model that turns M0/M1 timing into miss latency. */
+  xipCache: RP2350XIPCache<ChipType> | null = null;
+  /** When set, program/erase/status writes keep the flash's WIP bit set for their
+   * typical duration instead of completing at once. */
+  flashBusyTiming = false;
+  /** When set, each direct-mode TX record stalls the CPU for its serial clock time. */
+  directTiming = false;
+  private flashBusyUntilNanos: Float64 = 0;
+
+  constructor(rpchip: ChipType, name: string) {
+    super(rpchip, name);
+    for (let i = 0; i < 2; i++) {
+      const base = i * 5;
+      this.xipRegs[base] = 0x40000004; // TIMING
+      this.xipRegs[base + 1] = 0x1000; // RFMT
+      this.xipRegs[base + 2] = 0xa003; // RCMD
+      this.xipRegs[base + 3] = 0x1000; // WFMT
+      this.xipRegs[base + 4] = 0xa002; // WCMD
+    }
+    for (let i = 0; i < 8; i++) {
+      this.xipRegs[10 + i] = 0x04000000 | ((i & 3) << 10); // ATRANS: 4 MiB windows, 1:1
+    }
+  }
+
+  /** Recomputes the cache model's transfer costs for chip-select `cs`. */
+  private timingChanged(cs: number) {
+    if (this.xipCache !== null) {
+      const base = cs * 5;
+      this.xipCache.updateTiming(cs, this.xipRegs[base], this.xipRegs[base + 1]);
+    }
+  }
+
+  /** Sys cycles one direct-mode TX record keeps the serial bus busy. */
+  directTransferCycles(value: number): number {
+    const clkdiv = (this.directCsr >>> 22) & 0xff || 256;
+    const bits = value & 0x40000 ? 16 : 8;
+    const width = (value >>> 16) & 3;
+    return (bits >>> width) * clkdiv;
+  }
+
+  private startFlashBusy(nanos: Float64) {
+    if (this.flashBusyTiming) {
+      this.flashBusyUntilNanos = this.rpchip.clock.getNanos() + nanos;
+    }
+  }
+
   readUint32(offset: number) {
     if (offset === QMI_DIRECT_CSR) {
       // BUSY is never set (we complete transfers synchronously); TX FIFO is
@@ -138,10 +201,22 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
       }
       return 0;
     }
+    if (offset >= QMI_M0_TIMING && offset <= QMI_ATRANS7) {
+      return this.xipRegs[(offset - QMI_M0_TIMING) >>> 2];
+    }
     return super.readUint32(offset);
   }
 
   writeUint32(offset: number, value: number) {
+    if (offset >= QMI_M0_TIMING && offset <= QMI_ATRANS7) {
+      this.xipRegs[(offset - QMI_M0_TIMING) >>> 2] = value;
+      if (offset === QMI_M0_TIMING || offset === QMI_M0_RFMT) {
+        this.timingChanged(0);
+      } else if (offset === QMI_M1_TIMING || offset === QMI_M1_RFMT) {
+        this.timingChanged(1);
+      }
+      return;
+    }
     if (offset === QMI_DIRECT_CSR) {
       this.directCsr = value & QMI_CSR_RW_MASK;
       this.directCsrEn = !!(value & DIRECT_CSR_EN);
@@ -165,6 +240,9 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
       // the pads; for flash contents only the clocked bytes matter.
       const wide = !!(value & 0x40000);
       const nopush = !!(value & 0x100000);
+      if (this.directTiming) {
+        this.rpchip.chargeXipStall(this.directTransferCycles(value));
+      }
       const data = value & 0xffff;
       this.spiByte(data & 0xff, nopush);
       if (wide) {
@@ -210,6 +288,7 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
       }
       this.invalidateFlash(pageBase, 0x100);
       this.wel = false;
+      this.startFlashBusy(FLASH_PAGE_PROGRAM_NANOS);
     } else if ((this.cmd === 0x01 || this.cmd === 0x31) && this.statusWriteCount > 0) {
       // WRITE STATUS completes at CS deassert, and only with WEL set
       if (this.wel) {
@@ -222,6 +301,7 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
           this.sr2 = this.statusWriteBytes[0];
         }
         this.wel = false;
+        this.startFlashBusy(FLASH_WRITE_STATUS_NANOS);
       }
     }
     this.cmd = QMI_NO_COMMAND;
@@ -236,8 +316,9 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
   }
 
   private statusByte() {
-    // WIP=0 (synchronous), WEL tracked.
-    return this.sr1 | (this.wel ? 0x02 : 0x00);
+    const wip =
+      this.flashBusyTiming && this.rpchip.clock.getNanos() < this.flashBusyUntilNanos ? 0x01 : 0;
+    return this.sr1 | (this.wel ? 0x02 : 0x00) | wip;
   }
 
   /** CS0 asserted automatically around TX pushes (AUTO_CS0N without ASSERT_CS0N). */
@@ -430,6 +511,7 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
             }
             this.invalidateFlash(base, 0x1000);
             this.wel = false;
+            this.startFlashBusy(FLASH_SECTOR_ERASE_NANOS);
             this.cmd = QMI_NO_COMMAND;
           }
         }
@@ -445,6 +527,7 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
         if (this.progBytesCount >= 256) {
           this.invalidateFlash(pageBase, 0x100);
           this.wel = false;
+          this.startFlashBusy(FLASH_PAGE_PROGRAM_NANOS);
           this.cmd = QMI_NO_COMMAND;
         }
       }
@@ -485,6 +568,8 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
     this.psramCmd = s.i32(this.psramCmd);
     this.psramFrameOpen = s.bool(this.psramFrameOpen);
     this.cs1WasExplicit = s.bool(this.cs1WasExplicit);
+    s.u32array(this.xipRegs, QMI_XIP_REG_COUNT);
+    this.flashBusyUntilNanos = s.f64(this.flashBusyUntilNanos);
   }
 }
 

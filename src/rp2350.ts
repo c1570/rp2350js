@@ -38,6 +38,7 @@ import { RPTimer } from './peripherals/timer';
 import { RPUART } from './peripherals/uart';
 import { RPUSBController } from './peripherals/usb';
 import { RPXIPQMI } from './peripherals/xip_rp2350';
+import { RP2350XIPCache } from './peripherals/xip_cache_rp2350';
 import { RPIOQSPI } from './peripherals/io_qspi_rp2350';
 import { RP2350SIO } from './sio_rp2350';
 import { RPWatchdog } from './peripherals/watchdog';
@@ -115,6 +116,18 @@ export interface RP2350Options {
   coreArch?: CoreArch;
   /** Path to a HEX/UF2 firmware image to load after initial reset. */
   loadFirmware?: string;
+  /**
+   * Models XIP access latency: a tag model of the 16 KiB XIP cache decides hits, and
+   * each miss or uncached access stalls the accessing core for the QMI transfer time
+   * derived from the M0/M1 timing registers. Direct-mode QMI transfers stall the core
+   * for their serial clock time too. Off by default.
+   */
+  xipTiming?: boolean;
+  /**
+   * Keeps the flash busy (status WIP set) for typical page program, sector erase and
+   * status write durations instead of completing them at once. Off by default.
+   */
+  flashBusyTiming?: boolean;
 }
 
 export class RP2350 implements IRPChip {
@@ -305,6 +318,7 @@ export class RP2350 implements IRPChip {
 
   private readonly ioQspi = new RPIOQSPI(this, 'IO_QSPI_BASE');
   private readonly xipQmi = new RPXIPQMI(this, 'XIP_QMI_BASE');
+  private readonly xipCtrl = new RP2350XIPCache(this, 'XIP_CTRL_BASE');
   private readonly timer0 = new RPTimer(this, 'TIMER0_BASE', IRQ2350.TIMER0_IRQ_0);
   private readonly timer1 = new RPTimer(this, 'TIMER1_BASE', IRQ2350.TIMER1_IRQ_0);
   private readonly clocks = new RPClocks(this, 'CLOCKS_BASE');
@@ -345,7 +359,7 @@ export class RP2350 implements IRPChip {
     0x400b0: this.timer0,
     0x400b8: this.timer1,
     0x400c0: new UnimplementedPeripheral(this, 'HSTX_CTRL_BASE'),
-    0x400c8: new UnimplementedPeripheral(this, 'XIP_CTRL_BASE'),
+    0x400c8: this.xipCtrl,
     0x400d0: this.xipQmi,
     0x400d8: this.watchdog,
     0x400dc: this.watchdog,
@@ -375,8 +389,21 @@ export class RP2350 implements IRPChip {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars, @typescript-eslint/no-empty-function
   public onTrace = (coreNumber: number, pc: number, tag: string) => {};
 
+  /** XIP latency modelling is on (RP2350Options.xipTiming). */
+  readonly xipTiming: boolean;
+  // Whether XIP stalls are charged to the current core: off while peripherals (DMA)
+  // run inside stepThings, whose accesses do not belong to a core.
+  private xipChargeCores: boolean;
+  // Set while an instruction fetch runs through xipAccess().
+  private xipFetching = false;
+
   constructor(options: RP2350Options = {}) {
     this.xipQmi.ioQspi = this.ioQspi; // QMI tracks the bootrom's bitbanged SS chip-select
+    this.xipQmi.xipCache = this.xipCtrl;
+    this.xipTiming = options.xipTiming ?? false;
+    this.xipChargeCores = this.xipTiming;
+    this.xipQmi.directTiming = this.xipTiming;
+    this.xipQmi.flashBusyTiming = options.flashBusyTiming ?? false;
     this.coreArch = options.coreArch ?? 'riscv';
     this.isArmCore = this.coreArch === 'arm';
     if (this.isArmCore) {
@@ -466,7 +493,30 @@ export class RP2350 implements IRPChip {
     // the reload left flash out, and must not restore onto this image.
     this.flashWritten = false;
     this.flashChanges = (this.flashChanges + 1) | 0;
+    this.logXipState();
     return result;
+  }
+
+  /** Tells which XIP timing features the chip runs with, since they change cycle counts. */
+  private logXipState() {
+    if (this.xipTiming) {
+      if (this.xipQmi.flashBusyTiming) {
+        this.logger.info(
+          'XIP',
+          'XIP timing emulation is on (cache, QMI transfers, flash busy time)'
+        );
+      } else {
+        this.logger.info(
+          'XIP',
+          'XIP timing emulation is on (cache, QMI transfers; flash busy time is off)'
+        );
+      }
+    } else {
+      this.logger.info(
+        'XIP',
+        'XIP timing emulation is off: flash and PSRAM reads take no extra time (RP2350Options.xipTiming enables it)'
+      );
+    }
   }
 
   /**
@@ -511,6 +561,9 @@ export class RP2350 implements IRPChip {
     if (address >= RAM_START_ADDRESS && address < RAM_START_ADDRESS + this.sram.length) {
       return this.sram32[(address - RAM_START_ADDRESS) >>> 2];
     } else if (address >= FLASH_START_ADDRESS && address < RAM_START_ADDRESS) {
+      if (this.xipTiming) {
+        this.xipAccess(address, false);
+      }
       if (this.isPsramAddress(address)) {
         return this.psram32[(address & (PSRAM_SIZE - 1)) >>> 2];
       }
@@ -615,6 +668,9 @@ export class RP2350 implements IRPChip {
     if (address >= RAM_START_ADDRESS && address < RAM_START_ADDRESS + this.sram.length) {
       return this.sram16[(address - RAM_START_ADDRESS) >>> 1];
     } else if (address >= FLASH_START_ADDRESS && address < RAM_START_ADDRESS) {
+      if (this.xipTiming) {
+        this.xipAccess(address, false);
+      }
       if (this.isPsramAddress(address)) {
         return this.psram16[(address & (PSRAM_SIZE - 1)) >>> 1];
       }
@@ -627,6 +683,9 @@ export class RP2350 implements IRPChip {
 
   readUint8(address: Uint32): Uint32 {
     if (address >= FLASH_START_ADDRESS && address < RAM_START_ADDRESS) {
+      if (this.xipTiming) {
+        this.xipAccess(address, false);
+      }
       if (this.isPsramAddress(address)) {
         return this.psram[address & (PSRAM_SIZE - 1)];
       }
@@ -637,6 +696,49 @@ export class RP2350 implements IRPChip {
 
     const value = this.readUint16(address & 0xfffffffe);
     return (address & 0x1 ? (value & 0xff00) >>> 8 : value & 0xff) >>> 0;
+  }
+
+  /**
+   * Runs an XIP access through the cache model and, on a miss or an uncached access,
+   * stalls the current core until the QMI has transferred the data.
+   */
+  xipAccess(address: Uint32, write: boolean) {
+    const fetch = this.xipFetching;
+    if (this.xipCtrl.lookup(address, this.currentCore, fetch)) {
+      return;
+    }
+    const core = this.core[this.currentCore];
+    const stall = this.xipCtrl.miss(address, core.getCycles(), write, this.currentCore, fetch);
+    if (this.xipChargeCores) {
+      core.addCycles(stall);
+    }
+  }
+
+  /** Reads an instruction halfword: readUint16(), with an XIP access counted as an
+   * instruction fetch (the fetch unit reads whole words). */
+  fetchUint16(address: Uint32): Uint32 {
+    if (this.xipTiming && address >= FLASH_START_ADDRESS && address < RAM_START_ADDRESS) {
+      this.xipFetching = true;
+      const value = this.readUint16(address);
+      this.xipFetching = false;
+      return value;
+    }
+    return this.readUint16(address);
+  }
+
+  /** Runs an instruction fetch through the XIP model (see fetchUint16). */
+  xipFetch(address: Uint32) {
+    if (this.xipCtrl.fetchRepeat(address, this.currentCore)) return;
+    this.xipFetching = true;
+    this.xipAccess(address, false);
+    this.xipFetching = false;
+  }
+
+  /** Stalls the current core for a direct-mode QMI transfer (see RPXIPQMI). */
+  chargeXipStall(cycles: number) {
+    if (this.xipChargeCores) {
+      this.core[this.currentCore].addCycles(cycles);
+    }
   }
 
   /** True for XIP addresses (0x10000000..0x1fffffff) that hit the CS1 PSRAM window
@@ -692,6 +794,15 @@ export class RP2350 implements IRPChip {
     }
   }
 
+  /** Cache maintenance for writes to the 0x18 alias; latency for PSRAM writes. */
+  private xipWrite(address: Uint32) {
+    if ((address & XIP_ALIAS_MASK) === XIP_MAINTENANCE) {
+      this.xipCtrl.maintenance(address);
+    } else if (this.xipTiming && (address & XIP_CS_MASK) === XIP_CS1) {
+      this.xipAccess(address, true);
+    }
+  }
+
   writeUint32(address: Uint32, value: Uint32) {
     address = address >>> 0;
     if (address & 0x3) {
@@ -720,6 +831,7 @@ export class RP2350 implements IRPChip {
         const offset = address & 0xfff;
         peripheral.writeUint32Atomic(offset, value, atomicType);
       } else if (address >= FLASH_START_ADDRESS && address < RAM_START_ADDRESS) {
+        this.xipWrite(address);
         if (this.isPsramAddress(address)) {
           const off = address & (PSRAM_SIZE - 1);
           this.psram32[off >>> 2] = value;
@@ -753,6 +865,7 @@ export class RP2350 implements IRPChip {
       return;
     }
     if (address >= FLASH_START_ADDRESS && address < RAM_START_ADDRESS) {
+      this.xipWrite(address);
       if (this.isPsramAddress(address)) {
         const off = address & (PSRAM_SIZE - 1);
         this.psram[off] = value;
@@ -801,6 +914,7 @@ export class RP2350 implements IRPChip {
       return;
     }
     if (address >= FLASH_START_ADDRESS && address < RAM_START_ADDRESS) {
+      this.xipWrite(address);
       if (this.isPsramAddress(address)) {
         const off = address & (PSRAM_SIZE - 1);
         this.psram16[off >>> 1] = value;
@@ -948,11 +1062,16 @@ export class RP2350 implements IRPChip {
     if (this.isArmCore) {
       const core0 = this.armCore0;
       this.currentCore = 0;
-      const elapsed = core0.executeInstruction();
+      // Measured rather than executeInstruction()'s return value, so it includes XIP
+      // stalls added through addCycles. (Done here, not inside the M33's
+      // executeInstruction(): holding the start count across that function cost the C
+      // build over 10% on both architectures.)
+      const before = core0.cycles;
+      core0.executeInstruction();
       this.currentCore = 1;
       // core0 doesn't execute again here, so its count is invariant for the catch-up.
       this.armCore1.executeInstructionsUpTo(core0.cycles);
-      return elapsed;
+      return core0.cycles - before;
     }
     const core0 = this.riscvCore0;
     this.currentCore = 0;
@@ -1008,7 +1127,9 @@ export class RP2350 implements IRPChip {
     // doesn't divide 1e9 (150MHz → 6.667), and int32_t would truncate it, running the
     // whole simulated clock fast in the C build only.
     const cycleNanos: Float64 = 1e9 / this.clkSys;
+    this.xipChargeCores = false;
     this.clock.tick(cycles * cycleNanos);
+    this.xipChargeCores = this.xipTiming;
   }
 
   step() {
@@ -1165,6 +1286,7 @@ export class RP2350 implements IRPChip {
     this.sha256.transferState(s);
     this.powman.transferState(s);
     this.pllUsb.transferState(s);
+    this.xipCtrl.transferState(s);
     // Explicit lengths: typed-array length is erased in C.
     s.u32array(this.sram32, SRAM_SIZE / 4);
     s.u8array(this.usbDPRAM, 4 * KB);

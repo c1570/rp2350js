@@ -662,12 +662,12 @@ export class CortexM33Core implements ICpuCore {
     const regs = this.regs;
     const opcodePC = regs.pc & ~1;
     this.currentInstrAddr = opcodePC;
-    const opcode = this.chip.readUint16(opcodePC);
+    const opcode = this.chip.fetchUint16(opcodePC);
 
     // Detect 32-bit Thumb instruction (prefix 0b11101 / 0b11110 / 0b11111
     // in bits [15:11] per ARMv7-M §A5.1). Fetch the second halfword upfront.
     const wide = isThumb32(opcode);
-    const opcode2 = wide ? this.chip.readUint16(opcodePC + 2) : 0;
+    const opcode2 = wide ? this.chip.fetchUint16(opcodePC + 2) : 0;
 
     // IT-block evaluation: if we're inside an IT block, gate execution on
     // the current instruction's cond.

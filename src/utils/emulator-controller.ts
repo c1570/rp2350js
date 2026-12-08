@@ -530,8 +530,10 @@ export class EmulatorController {
     const cpu = this.chip.core[core];
     this.chip.currentCore = core;
     const traceStart = this.traces.length;
-    const elapsed = cpu.executeInstruction();
-    if (core === 0) this.chip.stepThings(elapsed);
+    // Measured, so stalls added through addCycles (XIP latency) are included
+    const before = cpu.getCycles();
+    cpu.executeInstruction();
+    if (core === 0) this.chip.stepThings(cpu.getCycles() - before);
     const pc = cpu.PC >>> 0;
     const result: Record<string, unknown> = {
       core,

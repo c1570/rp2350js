@@ -91,6 +91,9 @@ export class RP2040 implements IRPChip {
   /** RP2040 has no fetch-decode cache, so flash invalidation is a no-op. */
   // eslint-disable-next-line @typescript-eslint/no-empty-function
   invalidateFlashDecode(address: number, len: number) {}
+  /** RP2040 does not model QMI timing. */
+  // eslint-disable-next-line @typescript-eslint/no-empty-function, @typescript-eslint/no-unused-vars
+  chargeXipStall(cycles: number) {}
   readonly usbDPRAM = new Uint8Array(4 * KB);
   readonly usbDPRAMView = new DataView(this.usbDPRAM.buffer);
 

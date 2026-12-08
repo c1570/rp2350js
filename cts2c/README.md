@@ -49,6 +49,11 @@ generated emulator: UART output, GPIO listeners, stepping.
     npx tsx cts2c/cts2c-ensure-parity.ts demo/m33_blink/blink_simple.hex 400000000 arm 2000000
     npx tsx cts2c/cts2c-ensure-parity.ts demo/hello_serial_rp2040/hello_serial.hex 400000000 rp2040 2000000
 
+    # with the XIP latency and flash busy-time models on (RP2350Options.xipTiming,
+    # flashBusyTiming) on both sides
+    CTS2C_XIP_TIMING=1 npx tsx cts2c/cts2c-ensure-parity.ts demo/riscv_flash/flash_test.hex 400000000 riscv 2000000
+    CTS2C_XIP_TIMING=1 npx tsx cts2c/cts2c-ensure-parity.ts demo/m33_blink/blink_simple.hex 400000000 arm 2000000
+
 ## Save states
 
 `helper-checks.c` and the parity harness's `restoreAtStep` schedule cover the C side of

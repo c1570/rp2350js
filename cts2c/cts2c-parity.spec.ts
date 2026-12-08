@@ -45,7 +45,8 @@ function runParity(
   hexFile: string,
   coreArch: 'riscv' | 'arm' | 'rp2040',
   skipBuild: boolean,
-  restoreAt = 0
+  restoreAt = 0,
+  xipTiming = false
 ) {
   return execFileSync(
     'npx',
@@ -54,7 +55,11 @@ function runParity(
       cwd: ROOT,
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
-      env: { ...process.env, ...(skipBuild ? { CTS2C_SKIP_BUILD: '1' } : {}) },
+      env: {
+        ...process.env,
+        ...(skipBuild ? { CTS2C_SKIP_BUILD: '1' } : {}),
+        ...(xipTiming ? { CTS2C_XIP_TIMING: '1' } : {}),
+      },
     }
   );
 }
@@ -107,6 +112,26 @@ describeParity('cts2c Node-vs-C parity (blink_simple, 5M cycles)', () => {
       // flash_test erases/programs flash through the QMI model (and re-runs boot2 after
       // every operation); the full state at the snapshot includes the flash image.
       const out = runParity('demo/riscv_flash/flash_test.hex', 'riscv', true, RESTORE_AT);
+      expect(out).toMatch(PASS_TRACE);
+      expect(out).toMatch(PASS_SAVE_RESTORE);
+    },
+    RUN_TIMEOUT_MS
+  );
+
+  test(
+    'RISC-V flash_test matches Node with XIP and flash busy timing, and replays',
+    () => {
+      const out = runParity('demo/riscv_flash/flash_test.hex', 'riscv', true, RESTORE_AT, true);
+      expect(out).toMatch(PASS_TRACE);
+      expect(out).toMatch(PASS_SAVE_RESTORE);
+    },
+    RUN_TIMEOUT_MS
+  );
+
+  test(
+    'ARM blink_simple matches Node with XIP timing, and replays',
+    () => {
+      const out = runParity('demo/m33_blink/blink_simple.hex', 'arm', true, RESTORE_AT, true);
       expect(out).toMatch(PASS_TRACE);
       expect(out).toMatch(PASS_SAVE_RESTORE);
     },

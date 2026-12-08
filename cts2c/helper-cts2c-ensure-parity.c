@@ -30,6 +30,7 @@
 #include "../build/transpile/rp2350js-c.h"
 #include "inflight-work.h"
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 static uint32_t crc32_table[256];
@@ -84,7 +85,15 @@ int main(int argc, char** argv) {
   RP2040* rp2040Mcu = isRp2040 ? RP2040_new(&rp2040Options) : NULL;
   CortexM0Core* core0m0 = isRp2040 ? rp2040Mcu->core[0] : NULL;
 
-  RP2350Options options = { .coreArch = coreArch, .loadFirmware = firmwarePath };
+  // CTS2C_XIP_TIMING=1: the XIP latency and flash busy-time models, as on the TS side
+  const char* xipTimingEnv = getenv("CTS2C_XIP_TIMING");
+  bool xipTiming = xipTimingEnv != NULL && strcmp(xipTimingEnv, "1") == 0;
+  RP2350Options options = {
+    .coreArch = coreArch,
+    .loadFirmware = firmwarePath,
+    .xipTiming = xipTiming,
+    .flashBusyTiming = xipTiming,
+  };
   RP2350* mcu = isRp2040 ? NULL : RP2350_new(&options);
 
   // Exactly one of these is valid, chosen by isArm — .obj is the same underlying

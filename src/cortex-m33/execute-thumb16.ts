@@ -57,7 +57,9 @@ function cyclesIO(core: CortexM33Core, addr: number, write = false): number {
   // APB peripherals: read 3, write 4.
   if (addr >= 0x40000000 && addr < 0x50000000) return write ? 4 : 3;
   void chip;
-  return 1;
+  // Other memory: a load's second cycle overlaps the next instruction and stores
+  // retire through the write buffer, so a plain access costs one cycle in total.
+  return 0;
 }
 
 /** Subtract with flags update (used by CMP, SUBS, RSBS). */

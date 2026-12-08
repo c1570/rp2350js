@@ -1057,7 +1057,8 @@ function dispatchLoadStoreSingle(
   }
 
   if (wbAddr >= 0 && rn !== 15) regs.r[rn] = wbAddr >>> 0;
-  return 2;
+  // Same pipelined single-cycle cost as the 16-bit loads and stores.
+  return 1;
 }
 
 // ---- Data processing (register) ----

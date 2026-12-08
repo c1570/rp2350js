@@ -17,6 +17,8 @@
 //   Default: demo/cnm64_main.hex, 50000000 cycles, riscv, no save/restore
 //   coreArch: "riscv" or "arm" (both RP2350, default "riscv") or "rp2040" (RP2040 chip)
 //   restoreAtStep: a positive multiple of the 1M-step block size
+// Environment: CTS2C_XIP_TIMING=1 builds the RP2350 on both sides with the XIP latency
+// and flash busy-time models on (RP2350Options.xipTiming / flashBusyTiming).
 
 import { RP2040, RP2350 } from '../src';
 import { execSync, spawnSync } from 'child_process';
@@ -28,6 +30,8 @@ const HARNESS_BIN = join(ROOT, 'build/transpile/rp2350-harness');
 const HARNESS_SRC = join(ROOT, 'cts2c/helper-cts2c-ensure-parity.c');
 
 type CoreArch = 'riscv' | 'arm' | 'rp2040';
+
+const XIP_TIMING = process.env.CTS2C_XIP_TIMING === '1';
 
 // ─── CRC32 (same algorithm as perf-bench.ts / main.c) ─────────────────
 const CRC32_TABLE = (() => {
@@ -103,7 +107,12 @@ function silenceHostIO(mcu: RP2040 | RP2350) {
 
 function newMcu(hexFile: string, coreArch: CoreArch): RP2040 | RP2350 {
   if (coreArch === 'rp2040') return new RP2040({ loadFirmware: hexFile });
-  return new RP2350({ loadFirmware: hexFile, coreArch });
+  return new RP2350({
+    loadFirmware: hexFile,
+    coreArch,
+    xipTiming: XIP_TIMING,
+    flashBusyTiming: XIP_TIMING,
+  });
 }
 
 // ─── Node emulator runner ─────────────────────────────────────────────
@@ -224,10 +233,7 @@ function runNodeSaveRestore(
   restoreAt: number,
   coreArch: CoreArch
 ): SaveRestoreRun {
-  const mcu =
-    coreArch === 'rp2040'
-      ? new RP2040({ loadFirmware: hexFile })
-      : new RP2350({ loadFirmware: hexFile, coreArch });
+  const mcu = newMcu(hexFile, coreArch);
   silenceHostIO(mcu);
 
   const blocks: BlockCrc[] = [];

@@ -22,6 +22,24 @@ function decodeAndCache(chip: RP2350, cache: Int53Array, idx: number, address: U
   return packed;
 }
 
+// Decodes straight from a flash/PSRAM image. getDecodeEntry() has already run the
+// fetch through the XIP timing model, and whether a decode was cached must not cause
+// a second access there: the decode caches are not part of a save state.
+function decodeXipAndCache(
+  halfwords: Uint16Array,
+  mask: number,
+  cache: Int53Array,
+  idx: number
+): Int53 {
+  const inst = halfwords[idx];
+  const packed: Int53 =
+    (inst & 3) !== 3
+      ? decodeWord(inst)
+      : decodeWord((inst | (halfwords[(idx + 1) & mask] << 16)) >>> 0);
+  cache[idx] = packed;
+  return packed;
+}
+
 export function getDecodeEntry(chip: RP2350, address: Uint32): Int53 {
   if (address >= RAM_START_ADDRESS && address < RAM_START_ADDRESS + chip.sram.length) {
     const idx = (address - RAM_START_ADDRESS) >>> 1;
@@ -29,15 +47,20 @@ export function getDecodeEntry(chip: RP2350, address: Uint32): Int53 {
     return packed !== 0 ? packed : decodeAndCache(chip, chip.sramDecode, idx, address);
   }
   if (address >= FLASH_START_ADDRESS && address < RAM_START_ADDRESS) {
+    if (chip.xipTiming) chip.xipFetch(address);
     // CS1 (PSRAM) window: bits [25:24] == 1, excluding the 0x18.. maintenance alias.
     if ((address & 0x03000000) === 0x01000000 && (address & 0x0c000000) !== 0x08000000) {
       const pidx = (address & (PSRAM_SIZE - 1)) >>> 1;
       const ppacked = chip.psramDecode[pidx];
-      return ppacked !== 0 ? ppacked : decodeAndCache(chip, chip.psramDecode, pidx, address);
+      return ppacked !== 0
+        ? ppacked
+        : decodeXipAndCache(chip.psram16, (PSRAM_SIZE >>> 1) - 1, chip.psramDecode, pidx);
     }
     const idx = (address & (FLASH_SIZE - 1)) >>> 1;
     const packed = chip.flashDecode[idx];
-    return packed !== 0 ? packed : decodeAndCache(chip, chip.flashDecode, idx, address);
+    return packed !== 0
+      ? packed
+      : decodeXipAndCache(chip.flash16, (FLASH_SIZE >>> 1) - 1, chip.flashDecode, idx);
   }
   return decodeUncached(chip, address);
 }

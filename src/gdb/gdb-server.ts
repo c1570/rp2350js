@@ -79,8 +79,10 @@ export abstract class GDBServer {
         if (this.singleCore >= 0) {
           const core = this.chip.core[this.singleCore];
           this.chip.currentCore = this.singleCore;
-          const elapsed = core.executeInstruction();
-          if (this.singleCore === 0) this.chip.stepThings(elapsed);
+          // Measured, so stalls added through addCycles (XIP latency) are included
+          const before = core.getCycles();
+          core.executeInstruction();
+          if (this.singleCore === 0) this.chip.stepThings(core.getCycles() - before);
           if (this.checkBreakpoints()) return;
         } else {
           if (this.stepLowestCycleCore()) return;
@@ -109,8 +111,9 @@ export abstract class GDBServer {
     const [core0, core1] = this.chip.core;
     this.chip.currentCore = core0.getCycles() <= core1.getCycles() ? 0 : 1;
     const core = this.chip.core[this.chip.currentCore];
-    const elapsed = core.executeInstruction();
-    if (this.chip.currentCore === 0) this.chip.stepThings(elapsed);
+    const before = core.getCycles();
+    core.executeInstruction();
+    if (this.chip.currentCore === 0) this.chip.stepThings(core.getCycles() - before);
     return this.hitBreakpoint(core) ? this.halt(this.chip.currentCore) : false;
   }
 

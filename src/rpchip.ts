@@ -52,6 +52,12 @@ export interface IRPChip {
    */
   invalidateFlashDecode(address: number, len: number): void;
 
+  /**
+   * Stall the executing core for a direct-mode QMI transfer, when XIP latency is
+   * modelled. RP2040 does not model it and implements it as a no-op.
+   */
+  chargeXipStall(cycles: number): void;
+
   readonly usbDPRAM: Uint8Array;
   readonly usbDPRAMView: DataView;
 
