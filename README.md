@@ -35,7 +35,7 @@ This is a much improved fork of Uri Shaked's [rp2040js](https://github.com/wokwi
 Bootrom
 GPIOs 30-47
 BOOTRAM_BASE
-PIO updates (register locations for INTR and up, IRQx_INTE with 8 IRQ flags, GPIOBASE, SHIFTCTRL.IN_COUNT, CTRL.NEXTPREVx, IRQ/WAIT NEXT/PREV, FJOIN_RX_PUT/GET with RXFx_PUTGETy and MOV to/from RXFIFO, MOV PINDIRS, WAIT JMPPIN, STATUS_SEL IRQ)
+PIO updates (register locations for INTR and up, IRQx_INTE with 8 IRQ flags, GPIOBASE, SHIFTCTRL.IN_COUNT, CTRL.NEXTPREVx, IRQ/WAIT NEXT/PREV, FJOIN_RX_PUT/GET with RXFx_PUTGETy and MOV to/from RXFIFO, MOV PINDIRS, WAIT JMPPIN, STATUS_SEL IRQ, OUT_STICKY/INLINE_OUT_EN/OUT_EN_SEL)
 DMA updates (2->4 shared IRQs, 12->16 channels, CHxx_TRANS_COUNT/MODE, CTRL register offsets)
 DMA timing like an RP2350A (one engine shared by all channels with round-robin and priorities; start/chain latency, same-word and channel-switch costs, timer pacing, XIP stalls)
 DREQ updates
@@ -46,6 +46,14 @@ SYSCFG_BASE *
 TIMER1_BASE
 RISC-V Platform Timer (64-bit mtime/mtimecmp, drives MIP.MTIP and SIO_IRQ_MTIMECMP)
 PLL_SYS_BASE *
+PLL_USB_BASE
+XIP_CTRL_BASE
+XIP_QMI_BASE *
+WATCHDOG_BASE
+TRNG_BASE
+SHA256_BASE
+POWMAN_BASE * (AON timer and write password only)
+DCP (double coprocessor, register level)
 External interrupts *
 updated IRQ constants
 Xh3irq (MEIEA, MEIPA, MEIFA, MEIPRA, MEINEXT, MEICONTEXT)
@@ -75,22 +83,14 @@ QMI address translation
 SIO: secure vs. insecure, SIO_NONSEC_BASE
 Doorbells
 TMDS Encoder
-RTC
-XIP_MAINTENANCE_BASE
+XIP_MAINTENANCE_BASE (cache maintenance writes are handled)
 XIP_AUX_BASE
 XOSC_BASE
-PLL_USB_BASE
 ACCESSCTRL_BASE
 BUSCTRL_BASE
 HSTX_FIFO_BASE
 HSTX_CTRL_BASE
-XIP_CTRL_BASE
-XIP_QMI_BASE
-WATCHDOG_BASE
 ROSC_BASE
-TRNG_BASE
-SHA256_BASE
-POWMAN_BASE *
 TICKS_BASE
 OTP_BASE ...
 CORESIGHT_PERIPH_BASE ...
