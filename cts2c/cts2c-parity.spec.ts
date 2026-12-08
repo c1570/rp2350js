@@ -31,6 +31,11 @@ const CYCLES = 5_000_000;
 // 5M cycles is 5 one-million-step blocks; the snapshot goes on a block boundary two
 // blocks in, leaving three whose replay after unserialize() can be compared.
 const RESTORE_AT = 2_000_000;
+// That arithmetic assumes about a cycle per step. With XIP timing on, flash-heavy
+// firmware pays cache misses and flash busy time and runs at ~2.5 cycles per step, so
+// 5M cycles covers under 2M steps and never reaches the snapshot. XIP cases get enough
+// cycles that the 2M-step snapshot still falls two blocks in.
+const CYCLES_XIP = 10_000_000;
 const SCRIPT = 'cts2c/cts2c-ensure-parity.ts';
 const PASS_TRACE = /^PASS: all \d+ CRC32 blocks match$/m;
 const PASS_SAVE_RESTORE =
@@ -46,11 +51,12 @@ function runParity(
   coreArch: 'riscv' | 'arm' | 'rp2040',
   skipBuild: boolean,
   restoreAt = 0,
-  xipTiming = false
+  xipTiming = false,
+  cycles = CYCLES
 ) {
   return execFileSync(
     'npx',
-    ['tsx', SCRIPT, hexFile, String(CYCLES), coreArch, ...(restoreAt ? [String(restoreAt)] : [])],
+    ['tsx', SCRIPT, hexFile, String(cycles), coreArch, ...(restoreAt ? [String(restoreAt)] : [])],
     {
       cwd: ROOT,
       encoding: 'utf8',
@@ -121,7 +127,14 @@ describeParity('cts2c Node-vs-C parity (blink_simple, 5M cycles)', () => {
   test(
     'RISC-V flash_test matches Node with XIP and flash busy timing, and replays',
     () => {
-      const out = runParity('demo/riscv_flash/flash_test.hex', 'riscv', true, RESTORE_AT, true);
+      const out = runParity(
+        'demo/riscv_flash/flash_test.hex',
+        'riscv',
+        true,
+        RESTORE_AT,
+        true,
+        CYCLES_XIP
+      );
       expect(out).toMatch(PASS_TRACE);
       expect(out).toMatch(PASS_SAVE_RESTORE);
     },

@@ -279,7 +279,14 @@ function runNodeSaveRestore(
       blocks.push(blockResult(blockIndex, phase, blockCrc, blockSteps, mcu.cycles));
 
     if (phase === 0) {
-      if (!mcu.unserialize(saved!, state!.size))
+      if (!state || !saved) {
+        throw new Error(
+          `restoreAt step ${restoreAt} was never reached: only ${steps} steps fit in ${cycles} ` +
+            `cycles. This firmware runs slower than one cycle per step at this setting; ` +
+            `raise its cycle count.`
+        );
+      }
+      if (!mcu.unserialize(saved, state.size))
         throw new Error('Node unserialize() refused its own state');
       steps = restoreAt; // the emulator is back there; number its blocks from there too
       continue;
