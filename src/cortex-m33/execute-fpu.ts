@@ -527,6 +527,19 @@ function fpuExecuteInner(core: CortexM33Core, hw0: number, hw1: number): number 
     return 1;
   }
 
+  // VMOV Dd[x], Rt (L=0) / VMOV Rt, Dd[x] (L=1): the 32-bit scalar form on coproc 11. Dd is D:Vd
+  // and the lane x = hw0[5] picks one of its two words, so the S index is 2*Dd + x. The 8- and
+  // 16-bit forms (hw0[6] or hw1[6:5] set) are not implemented and stay undefined.
+  if ((hw0 & 0x0f00) === 0x0e00 && (hw1 & 0x10) !== 0 && coproc === 11) {
+    const dd = (hw0 & 0xf) | (((hw1 >>> 7) & 1) << 4);
+    if ((hw0 & 0x40) !== 0 || (hw1 & 0x60) !== 0 || dd >= 16) return -1;
+    const sn = dd * 2 + ((hw0 >>> 5) & 1);
+    const rt = (hw1 >>> 12) & 0xf;
+    if (((hw0 >>> 4) & 1) === 0) regs.s[sn] = regs.r[rt];
+    else regs.r[rt] = regs.s[sn];
+    return 1;
+  }
+
   // Register-transfer group: hw0[11:8]=0xE with hw1[4]=1 (the MCR/MRC form).
   // opc_hi = hw0[7:5]: 0b111 → VMRS/VMSR (FPSCR), else VMOV Sn<->Rt.
   // The L bit hw0[4] selects direction (0 = ARM→coproc, 1 = coproc→ARM).
@@ -589,6 +602,15 @@ function fpuExecuteInner(core: CortexM33Core, hw0: number, hw1: number): number 
     return (coproc === 11 ? 2 : 1) + cyclesIO(core, addr, !isLoad);
   }
 
+  // VSCCLRM is Armv8.1-M. The Cortex-M33 (Armv8-M Mainline) takes it as UNDEFINED: a hardware
+  // probe on RP2350 raised UsageFault with CFSR.UNDEFINSTR for both the S and D forms. It must
+  // be rejected here, before the VLDM branch below, whose form check also matches 0xec9f.
+  if (hw0 === 0xec9f && (coproc === 10 || coproc === 11)) {
+    core.ppb().cfsr |= 1 << 16; // UNDEFINSTR
+    core.pendingFault = 0; // Fault.UsageFault
+    return -1;
+  }
+
   // VLDM/VSTM (load/store multiple single-precision registers). General form
   // that covers VPUSH/VPOP and arbitrary base registers. The 0xec/0xed prefix
   // plus coproc=10 identifies this class, EXCLUDING MCRR/MRRC (VMOV
@@ -596,7 +618,11 @@ function fpuExecuteInner(core: CortexM33Core, hw0: number, hw1: number): number 
   // Fields: U=hw0[7], D=hw0[6], W=hw0[5], L=hw0[4], Rn=hw0[3:0];
   // hw1: Vd[15:12], coproc[11:8], imm8[7:0].
   // Verified against `arm-none-eabi-as`.
-  if (((hw0 & 0xff00) === 0xec00 || (hw0 & 0xff00) === 0xed00) && coproc === 10 && vldmForm(hw0)) {
+  if (
+    ((hw0 & 0xff00) === 0xec00 || (hw0 & 0xff00) === 0xed00) &&
+    (coproc === 10 || coproc === 11) &&
+    vldmForm(hw0)
+  ) {
     const u = (hw0 >>> 7) & 1;
     const w = (hw0 >>> 5) & 1;
     const isLoad = (hw0 >>> 4) & 1;
@@ -604,18 +630,20 @@ function fpuExecuteInner(core: CortexM33Core, hw0: number, hw1: number): number 
     const sd = getSd(hw0, hw1);
     const count = hw1 & 0xff;
     let addr = u ? regs.r[rn] >>> 0 : (regs.r[rn] - count * 4) >>> 0;
+    let cycles = 0;
     for (let i = 0; i < count; i++) {
       if (isLoad) {
         regs.s[sd + i] = core.chip.readUint32(addr);
       } else {
         core.chip.writeUint32(addr, regs.s[sd + i]);
       }
+      cycles += 1 + cyclesIO(core, addr, !isLoad);
       addr = (addr + 4) >>> 0;
     }
     if (w) {
       regs.r[rn] = u ? (regs.r[rn] + count * 4) >>> 0 : (regs.r[rn] - count * 4) >>> 0;
     }
-    return (count > 0 ? count : 1) * (1 + cyclesIO(core, regs.r[rn], !isLoad));
+    return count > 0 ? cycles : 1;
   }
 
   // VPUSH/VPOP: hw0 is always 0xed2d (VPUSH) or 0xecbd (VPOP).
@@ -623,23 +651,27 @@ function fpuExecuteInner(core: CortexM33Core, hw0: number, hw1: number): number 
     const sd = getSd(hw0, hw1);
     const imm8 = hw1 & 0xff;
     let addr = (regs.sp - imm8 * 4) >>> 0;
+    let cycles = 0;
     for (let i = 0; i < imm8; i++) {
       core.chip.writeUint32(addr, regs.s[sd + i]);
+      cycles += 1 + cyclesIO(core, addr, true);
       addr = (addr + 4) >>> 0;
     }
     regs.sp = (regs.sp - imm8 * 4) >>> 0;
-    return imm8 > 0 ? imm8 : 1;
+    return imm8 > 0 ? cycles : 1;
   }
   if (hw0 === 0xecbd) {
     const sd = getSd(hw0, hw1);
     const imm8 = hw1 & 0xff;
     let addr = regs.sp;
+    let cycles = 0;
     for (let i = 0; i < imm8; i++) {
       regs.s[sd + i] = core.chip.readUint32(addr);
+      cycles += 1 + cyclesIO(core, addr, false);
       addr = (addr + 4) >>> 0;
     }
     regs.sp = (regs.sp + imm8 * 4) >>> 0;
-    return imm8 > 0 ? imm8 : 1;
+    return imm8 > 0 ? cycles : 1;
   }
 
   // VSEL{cc}.F32 Sd, Sn, Sm — ARMv8-M-specific conditional select: Sd = Sn if

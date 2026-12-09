@@ -69,6 +69,7 @@ Hazard3 traps: misaligned load/store/AMO, illegal instruction, ecall (U/M), MPP 
 basic Cortex M33 support (runs Micropython)
 somewhat correct instruction cycle counts *
 flash erase/write (RP2350)
+Cortex-M33 FPU: double-precision VLDM/VSTM, scalar VMOV Dd[x], VSCCLRM undefined (hardware-checked)
 ```
 
 #### Missing
@@ -104,6 +105,7 @@ full lr.w/sc.w reservation semantics would need (expensive) tracking of all SRAM
 Cortex-M33: TT/TTT/TTA/TTAT SAU and IDAU region fields (bootrom regions), MPU attributes
 Cortex-M33: global exclusive monitor and address matching for STREX
 Cortex-M33: BXNS, BLXNS, SG
+Cortex-M33 FPU: VLLDM/VLSTM (undefined, lazy FP layout), FPSCR_nzcvqc (MVE-only, expected UNDEF), double-precision load/store alignment faults, VPUSH/VPOP cycle counts, S16-S31 loads via VLDM (unverified)
 ```
 
 Notes
