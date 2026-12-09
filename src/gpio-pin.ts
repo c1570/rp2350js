@@ -38,6 +38,8 @@ const IRQ_LEVEL_HIGH = 1 << 1;
 const IRQ_LEVEL_LOW = 1 << 0;
 
 export class GPIOPin<ChipType extends IRPChip = IRPChip> {
+  readonly isRp2040 = this.rpchip.identifier == 'rp2040';
+
   private rawInputValue = false;
   private lastValue = GPIOPinState.Input;
 
@@ -45,7 +47,13 @@ export class GPIOPin<ChipType extends IRPChip = IRPChip> {
   padValue: number = 0b0110110;
   irqEnableMask = 0;
   irqForceMask = 0;
-  irqStatus = 0;
+  // An RP2350 input reads low from reset, and the interrupt logic reports it as LEVEL_LOW.
+  irqStatus = this.isRp2040 ? 0 : IRQ_LEVEL_LOW;
+  // RP2350 only: the interrupt enables and forces for core 1 and for dormant wake.
+  irqEnableMask1 = 0;
+  irqForceMask1 = 0;
+  dormantEnableMask = 0;
+  dormantForceMask = 0;
 
   private readonly listeners: GPIOPinListener[] = [];
 
@@ -57,6 +65,29 @@ export class GPIOPin<ChipType extends IRPChip = IRPChip> {
 
   get rawInterrupt() {
     return !!((this.irqStatus & this.irqEnableMask) | this.irqForceMask);
+  }
+
+  /** RP2350: the interrupt to core 1 (PROC1_INTS is non-zero). */
+  get proc1Interrupt() {
+    return !!((this.irqStatus & this.irqEnableMask1) | this.irqForceMask1);
+  }
+
+  /** RP2350: DORMANT_WAKE_INTS is non-zero. */
+  get dormantInterrupt() {
+    return !!((this.irqStatus & this.dormantEnableMask) | this.dormantForceMask);
+  }
+
+  /** The pad input as the chip sees it: low while the pad's input enable is off. */
+  get padInput() {
+    return this.rawInputValue && this.inputEnable;
+  }
+
+  /**
+   * RP2350: the signal the interrupt logic samples, which is the pad input after IRQOVER.
+   * INOVER does not reach it (measured on an RP2350B).
+   */
+  get irqSignal() {
+    return applyOverride(this.padInput, this.irqOverride);
   }
 
   get isSlewFast() {
@@ -91,12 +122,13 @@ export class GPIOPin<ChipType extends IRPChip = IRPChip> {
     return this.ctrl & 0x1f;
   }
 
+  // The RP2350 moved OUTOVER from bits 9:8 to 13:12 and OEOVER from 13:12 to 15:14.
   get outputOverride() {
-    return (this.ctrl >> 8) & 0x3;
+    return (this.ctrl >> (this.isRp2040 ? 8 : 12)) & 0x3;
   }
 
   get outputEnableOverride() {
-    return (this.ctrl >> 12) & 0x3;
+    return (this.ctrl >> (this.isRp2040 ? 12 : 14)) & 0x3;
   }
 
   get inputOverride() {
@@ -132,11 +164,7 @@ export class GPIOPin<ChipType extends IRPChip = IRPChip> {
     const inToPeri = this.inputValue ? 1 << 19 : 0;
     const inFromPad = this.rawInputValue ? 1 << 17 : 0;
     const oeToPad = this.outputEnable ? 1 << 13 : 0;
-    // An RP2350A reports OEFROMPERI as 0 for PWM pins, while OETOPAD follows the output enable
-    const oeFromPeri =
-      this.functionSelect !== FUNCTION_PWM && this.rpchip.gpioRawOutputEnable(this.index)
-        ? 1 << 12
-        : 0;
+    const oeFromPeri = this.rpchip.gpioRawOutputEnable(this.index) ? 1 << 12 : 0;
     const outToPad = this.outputValue ? 1 << 9 : 0;
     const outFromPeri = this.rpchip.gpioRawOutputValue(this.index) ? 1 << 8 : 0;
     return (
@@ -161,6 +189,11 @@ export class GPIOPin<ChipType extends IRPChip = IRPChip> {
 
   setInputValue(value: boolean) {
     this.rawInputValue = value;
+    if (!this.isRp2040) {
+      this.updateIrqSignal();
+      this.rpchip.gpioInputValueHasBeenSet(this.index);
+      return;
+    }
     const prevIrqValue = this.irqValue;
     if (value && this.inputEnable) {
       this.irqStatus |= IRQ_EDGE_HIGH | IRQ_LEVEL_HIGH;
@@ -183,6 +216,23 @@ export class GPIOPin<ChipType extends IRPChip = IRPChip> {
         listener(value, lastValue);
       }
     }
+  }
+
+  /**
+   * RP2350: latches the level of the interrupt signal and an edge when it changed. An
+   * unchanged signal sets no edge.
+   */
+  updateIrqSignal() {
+    const high = this.irqSignal;
+    if (high === !!(this.irqStatus & IRQ_LEVEL_HIGH)) {
+      return;
+    }
+    if (high) {
+      this.irqStatus = (this.irqStatus | IRQ_EDGE_HIGH | IRQ_LEVEL_HIGH) & ~IRQ_LEVEL_LOW;
+    } else {
+      this.irqStatus = (this.irqStatus | IRQ_EDGE_LOW | IRQ_LEVEL_LOW) & ~IRQ_LEVEL_HIGH;
+    }
+    this.rpchip.updateIOInterrupt();
   }
 
   refreshInput() {
@@ -214,5 +264,9 @@ export class GPIOPin<ChipType extends IRPChip = IRPChip> {
     this.irqEnableMask = s.i32(this.irqEnableMask);
     this.irqForceMask = s.i32(this.irqForceMask);
     this.irqStatus = s.i32(this.irqStatus);
+    this.irqEnableMask1 = s.i32(this.irqEnableMask1);
+    this.irqForceMask1 = s.i32(this.irqForceMask1);
+    this.dormantEnableMask = s.i32(this.dormantEnableMask);
+    this.dormantForceMask = s.i32(this.dormantForceMask);
   }
 }

@@ -34,7 +34,9 @@ This is a much improved fork of Uri Shaked's [rp2040js](https://github.com/wokwi
 ```
 Bootrom (A3)
 GPIOs 30-47
-IRQSUMMARY (PROC0)
+GPIO CTRL/STATUS layout, pad resets, interrupt path (hardware-checked)
+IRQSUMMARY (PROC0, PROC1, DORMANT_WAKE; secure only)
+PROC1/DORMANT_WAKE INTE/INTF/INTS
 BOOTRAM_BASE
 PIO updates (register locations for INTR and up, IRQx_INTE with 8 IRQ flags, GPIOBASE, SHIFTCTRL.IN_COUNT, CTRL.NEXTPREVx, IRQ/WAIT NEXT/PREV, FJOIN_RX_PUT/GET with RXFx_PUTGETy and MOV to/from RXFIFO, MOV PINDIRS, WAIT JMPPIN, STATUS_SEL IRQ, OUT_STICKY/INLINE_OUT_EN/OUT_EN_SEL)
 DMA updates (2->4 shared IRQs, 12->16 channels, CHxx_TRANS_COUNT/MODE, CTRL register offsets, INCR_READ_REV/INCR_WRITE_REV)
@@ -77,7 +79,8 @@ Cortex-M33 FPU: double-precision VLDM/VSTM, scalar VMOV Dd[x], VSCCLRM undefined
 ```
 Exceptions other than the Hazard3 traps listed above (e.g., bus faults on invalid addresses)
 PSRAM: QMI timing/format registers, XIP_CTRL write-enable, cache policy aliases (all aliases map to the same memory)
-Minor GPIO updates (IRQSUMMARY for PROC1 and DORMANT_WAKE, USB pins, PROC1_INTxx)
+GPIO: USB pins
+Pad outputs of UART, SPI, I2C, HSTX, USB, QMI chip selects (only PIO, PWM, SIO drive pads)
 DMA sniffer
 DMA: contention that depends on the SRAM banks used
 TIMER: registers LOCK and SOURCE

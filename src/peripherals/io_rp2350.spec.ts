@@ -11,6 +11,13 @@ const INTR0 = 0x230;
 const PROC0_INTE0 = 0x248;
 const PROC0_INTF0 = 0x260;
 const PROC0_INTS0 = 0x278;
+const PROC1_INTE0 = 0x290;
+const PROC1_INTF0 = 0x2a8;
+const PROC1_INTS0 = 0x2c0;
+const DORMANT_WAKE_INTE0 = 0x2d8;
+const DORMANT_WAKE_INTS0 = 0x308;
+const IRQSUMMARY_PROC1_SECURE1 = 0x214;
+const IRQSUMMARY_DORMANT_WAKE_SECURE0 = 0x220;
 
 // Bit position of each interrupt condition inside a PROC*_INT/INTR entry.
 const LEVEL_LOW = 0;
@@ -60,16 +67,18 @@ describe('RP2350 IO_BANK0 GPIO interrupts', () => {
     chip.writeUint32(bank(PROC0_INTE0, 40), irqBit(40, EDGE_HIGH));
     pin.setInputValue(true);
 
-    // Exact values: a bad decoder that falls through to 0xffffffff must fail.
+    // Exact values: a bad decoder that falls through to 0xffffffff must fail. GPIO 41-47
+    // read low, which the interrupt logic reports as LEVEL_LOW.
+    const othersLow = 0x11111110;
     expect(chip.readUint32(bank(INTR0, 40))).toBe(
-      (irqBit(40, EDGE_HIGH) | irqBit(40, LEVEL_HIGH)) >>> 0
+      (othersLow | irqBit(40, EDGE_HIGH) | irqBit(40, LEVEL_HIGH)) >>> 0
     );
     expect(chip.readUint32(bank(PROC0_INTS0, 40))).toBe(irqBit(40, EDGE_HIGH) >>> 0);
     expect(chip.core0.meipa[IRQ2350.IO_IRQ_BANK0]).toBeTruthy();
 
     chip.writeUint32(bank(INTR0, 40), irqBit(40, EDGE_HIGH));
 
-    expect(chip.readUint32(bank(INTR0, 40))).toBe(irqBit(40, LEVEL_HIGH) >>> 0);
+    expect(chip.readUint32(bank(INTR0, 40))).toBe((othersLow | irqBit(40, LEVEL_HIGH)) >>> 0);
     expect(chip.readUint32(bank(PROC0_INTS0, 40))).toBe(0);
     expect(chip.core0.meipa[IRQ2350.IO_IRQ_BANK0]).toBeFalsy();
   });
@@ -85,6 +94,64 @@ describe('RP2350 IO_BANK0 GPIO interrupts', () => {
     expect(chip.readUint32(bank(INTR0, 5)) & irqBit(5, EDGE_HIGH)).toBeTruthy();
     expect(chip.readUint32(bank(PROC0_INTS0, 5)) & irqBit(5, EDGE_HIGH)).toBeTruthy();
     expect(chip.core0.meipa[IRQ2350.IO_IRQ_BANK0]).toBeTruthy();
+    // PROC0 enables reach core 0 only.
+    expect(chip.core1.meipa[IRQ2350.IO_IRQ_BANK0]).toBeFalsy();
+  });
+
+  it('routes PROC1_INTE to core 1 only, and reports it in PROC1_INTS and its summary', () => {
+    const chip = new RP2350();
+    const pin = chip.gpio[40];
+    pin.padValue |= 0x40;
+    chip.writeUint32(bank(PROC1_INTE0, 40), irqBit(40, LEVEL_HIGH));
+    expect(chip.readUint32(bank(PROC1_INTE0, 40))).toBe(irqBit(40, LEVEL_HIGH) >>> 0);
+    pin.setInputValue(true);
+    expect(chip.readUint32(bank(PROC1_INTS0, 40))).toBe(irqBit(40, LEVEL_HIGH) >>> 0);
+    expect(chip.readUint32(IO_BANK0_BASE + IRQSUMMARY_PROC1_SECURE1)).toBe(1 << 8);
+    expect(chip.readUint32(IO_BANK0_BASE + IRQSUMMARY_PROC0_SECURE1)).toBe(0);
+    expect(chip.core1.meipa[IRQ2350.IO_IRQ_BANK0]).toBeTruthy();
+    expect(chip.core0.meipa[IRQ2350.IO_IRQ_BANK0]).toBeFalsy();
+  });
+
+  it('reports LEVEL_LOW for every pin from reset, as an RP2350B does', () => {
+    const chip = new RP2350();
+    for (let reg = 0; reg < 6; reg++) {
+      expect(chip.readUint32(IO_BANK0_BASE + INTR0 + 4 * reg) >>> 0).toBe(0x11111111);
+    }
+  });
+
+  it('samples interrupts after IRQOVER and ignores INOVER (measured on an RP2350B)', () => {
+    const chip = new RP2350();
+    const ctrl = IO_BANK0_BASE + 8 * 20 + 4;
+    const status = IO_BANK0_BASE + 8 * 20;
+    const intr = (): number => (chip.readUint32(bank(INTR0, 20)) >>> 16) & 0xf;
+    chip.writeUint32(0x40038000 + 4 + 4 * 20, 0x48); // pad: IE, pull-up
+    chip.gpio[20].setInputValue(true);
+    expect(intr()).toBe(0b1010); // edge high, level high
+    expect(chip.readUint32(status) >>> 0).toBe(0x04020000); // IRQTOPROC, INFROMPAD
+    chip.writeUint32(bank(INTR0, 20), 0xffffffff);
+    chip.writeUint32(ctrl, 5 | (2 << 28)); // IRQOVER low
+    expect(intr()).toBe(0b0101); // edge low, level low
+    expect(chip.readUint32(status) >>> 0).toBe(0x00020000);
+    chip.writeUint32(bank(INTR0, 20), 0xffffffff);
+    chip.writeUint32(ctrl, 5 | (2 << 16)); // INOVER low: the interrupt path still sees high
+    expect(intr()).toBe(0b1010);
+    expect(chip.readUint32(status) >>> 0).toBe(0x04020000);
+    // Input disabled at the pad: INFROMPAD and the interrupt signal both read low.
+    chip.writeUint32(ctrl, 5);
+    chip.writeUint32(0x40038000 + 4 + 4 * 20, 0x08);
+    expect(chip.readUint32(status) >>> 0).toBe(0);
+    expect(intr() & 0b0011).toBe(0b0001);
+  });
+
+  it('keeps PROC1 and DORMANT_WAKE enables and forces, and reads their INTS', () => {
+    const chip = new RP2350();
+    chip.writeUint32(bank(PROC1_INTF0, 5), irqBit(5, LEVEL_HIGH));
+    chip.writeUint32(bank(DORMANT_WAKE_INTE0, 5), irqBit(5, LEVEL_LOW));
+    expect(chip.readUint32(bank(PROC1_INTF0, 5))).toBe(irqBit(5, LEVEL_HIGH) >>> 0);
+    expect(chip.readUint32(bank(PROC1_INTS0, 5))).toBe(irqBit(5, LEVEL_HIGH) >>> 0);
+    expect(chip.readUint32(bank(DORMANT_WAKE_INTE0, 5))).toBe(irqBit(5, LEVEL_LOW) >>> 0);
+    expect(chip.readUint32(bank(DORMANT_WAKE_INTS0, 5))).toBe(irqBit(5, LEVEL_LOW) >>> 0);
+    expect(chip.readUint32(IO_BANK0_BASE + IRQSUMMARY_DORMANT_WAKE_SECURE0)).toBe(1 << 5);
     expect(chip.core1.meipa[IRQ2350.IO_IRQ_BANK0]).toBeTruthy();
   });
 

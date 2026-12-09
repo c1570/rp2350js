@@ -441,11 +441,20 @@ export class RP2350 implements IRPChip {
     this.core[0].setOtherCore(this.core[1]);
     this.core[1].setOtherCore(this.core[0]);
 
-    // Set QSPI CSn pull-up (BOOTSEL not pressed). On real hardware, the flash
-    // chip's CSn line has a pull-up resistor. Without this, the bootrom thinks
-    // BOOTSEL is pressed and enters USB bootloader instead of flash boot.
-    // Need IE=1 (bit 6) in padValue for the SIO GPIO_HI_IN read to see the pin.
-    this.qspi[1].padValue = 0x56; // IE=1, PUE=1, ISO=1
+    // Pad reset values: bank 0 pads are isolated with input disabled and a pull-down; the
+    // QSPI pads have input enabled, and SS has a pull-up instead of the pull-down.
+    for (const pin of this.gpio) {
+      pin.padValue = 0x116;
+    }
+    for (const pin of this.qspi) {
+      pin.padValue = 0x156;
+    }
+    this.qspi[1].padValue = 0x15a;
+
+    // Set QSPI CSn high (BOOTSEL not pressed). On real hardware, the flash chip's CSn line
+    // has a pull-up resistor. Without this, the bootrom thinks BOOTSEL is pressed and enters
+    // the USB bootloader instead of booting from flash. The SS pad's input enable from reset
+    // lets the SIO GPIO_HI_IN read see the pin.
     this.qspi[1].setInputValue(true);
 
     // Watchdog reset: per PSM WDSEL configuration in the bootrom
@@ -1055,14 +1064,20 @@ export class RP2350 implements IRPChip {
     this.core[core].setInterrupt(irq, value);
   }
 
+  // Each core has its own GPIO interrupt enables: PROC0_INTS feeds core 0 and PROC1_INTS core 1.
   updateIOInterrupt() {
-    let interruptValue = false;
+    let proc0 = false;
+    let proc1 = false;
     for (const pin of this.gpio) {
-      if (pin.irqValue) {
-        interruptValue = true;
+      if (pin.rawInterrupt) {
+        proc0 = true;
+      }
+      if (pin.proc1Interrupt) {
+        proc1 = true;
       }
     }
-    this.setInterrupt(IRQ2350.IO_IRQ_BANK0, interruptValue);
+    this.setInterruptCore(IRQ2350.IO_IRQ_BANK0, proc0, 0);
+    this.setInterruptCore(IRQ2350.IO_IRQ_BANK0, proc1, 1);
   }
 
   // The hottest function in the emulator: one call per core0 instruction. Both

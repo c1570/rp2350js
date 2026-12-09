@@ -218,10 +218,11 @@ describe('PWM counter and outputs', () => {
     expect(chip.pwm.channels[0].timer.counter).toBe(0);
   });
 
-  it('reports OETOPAD but not OEFROMPERI in the GPIO status of an output PWM pin (RP2350A)', () => {
+  it('reports OETOPAD and leaves the reserved OEFROMPERI bit 0 in the GPIO status of an output PWM pin (RP2350)', () => {
     const { chip } = setup();
     chip.gpio[0].ctrl = FUNCTION_PWM;
-    expect(chip.gpio[0].status & (1 << 13)).toBe(1 << 13);
-    expect(chip.gpio[0].status & (1 << 12)).toBe(0);
+    const status = chip.readUint32(0x40028000);
+    expect(status & (1 << 13)).toBe(1 << 13);
+    expect(status & (1 << 12)).toBe(0);
   });
 });

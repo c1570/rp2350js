@@ -372,7 +372,7 @@ describe('save state contract', () => {
     const chip = newChip(blinkSimple);
     chip.sio.writeUint32(0x60, 100, 0);
     chip.sio.writeUint32(0x64, 7, 0);
-    chip.writeUint32(IO_BANK0 + 5 * 8 + 4, 0xabcdef00);
+    chip.gpio[5].ctrl = 0xabcdef00; // set directly: the register masks reserved bits on write
     const data = stateBuffer(chip);
     expect(chip.serialize(data, data.length)).toBe(true);
     expect(chip.gpio[5].ctrl).toBe(0xabcdef00);
