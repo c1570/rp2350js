@@ -102,9 +102,9 @@ Hazard3: User mode privilege checks (CSR access, mret, wfi)
 Xh3pmpm (Physical Memory Protection PMP)
 full lr.w/sc.w reservation semantics would need (expensive) tracking of all SRAM (DMA etc.) writes
 
-Cortex-M33: TT/TTT/TTA/TTAT SAU and IDAU region fields (bootrom regions), MPU attributes
+Cortex-M33: TTT/TTA/TTAT (act as TT), Non-secure SAU attribution, SAU_CTRL.ALLNS, NSC regions, MPU_CTRL.PRIVDEFENA
 Cortex-M33: global exclusive monitor and address matching for STREX
-Cortex-M33: BXNS, BLXNS, SG
+Cortex-M33: BXNS, BLXNS, SG checks (SAU/NSC region, SecureFault), Secure/Non-secure memory attribution
 Cortex-M33 FPU: VLLDM/VLSTM (undefined, lazy FP layout), FPSCR_nzcvqc (MVE-only, expected UNDEF), double-precision load/store alignment faults, VPUSH/VPOP cycle counts, S16-S31 loads via VLDM (unverified)
 ```
 

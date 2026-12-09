@@ -61,8 +61,27 @@ export const MPU_CTRL = 0xed94;
 export const MPU_RNR = 0xed98;
 export const MPU_RBAR = 0xed9c;
 export const MPU_RLAR = 0xeda0;
+// Aliases: RBAR_An / RLAR_An reach regions (RNR & ~3) + n for n = 1..3.
+export const MPU_RBAR_A1 = 0xeda4;
+export const MPU_RLAR_A1 = 0xeda8;
+export const MPU_RBAR_A2 = 0xedac;
+export const MPU_RLAR_A2 = 0xedb0;
+export const MPU_RBAR_A3 = 0xedb4;
+export const MPU_RLAR_A3 = 0xedb8;
 export const MPU_MAIR0 = 0xedc0;
 export const MPU_MAIR1 = 0xedc4;
+
+/**
+ * Region and register kind for an MPU_RBAR_An / MPU_RLAR_An alias. Returns (region << 1) | isRlar,
+ * or -1 when the offset is not an alias.
+ */
+function mpuAlias(offset: number, rnr: number): number {
+  if (offset < MPU_RBAR_A1 || offset > MPU_RLAR_A3) return -1;
+  const n = ((offset - MPU_RBAR_A1) >> 3) + 1;
+  const region = ((rnr & 0x7) & ~3) + n;
+  const isRlar = ((offset - MPU_RBAR_A1) & 4) !== 0 ? 1 : 0;
+  return (region << 1) | isRlar;
+}
 
 // SAU register offsets.
 export const SAU_CTRL = 0xedd0;
@@ -371,6 +390,11 @@ export class RPPPB2350<ChipType extends IRPChip = IRPChip> extends BasePeriphera
       const r = st.mpuRegions[st.mpuRnr & 0x7];
       return offset === MPU_RBAR ? r.rbar : r.rlar;
     }
+    const alias = mpuAlias(offset, st.mpuRnr);
+    if (alias >= 0) {
+      const r = st.mpuRegions[alias >> 1];
+      return (alias & 1) !== 0 ? r.rlar : r.rbar;
+    }
     if (offset === MPU_MAIR0) return st.mpuMair[0];
     if (offset === MPU_MAIR1) return st.mpuMair[1];
 
@@ -522,8 +546,16 @@ export class RPPPB2350<ChipType extends IRPChip = IRPChip> extends BasePeriphera
       st.mpuRegions[st.mpuRnr & 0x7].rbar = value;
       return;
     }
+    const alias = mpuAlias(offset, st.mpuRnr);
+    if (alias >= 0) {
+      const r = st.mpuRegions[alias >> 1];
+      if ((alias & 1) !== 0) r.rlar = value & 0xffffffef;
+      else r.rbar = value;
+      return;
+    }
     if (offset === MPU_RLAR) {
-      st.mpuRegions[st.mpuRnr & 0x7].rlar = value;
+      // Bit 4 reads back as 0 on the RP2350B board (the bootrom's MPU self-test depends on it).
+      st.mpuRegions[st.mpuRnr & 0x7].rlar = value & 0xffffffef;
       return;
     }
     if (offset === MPU_MAIR0) {
@@ -544,12 +576,13 @@ export class RPPPB2350<ChipType extends IRPChip = IRPChip> extends BasePeriphera
       st.sauRnr = value & 0x7;
       return;
     }
+    // SAU_RBAR holds BADDR (bits 31:5); SAU_RLAR holds LADDR (31:5), NSC (bit 1) and ENABLE (bit 0).
     if (offset === SAU_RBAR) {
-      st.sauRegions[st.sauRnr & 0x7].rbar = value;
+      st.sauRegions[st.sauRnr & 0x7].rbar = value & 0xffffffe0;
       return;
     }
     if (offset === SAU_RLAR) {
-      st.sauRegions[st.sauRnr & 0x7].rlar = value;
+      st.sauRegions[st.sauRnr & 0x7].rlar = value & 0xffffffe3;
       return;
     }
     if (offset === SCB_SFSR) {

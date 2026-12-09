@@ -141,7 +141,7 @@ describe('Cortex-M33 MPU/SAU registers', () => {
     chip.writeUint32(0xe000eda0, 0x2000ffff); // MPU_RLAR
     expect(chip.readUint32(0xe000ed98)).toBe(3);
     expect(chip.readUint32(0xe000ed9c)).toBe(0x20000000);
-    expect(chip.readUint32(0xe000eda0)).toBe(0x2000ffff);
+    expect(chip.readUint32(0xe000eda0)).toBe(0x2000ffef); // bit 4 reads back as 0
     // Region 0 unaffected.
     chip.writeUint32(0xe000ed98, 0);
     expect(chip.readUint32(0xe000ed9c)).toBe(0);
@@ -152,9 +152,9 @@ describe('Cortex-M33 MPU/SAU registers', () => {
     chip.currentCore = 0;
     chip.writeUint32(0xe000edd8, 2); // SAU_RNR
     chip.writeUint32(0xe000eddc, 0x10000000); // SAU_RBAR
-    chip.writeUint32(0xe000ede0, 0x100001ff); // SAU_RLAR
+    chip.writeUint32(0xe000ede0, 0x100001ff); // SAU_RLAR; bits 4:2 are RES0
     expect(chip.readUint32(0xe000eddc)).toBe(0x10000000);
-    expect(chip.readUint32(0xe000ede0)).toBe(0x100001ff);
+    expect(chip.readUint32(0xe000ede0)).toBe(0x100001e3);
   });
 
   it('SFSR is W1C', () => {

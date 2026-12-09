@@ -18,6 +18,7 @@
 import { CortexM33Core, NO_DCP_REG, NO_PENDING_FAULT } from './core';
 import { conditionPassed } from './conditions';
 import { fpuExecute } from './execute-fpu';
+import { testTarget } from './security-attribution';
 import { coprocessorExecute } from './coprocessor';
 import { cyclesIO, handleHint, WFI_CYCLES } from './execute-thumb16';
 import { Int53 } from '../utils/types';
@@ -200,20 +201,16 @@ export function executeThumb32(
     return 1;
   }
 
-  // TT/TTT/TTA/TTAT (Test Target): returns security attribution for an address.
+  // TT/TTT/TTA/TTAT (Test Target): returns security attribution for the address in Rn.
   // Encoding (verified against `arm-none-eabi-as -march=armv8-m.main`):
   // hw0 = 0xe840 | Rn; hw1 = 1111 Rt(4) variant(2) 000000, i.e.
   // hw1 & 0xf03f === 0xf000 (variant bits [7:6] select TT/TTT/TTA/TTAT).
+  // The variants are treated the same as TT; the unprivileged and alternate-view
+  // checks are not modelled.
   if ((hw0 & 0xfff0) === 0xe840 && (hw1 & 0xf03f) === 0xf000) {
+    const rn = hw0 & 0xf;
     const rt = (hw1 >>> 8) & 0xf;
-    // Stub: we don't model per-region SAU security, so approximate "is the
-    // tested address Secure" as "are we currently executing Secure" — true
-    // for any non-partitioned/non-TrustZone-split image (the common case).
-    // Bits 19:18 (RW, R) are set because the MPU is not modelled: every address is readable and
-    // writable. Bit 22 is the real TT result's "S" (Secure) attribute bit; that's the
-    // only bit callers commonly test (e.g. the SDK's rom_func_lookup, which
-    // shifts it into the sign bit to choose the ARM_SEC vs ARM_NONSEC mask).
-    regs.r[rt] = core.secure ? 0x4c0000 : 0;
+    regs.r[rt] = testTarget(core.ppb(), regs.r[rn] >>> 0, core.secure);
     return 1;
   }
 
