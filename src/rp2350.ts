@@ -124,7 +124,7 @@ export interface RP2350Options {
    */
   xipTiming?: boolean;
   /**
-   * Keeps the flash busy (status WIP set) for typical page program, sector erase and
+   * Keeps the flash busy (status WIP set) for typical page program, sector/block/chip erase and
    * status write durations instead of completing them at once. Off by default.
    */
   flashBusyTiming?: boolean;

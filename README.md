@@ -71,7 +71,7 @@ PSRAM on QMI CS1 (direct-mode ID read, 8MB at XIP window 0x11000000, executable)
 Hazard3 traps: misaligned load/store/AMO, illegal instruction, ecall (U/M), MPP save/restore, MTVAL
 basic Cortex M33 support (runs Micropython)
 somewhat correct instruction cycle counts *
-flash erase/write (RP2350)
+flash erase (sector, 32/64 KiB block, chip), write, SFDP; WEL and CS framing (RP2350, hardware-checked)
 Cortex-M33 FPU: double-precision VLDM/VSTM, scalar VMOV Dd[x], VSCCLRM undefined (hardware-checked)
 ```
 

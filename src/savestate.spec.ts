@@ -156,15 +156,13 @@ const OMIT_BOTH = SAVE_STATE_OMIT_FLASH | SAVE_STATE_OMIT_PSRAM;
 // The QMI direct-mode protocol the bootrom uses to program flash: CS is driven through
 // the QSPI SS pad, command bytes go through QMI_DIRECT_TX (see xip_rp2350.spec.ts).
 function programFlashByte(chip: RP2350, address: number, byte: number) {
-  const cs = (on: boolean) => {
-    chip.writeUint32(0x40030000 + 0x1c, 0x1f | ((on ? 2 : 3) << 12));
+  const frame = (bytes: number[]) => {
+    chip.writeUint32(0x400d0000, 0x05); // QMI DIRECT_CSR: ASSERT_CS0N | EN
+    for (const b of bytes) chip.writeUint32(0x400d0004, b);
     chip.writeUint32(0x400d0000, 0);
   };
-  cs(true);
-  for (const b of [0x02, address >>> 16, (address >>> 8) & 0xff, address & 0xff, byte]) {
-    chip.writeUint32(0x400d0004, b);
-  }
-  cs(false);
+  frame([0x06]); // WREN
+  frame([0x02, address >>> 16, (address >>> 8) & 0xff, address & 0xff, byte]);
 }
 
 function fnv1a(seed: number, bytes: Uint8Array) {

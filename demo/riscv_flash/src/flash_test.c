@@ -1,6 +1,7 @@
 /**
- * Flash self-test: reads the flash size from the JEDEC ID, then runs erase /
- * program / verify cycles on the top sectors of flash through the SDK flash API.
+ * Flash self-test: reads the flash size from the JEDEC ID, erases a 64 KiB block (the SDK
+ * erases aligned 64 KiB spans with the D8h block erase), then runs erase / program /
+ * verify cycles on the top sectors of flash through the SDK flash API.
  *
  * Every SDK flash operation ends by re-running the embedded boot2 (the image is
  * built with PICO_EMBED_XIP_SETUP=1), so this also covers boot2's status-register
@@ -116,6 +117,27 @@ static bool run_cycle(uint32_t base, int cycle) {
     return true;
 }
 
+// Programs the first and last sector of the 64 KiB block at base and the sector after it,
+// erases the block, and checks that the sector after it survived.
+static bool block_erase(uint32_t base) {
+    const uint32_t offs[3] = {base, base + 0x10000 - FLASH_SECTOR_SIZE, base + 0x10000};
+    for (int i = 0; i < 3; i++) {
+        fill_pattern(0x85ebca6bu * (uint32_t)(i + 1));
+        uint32_t irq = save_and_disable_interrupts();
+        flash_range_erase(offs[i], FLASH_SECTOR_SIZE);
+        flash_range_program(offs[i], pattern, FLASH_SECTOR_SIZE);
+        restore_interrupts(irq);
+    }
+    uint32_t irq = save_and_disable_interrupts();
+    flash_range_erase(base, 0x10000);
+    restore_interrupts(irq);
+    if (!verify_erased(base, 0x10000)) return false;
+    fill_pattern(0x85ebca6bu * 3);
+    if (!verify(offs[2], pattern, FLASH_SECTOR_SIZE)) return false;
+    printf("block erase ok\n");
+    return true;
+}
+
 int main(void) {
     stdio_init_all();
     printf("flash test start\n");
@@ -129,7 +151,7 @@ int main(void) {
     printf("flash size %lu, test region %08lx..%08lx\n", (unsigned long)size,
            (unsigned long)base, (unsigned long)(size - 1));
 
-    bool ok = true;
+    bool ok = block_erase(size - 0x30000);
     for (int c = 0; c < CYCLES && ok; c++) ok = run_cycle(base, c);
     if (ok) printf("flash test PASS\n");
     while (true) tight_loop_contents();

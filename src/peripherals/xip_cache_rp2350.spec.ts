@@ -166,21 +166,23 @@ describe('RP2350 XIP cache timing model', () => {
 });
 
 describe('RP2350 flash busy timing', () => {
-  function statusAfterErase(flashBusyTiming: boolean, waitNanos: number) {
+  function statusAfterErase(flashBusyTiming: boolean, waitNanos: number, cmd = 0x20) {
     const chip = new RP2350({ flashBusyTiming });
     const cs = (on: boolean) => {
       chip.writeUint32(SS_CTRL, 0x1f | ((on ? 2 : 3) << 12));
-      chip.writeUint32(QMI, 0);
+      chip.writeUint32(QMI, 0x01);
     };
     const tx = (b: number) => chip.writeUint32(QMI_TX, b);
     cs(true);
     tx(0x06 | NOPUSH); // WREN
     cs(false);
     cs(true);
-    tx(0x20 | NOPUSH); // SECTOR_ERASE 0x040000
-    tx(0x04 | NOPUSH);
-    tx(0x00 | NOPUSH);
-    tx(0x00 | NOPUSH);
+    tx(cmd | NOPUSH); // erase at 0x040000 (chip erase takes no address)
+    if (cmd !== 0xc7) {
+      tx(0x04 | NOPUSH);
+      tx(0x00 | NOPUSH);
+      tx(0x00 | NOPUSH);
+    }
     cs(false);
     chip.clock.tick(waitNanos);
     cs(true);
@@ -193,6 +195,15 @@ describe('RP2350 flash busy timing', () => {
   it('holds WIP for the sector erase time', () => {
     expect(statusAfterErase(true, 1_000_000) & 1).toBe(1);
     expect(statusAfterErase(true, 46_000_000) & 1).toBe(0);
+  });
+
+  it.each([
+    [0x52, 58_000_000],
+    [0xd8, 87_000_000],
+    [0xc7, 16_200_000_000],
+  ])('holds WIP for the erase time of %s', (cmd, nanos) => {
+    expect(statusAfterErase(true, nanos - 1_000_000, cmd) & 1).toBe(1);
+    expect(statusAfterErase(true, nanos + 1_000_000, cmd) & 1).toBe(0);
   });
 
   it('completes at once when off', () => {

@@ -16,11 +16,33 @@ const QMI_M1_RFMT = 0x24;
 const QMI_ATRANS7 = 0x50;
 const QMI_XIP_REG_COUNT = (QMI_ATRANS7 - QMI_M0_TIMING) / 4 + 1;
 
-// Flash busy times in nanoseconds. Page program and sector erase are measured on a
-// RP2350A (status polling after a raw command); the status write is the datasheet value.
+// Flash busy times in nanoseconds, measured on a Pico 2 (W25Q32, programmed data, status
+// polling through the bootrom). The chip erase took 4.05 s for that 4 MiB part and is scaled
+// to the 16 MiB part emulated here. Erasing blank flash is several times faster (4 KiB:
+// 1.3 ms); the model always uses the programmed times. The status write is the datasheet
+// value.
 const FLASH_PAGE_PROGRAM_NANOS = 270_000;
 const FLASH_SECTOR_ERASE_NANOS = 36_500_000;
+const FLASH_BLOCK32_ERASE_NANOS = 58_000_000;
+const FLASH_BLOCK64_ERASE_NANOS = 87_000_000;
+const FLASH_CHIP_ERASE_NANOS = 16_200_000_000;
+/** Size of the emulated W25Q128 (RDID EF 40 18), which is all of chip.flash. */
+const FLASH_CHIP_BYTES = 16 * 1024 * 1024;
 const FLASH_WRITE_STATUS_NANOS = 10_000_000;
+
+/** Erase size in bytes of an erase opcode, 0 for any other opcode. */
+function flashEraseSize(cmd: number) {
+  switch (cmd) {
+    case 0x20: // SECTOR_ERASE
+      return 0x1000;
+    case 0x52: // BLOCK_ERASE_32K
+      return 0x8000;
+    case 0xd8: // BLOCK_ERASE_64K
+      return 0x10000;
+    default:
+      return 0;
+  }
+}
 
 const DIRECT_CSR_RESET = 0x01800000;
 const DIRECT_CSR_BUSY = 1 << 1;
@@ -33,12 +55,42 @@ const DIRECT_CSR_EN = 1 << 0;
 // Numeric rather than `number | null` / a string union, so the parser state is a plain
 // int32 in the C build and can go through SaveStateStream.
 const QMI_NO_COMMAND = -1;
+/** The frame's opcode is a no-op or unknown: the flash ignores the rest of the frame. */
+const QMI_IGNORE_FRAME = -2;
+
+// SFDP (5Ah) as read from a Pico 2's W25Q32: the header at 0x00 and the basic flash
+// parameter table at 0x80 (JESD216, 23 DWORDs), with the density DWORD at 0x84 changed
+// from 32 to 128 Mbit for the emulated W25Q128. Every other address reads 0xff.
+const FLASH_SFDP_HEADER = new Uint8Array([
+  0x53, 0x46, 0x44, 0x50, 0x0a, 0x01, 0x00, 0xff, 0x00, 0x08, 0x01, 0x17, 0x80, 0x00, 0x00, 0xff,
+]);
+const FLASH_SFDP_TABLE_ADDR = 0x80;
+const FLASH_SFDP_TABLE = new Uint8Array([
+  0xe5, 0x20, 0xf9, 0xff, 0xff, 0xff, 0xff, 0x07, 0x44, 0xeb, 0x08, 0x6b, 0x08, 0x3b, 0x42, 0xbb,
+  0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x44, 0xeb, 0x0c, 0x20, 0x0f, 0x52,
+  0x10, 0xd8, 0x00, 0x00, 0x14, 0x32, 0x01, 0x01, 0x83, 0xe3, 0x14, 0xc2, 0xe9, 0x63, 0x76, 0x33,
+  0x7a, 0x75, 0x7a, 0x75, 0xf7, 0xa2, 0xd5, 0x5c, 0x39, 0xf6, 0x6d, 0xff, 0xe9, 0x30, 0xf8, 0x80,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf6, 0xf4, 0xff, 0xff,
+  0x0f, 0x00, 0x00, 0x00, 0x06, 0x0d, 0x44, 0xbd, 0x27, 0xed, 0x08, 0x0d,
+]);
+
+function flashSfdpByte(addr: number) {
+  if (addr < 16) {
+    return FLASH_SFDP_HEADER[addr];
+  }
+  const i = addr - FLASH_SFDP_TABLE_ADDR;
+  return i >= 0 && i < 92 ? FLASH_SFDP_TABLE[i] : 0xff;
+}
+
+/** Depth of the DIRECT_TX FIFO, which holds records written while direct mode is off. */
+const QMI_TX_FIFO_DEPTH = 4;
 
 enum QmiReadKind {
   None,
   Status,
   Status2,
   ReadId,
+  Sfdp,
 }
 
 /** APS6404L JEDEC-style ID: KGD (known good die) 0x5D, EID density code 0x52 = 8MiB. */
@@ -71,10 +123,9 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
 
   // --- Minimal SPI flash model for direct mode ---
   // Tracks chip-select and interprets each CS-framed byte stream as one SPI
-  // transaction (WREN/WRDI/RDSR/SECTOR_ERASE/PAGE_PROGRAM/READ). Transfers
-  // complete synchronously, so BUSY is never set. This is what makes the
-  // bootrom's flash_range_erase/program actually program chip.flash instead
-  // of silently doing nothing.
+  // transaction; bytes clocked with CS high do not reach the flash. Write-type
+  // commands (WREN, erase, program, status write) run at CS deassert, as on a
+  // W25Q. Transfers complete synchronously, so BUSY is never set.
   private csActive = false;
   /** Wired by RP2350 after construction; reads the SS pad override that the
    * bootrom bitbangs for chip-select (cts2c: no dynamic peripheral lookup). */
@@ -106,6 +157,13 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
   private readAddr = 0;
   private dummySkip = 0;
   private wel = false;
+  /** Bytes clocked in the current CS0 frame. The flash acts on most commands at CS
+   * deassert, and only if the frame had the right length. */
+  private frameBytes = 0;
+  /** DIRECT_TX records written while direct mode is off. The bootrom queues a command
+   * this way and then asserts CS and enables direct mode in one CSR write. */
+  private txFifo = new Uint32Array(QMI_TX_FIFO_DEPTH);
+  private txFifoCount = 0;
   /** Status register 1 bits 7:2 (block protect etc.); WIP and WEL are not stored here. */
   private sr1 = 0;
   /** Status register 2 (bit 1 = QE). Non-volatile on the chip, so a chip reset keeps it.
@@ -233,32 +291,51 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
         this.endTransaction();
       }
       this.syncCs();
+      if (this.directCsrEn) {
+        for (let i = 0; i < this.txFifoCount; i++) {
+          this.clockTxRecord(this.txFifo[i]);
+        }
+        this.txFifoCount = 0;
+      }
       return;
     }
     if (offset === QMI_DIRECT_TX) {
-      // DIRECT_TX record: NOPUSH/OE/DWIDTH/IWIDTH/DATA. Widths only affect
-      // the pads; for flash contents only the clocked bytes matter.
-      const wide = !!(value & 0x40000);
-      const nopush = !!(value & 0x100000);
-      if (this.directTiming) {
-        this.rpchip.chargeXipStall(this.directTransferCycles(value));
+      if (!this.directCsrEn) {
+        if (this.txFifoCount < QMI_TX_FIFO_DEPTH) {
+          this.txFifo[this.txFifoCount++] = value;
+        }
+        return;
       }
-      const data = value & 0xffff;
-      this.spiByte(data & 0xff, nopush);
-      if (wide) {
-        this.spiByte((data >>> 8) & 0xff, nopush);
-      }
+      this.clockTxRecord(value);
       return;
     }
     super.writeUint32(offset, value);
   }
 
+  /** DIRECT_TX record: NOPUSH/OE/DWIDTH/IWIDTH/DATA. Widths only affect the pads; for
+   * flash contents only the clocked bytes matter. */
+  private clockTxRecord(value: number) {
+    const wide = !!(value & 0x40000);
+    const nopush = !!(value & 0x100000);
+    if (this.directTiming) {
+      this.rpchip.chargeXipStall(this.directTransferCycles(value));
+    }
+    const data = value & 0xffff;
+    this.spiByte(data & 0xff, nopush);
+    if (wide) {
+      this.spiByte((data >>> 8) & 0xff, nopush);
+    }
+  }
+
   private beginTransaction() {
-    // Chip-select assert edge: do NOT reset the parser here. The bootrom
-    // clocks command bytes with CS deasserted and asserts CS only for the
-    // data clocks that follow, so an assert-edge reset would wipe a just
-    // received opcode (e.g. RDSR) before its status clocks arrive.
     this.csActive = true;
+    this.beginFrame();
+  }
+
+  private beginFrame() {
+    this.frameBytes = 0;
+    this.cmd = QMI_NO_COMMAND;
+    this.readKind = QmiReadKind.None;
   }
 
   // Fetch-decode caches key off flash contents but XIP writes bypass
@@ -268,44 +345,69 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
     this.rpchip.invalidateFlashDecode(base, len);
   }
 
+  /** Erases the naturally aligned sector or block around this.addr. */
+  private eraseAtAddr(size: number) {
+    const base = this.addr & ~(size - 1);
+    for (let i = base; i < base + size; i++) {
+      this.rpchip.flash[i] = 0xff;
+    }
+    this.invalidateFlash(base, size);
+    this.wel = false;
+    this.startFlashBusy(
+      size === 0x1000
+        ? FLASH_SECTOR_ERASE_NANOS
+        : size === 0x8000
+        ? FLASH_BLOCK32_ERASE_NANOS
+        : FLASH_BLOCK64_ERASE_NANOS
+    );
+  }
+
+  private eraseChip() {
+    for (let i = 0; i < FLASH_CHIP_BYTES; i++) {
+      this.rpchip.flash[i] = 0xff;
+    }
+    this.invalidateFlash(0, FLASH_CHIP_BYTES);
+    this.wel = false;
+    this.startFlashBusy(FLASH_CHIP_ERASE_NANOS);
+  }
+
+  /** CS deassert: the flash runs write-type commands now, and only after a frame of exactly
+   * the command's length (opcode, plus 3 address bytes for an erase) with WEL set. */
   private endTransaction() {
     this.csActive = false;
-    if (this.cmd === 0x20 && this.addrBytesCount === 3) {
-      // SECTOR_ERASE (4KiB, address-aligned)
-      const base = this.addr & ~0xfff;
-      for (let i = base; i < base + 0x1000; i++) {
-        this.rpchip.flash[i] = 0xff;
-      }
-      this.invalidateFlash(base, 0x1000);
-    } else if (this.cmd === 0x02 && this.addrBytesCount === 3) {
-      // PAGE_PROGRAM: NOR flash clears bits only; wraps within the page.
-      // (Full 256B pages already applied + invalidated incrementally in
-      // spiByte; this covers the partial-page tail at CS deassert.)
+    const n = this.frameBytes;
+    const cmd = this.cmd;
+    if (cmd === 0x06 && n === 1) {
+      this.wel = true;
+    } else if (cmd === 0x04 && n === 1) {
+      this.wel = false;
+    } else if ((cmd === 0xc7 || cmd === 0x60) && n === 1 && this.wel) {
+      this.eraseChip();
+    } else if (flashEraseSize(cmd) && n === 4 && this.wel) {
+      this.eraseAtAddr(flashEraseSize(cmd));
+    } else if (cmd === 0x02 && n > 4 && this.wel) {
+      // PAGE_PROGRAM: NOR flash clears bits only. Data wraps within the page, and
+      // later bytes replace earlier ones at the same position.
       const pageBase = this.addr & ~0xff;
-      for (let i = 0; i < this.progBytesCount; i++) {
-        const at = pageBase + ((this.addr + i) & 0xff);
-        this.rpchip.flash[at] &= this.progBytes[i];
+      for (let i = 0; i < 256; i++) {
+        this.rpchip.flash[pageBase + i] &= this.progBytes[i];
       }
       this.invalidateFlash(pageBase, 0x100);
       this.wel = false;
       this.startFlashBusy(FLASH_PAGE_PROGRAM_NANOS);
-    } else if ((this.cmd === 0x01 || this.cmd === 0x31) && this.statusWriteCount > 0) {
-      // WRITE STATUS completes at CS deassert, and only with WEL set
-      if (this.wel) {
-        if (this.cmd === 0x01) {
-          this.sr1 = this.statusWriteBytes[0] & 0xfc;
-          if (this.statusWriteCount > 1) {
-            this.sr2 = this.statusWriteBytes[1];
-          }
-        } else {
-          this.sr2 = this.statusWriteBytes[0];
+    } else if ((cmd === 0x01 || cmd === 0x31) && this.statusWriteCount > 0 && this.wel) {
+      if (cmd === 0x01) {
+        this.sr1 = this.statusWriteBytes[0] & 0xfc;
+        if (this.statusWriteCount > 1) {
+          this.sr2 = this.statusWriteBytes[1];
         }
-        this.wel = false;
-        this.startFlashBusy(FLASH_WRITE_STATUS_NANOS);
+      } else {
+        this.sr2 = this.statusWriteBytes[0];
       }
+      this.wel = false;
+      this.startFlashBusy(FLASH_WRITE_STATUS_NANOS);
     }
-    this.cmd = QMI_NO_COMMAND;
-    this.readKind = QmiReadKind.None;
+    this.beginFrame();
   }
 
   private pushRx(byte: number) {
@@ -385,28 +487,50 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
       return;
     }
     this.psramFrameOpen = false;
-    if (this.cs0Auto()) {
+    if (this.cs0Auto() && !this.flashAutoFrameOpen) {
       this.flashAutoFrameOpen = true;
+      this.beginFrame();
     }
-    // NOTE: bytes are parsed as a continuous stream regardless of
-    // chip-select. The bootrom frames groups with CS edges (which reset the
-    // parser via begin/endTransaction) but clocks command bytes outside of
-    // them; gating on CS would drop every command. RX pushes still follow
-    // the hardware rule (one push per non-NOPUSH record) so the bootrom's
-    // count-exact drain loops terminate with the right depth.
-    if (this.cmd === QMI_NO_COMMAND) {
+    let reply = 0xff;
+    if (this.csActive || this.flashAutoFrameOpen) {
+      reply = this.flashByte(byte);
+    }
+    // Every pushed record shifts in one RX byte, chip-select or not; with CS high the
+    // flash leaves MISO undriven.
+    if (!nopush) {
+      this.pushRx(reply);
+    }
+  }
+
+  /** One byte clocked within a CS0 frame; returns the byte the flash drives back. */
+  private flashByte(byte: number) {
+    const idx = this.frameBytes++;
+    if (idx === 0) {
       this.cmd = byte;
       this.addrBytesCount = 0;
-      this.progBytesCount = 0;
       this.dummySkip = 0;
+      this.readKind = QmiReadKind.None;
       switch (byte) {
         case 0x06: // WREN
-          this.wel = true;
-          this.cmd = QMI_NO_COMMAND;
-          break;
         case 0x04: // WRDI
-          this.wel = false;
-          this.cmd = QMI_NO_COMMAND;
+        case 0xc7: // CHIP_ERASE
+        case 0x60: // CHIP_ERASE (alternative opcode)
+        case 0x20: // SECTOR_ERASE
+        case 0x52: // BLOCK_ERASE_32K
+        case 0xd8: // BLOCK_ERASE_64K
+        case 0x02: // PAGE_PROGRAM
+        case 0x03: // READ
+          break;
+        case 0x01: // WRITE STATUS (SR1, optionally SR2)
+        case 0x31: // WRITE STATUS 2
+          this.statusWriteCount = 0;
+          break;
+        case 0x0b: // FAST_READ (one dummy byte after address)
+          this.dummySkip = 1;
+          break;
+        case 0x5a: // READ SFDP (one dummy byte after address)
+          this.dummySkip = 1;
+          this.readKind = QmiReadKind.Sfdp;
           break;
         case 0x05: // RDSR
           this.readKind = QmiReadKind.Status;
@@ -414,131 +538,70 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
         case 0x35: // RDSR2
           this.readKind = QmiReadKind.Status2;
           break;
-        case 0x01: // WRITE STATUS (SR1, optionally SR2)
-        case 0x31: // WRITE STATUS 2
-          this.statusWriteCount = 0;
-          this.readKind = QmiReadKind.None;
-          break;
         case 0x9f: // RDID (W25Q128 JEDEC ID: EF 40 18, repeating)
           this.readKind = QmiReadKind.ReadId;
           this.rdidIdx = 0;
           break;
-        case 0x20: // SECTOR_ERASE
-        case 0x02: // PAGE_PROGRAM
-        case 0x03: // READ
-        case 0x0b: // FAST_READ (one dummy byte after address)
-          if (byte === 0x0b) {
-            this.dummySkip = 1;
-          }
-          this.readKind = QmiReadKind.None;
+        case 0xff: // continuous read mode reset (bootrom flash_exit_xip)
+        case 0xf5: // QPI exit (bootrom flash_exit_xip)
+          this.cmd = QMI_IGNORE_FRAME;
           break;
         default:
-          // Unknown single-byte opcode (or wire noise): ignore.
-          this.cmd = QMI_NO_COMMAND;
+          this.warn(`Unsupported flash command 0x${byte.toString(16)}: frame ignored`);
+          this.cmd = QMI_IGNORE_FRAME;
           break;
       }
-      if (!nopush) {
-        // A pushed command byte clocks undefined MISO on h/w; the bootrom's
-        // count-exact pumps consume it, so push a dummy to keep depth exact.
-        this.pushRx(0xff);
-      }
-      return;
+      return 0xff;
     }
+    const cmd = this.cmd;
     if (this.readKind === QmiReadKind.Status) {
-      if (!nopush) {
-        this.pushRx(this.statusByte());
-      }
-      return;
+      return this.statusByte();
     }
     if (this.readKind === QmiReadKind.Status2) {
-      if (!nopush) {
-        this.pushRx(this.sr2);
-      }
-      return;
-    }
-    if (this.cmd === 0x01 || this.cmd === 0x31) {
-      const maxBytes = this.cmd === 0x01 ? 2 : 1;
-      if (this.statusWriteCount < maxBytes) {
-        this.statusWriteBytes[this.statusWriteCount++] = byte;
-      }
-      if (!nopush) {
-        this.pushRx(0xff);
-      }
-      return;
+      return this.sr2;
     }
     if (this.readKind === QmiReadKind.ReadId) {
-      // W25Q128 JEDEC ID, repeating. Index advances on every clock (pushed
-      // or not) so NOPUSH clocks stay in step, mirroring the READ path.
       const slot = this.rdidIdx % 3;
       this.rdidIdx++;
-      if (!nopush) {
-        this.pushRx(slot === 0 ? 0xef : slot === 1 ? 0x40 : 0x18);
-      }
-      return;
+      return slot === 0 ? 0xef : slot === 1 ? 0x40 : 0x18;
     }
-    if (this.cmd === 0x03 || this.cmd === 0x0b) {
+    if (cmd === 0x01 || cmd === 0x31) {
+      if (this.statusWriteCount < (cmd === 0x01 ? 2 : 1)) {
+        this.statusWriteBytes[this.statusWriteCount++] = byte;
+      }
+      return 0xff;
+    }
+    if (cmd === 0x03 || cmd === 0x0b || cmd === 0x5a) {
       if (this.addrBytesCount < 3) {
         this.addrBytes[this.addrBytesCount++] = byte;
         if (this.addrBytesCount === 3) {
           this.readAddr = (this.addrBytes[0] << 16) | (this.addrBytes[1] << 8) | this.addrBytes[2];
         }
-        if (!nopush) {
-          this.pushRx(0xff); // address clocks still shift in a (meaningless) RX byte
-        }
-      } else if (this.dummySkip > 0) {
-        this.dummySkip--;
-        if (!nopush) {
-          this.pushRx(0xff);
-        }
-      } else if (!nopush) {
-        this.pushRx(this.rpchip.flash[this.readAddr]);
-        this.readAddr = (this.readAddr + 1) & 0xffffff;
-      } else {
-        this.readAddr = (this.readAddr + 1) & 0xffffff;
+        return 0xff;
       }
-      return;
+      if (this.dummySkip > 0) {
+        this.dummySkip--;
+        return 0xff;
+      }
+      const at = this.readAddr;
+      this.readAddr = (at + 1) & 0xffffff;
+      return cmd === 0x5a ? flashSfdpByte(at) : this.rpchip.flash[at];
     }
-    if (this.cmd === 0x20 || this.cmd === 0x02) {
+    if (cmd === 0x02 || flashEraseSize(cmd)) {
       if (this.addrBytesCount < 3) {
         this.addrBytes[this.addrBytesCount++] = byte;
         if (this.addrBytesCount === 3) {
           this.addr = (this.addrBytes[0] << 16) | (this.addrBytes[1] << 8) | this.addrBytes[2];
-          if (this.cmd === 0x20) {
-            // SECTOR_ERASE (4KiB, address-aligned)
-            const base = this.addr & ~0xfff;
-            for (let i = base; i < base + 0x1000; i++) {
-              this.rpchip.flash[i] = 0xff;
-            }
-            this.invalidateFlash(base, 0x1000);
-            this.wel = false;
-            this.startFlashBusy(FLASH_SECTOR_ERASE_NANOS);
-            this.cmd = QMI_NO_COMMAND;
+          for (let i = 0; i < 256; i++) {
+            this.progBytes[i] = 0xff;
           }
+          this.progBytesCount = 0;
         }
-      } else if (this.cmd === 0x02) {
-        // PAGE_PROGRAM: NOR flash clears bits only; wraps within the page.
-        // Applied incrementally so partial pages still stick. The bootrom
-        // issues page-sized PROGRAM commands (256B), after which the parser
-        // returns to opcode mode for the next command.
-        const pageBase = this.addr & ~0xff;
-        const at = pageBase + ((this.addr + this.progBytesCount) & 0xff);
-        this.rpchip.flash[at] &= byte;
-        this.progBytes[this.progBytesCount++] = byte;
-        if (this.progBytesCount >= 256) {
-          this.invalidateFlash(pageBase, 0x100);
-          this.wel = false;
-          this.startFlashBusy(FLASH_PAGE_PROGRAM_NANOS);
-          this.cmd = QMI_NO_COMMAND;
-        }
+      } else if (cmd === 0x02) {
+        this.progBytes[(this.addr + this.progBytesCount++) & 0xff] = byte;
       }
-      if (!nopush) {
-        this.pushRx(0xff);
-      }
-      return;
     }
-    if (!nopush) {
-      this.pushRx(0xff);
-    }
+    return 0xff;
   }
 
   transferState(s: SaveStateStream) {
@@ -556,6 +619,9 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
     this.readAddr = s.i32(this.readAddr);
     this.dummySkip = s.i32(this.dummySkip);
     this.wel = s.bool(this.wel);
+    this.frameBytes = s.i32(this.frameBytes);
+    s.u32array(this.txFifo, QMI_TX_FIFO_DEPTH);
+    this.txFifoCount = s.i32(this.txFifoCount);
     this.sr1 = s.i32(this.sr1);
     this.sr2 = s.i32(this.sr2);
     s.u8array(this.statusWriteBytes, 2);
