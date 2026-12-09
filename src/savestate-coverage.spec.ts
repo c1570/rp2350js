@@ -274,8 +274,9 @@ const CONSTANT_FIELDS: Record<string, string[]> = {
   // Registry size and alarm identity: fixed by construction, and read by unserialize().
   SimulationClock: ['alarmCount', 'sealed'],
   ClockAlarm: ['id'],
-  // A host-side timer handle from the old run() API that nothing sets any more.
-  RPPIO: ['runTimer'],
+  // A host-side timer handle from the old run() API that nothing sets any more; and the
+  // flag changes of one cycle, which the RP2350 applies before its cycle loop returns.
+  RPPIO: ['runTimer', 'irqDeferred', 'irqNext'],
   // Board wiring the host sets once (per-board crystal), not runtime state.
   RP2040: ['xoscFreq', 'roscFreq'],
   // xipChargeCores only drops during stepThings and otherwise equals xipTiming, a

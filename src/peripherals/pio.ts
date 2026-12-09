@@ -126,6 +126,9 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
 
   clockDiv: number = 256; // INT*256 + FRAC
   curClockPhase: number = 0;
+  // INT 0 (a divider of 65536): cycles until the next tick and the fraction accumulated so far
+  zeroDivLeft: number = 0;
+  zeroDivFrac: number = 0;
   remainingDelay: number = 0;
   execCtrl = 0x1f << 12;
   shiftCtrl = 0b11 << 18;
@@ -148,6 +151,8 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
 
   waiting = false;
   waitType = WaitType.None;
+  // The stall comes from IRQ WAIT (not WAIT IRQ): the machine already counts as past the instruction
+  irqWaitStall = false;
   waitIndex = 0;
   waitPolarity = false;
   waitDelay = -1;
@@ -654,11 +659,7 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
         }
         if (arg & 0x80) {
           // PULL
-          if (
-            ifFullOrEmpty &&
-            this.shiftCtrl & SHIFTCTRL_AUTOPULL &&
-            this.outputShiftCount < this.pullThreshold
-          ) {
+          if (ifFullOrEmpty && this.outputShiftCount < this.pullThreshold) {
             break;
           }
           if (!this.txFIFO.empty) {
@@ -676,11 +677,7 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
           this.outputShiftCount = 0;
         } else {
           // PUSH
-          if (
-            ifFullOrEmpty &&
-            this.shiftCtrl & SHIFTCTRL_AUTOPUSH &&
-            this.inputShiftCount < this.pushThreshold
-          ) {
+          if (ifFullOrEmpty && this.inputShiftCount < this.pushThreshold) {
             break;
           }
           if (this.rxRandomAccess) {
@@ -722,13 +719,20 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
         const wait = !!(arg & 0x20);
         this.resolveIrqTarget(arg & 0x1f, this.irqTargetScratch);
         const { targetPio, irqBit } = this.irqTargetScratch;
-        if (clear) {
+        // A flag raised in another PIO (PREV/NEXT) arrives as fast as one raised in this PIO:
+        // on an RP2350B, state machines in every PIO see it in the same cycle either way.
+        if (targetPio.irqDeferred) {
+          targetPio.irqNext |= clear ? 1 << (irqBit + 8) : 1 << irqBit;
+        } else if (clear) {
           targetPio.irq &= ~(1 << irqBit);
           targetPio.irqUpdated();
         } else {
           targetPio.irq |= 1 << irqBit;
           targetPio.irqUpdated();
+        }
+        if (!clear) {
           if (wait) {
+            this.irqWaitStall = true;
             this.wait(WaitType.IRQ, false, irqBit, targetPio);
           }
         }
@@ -769,15 +773,44 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
 
     if (this.execValid) {
       this.execValid = false;
-      this.remainingDelay += 1; // delay on EXEC is ignored but EXEC takes 1 cycle
+      this.remainingDelay += 1 + delay; // the executed instruction takes a cycle; both delays count
       this.executeInstruction(this.execOpcode);
     } else if (this.waiting) {
       if (this.waitDelay < 0) {
         this.waitDelay = delay;
       }
-      this.checkWait();
+      // An IRQ WAIT whose flag is still on its way to the end of the cycle keeps waiting
+      if (!(this.irqWaitStall && this.pio.irqDeferred)) {
+        this.checkWait();
+      }
     } else {
       this.remainingDelay += delay;
+    }
+  }
+
+  // With autopull the OSR is refilled as soon as it is empty and the TX FIFO has data, at the
+  // end of the cycle that emptied it, rather than at the next OUT (RP2350A).
+  autoPullRefill() {
+    if (
+      this.shiftCtrl & SHIFTCTRL_AUTOPULL &&
+      !this.waiting &&
+      this.outputShiftCount >= this.pullThreshold &&
+      !this.txFIFO.empty
+    ) {
+      this.outputShiftCount = 0;
+      this.outputShiftReg = this.txFIFO.pull();
+      this.updateDMATx();
+      this.pio.checkInterrupts();
+    }
+  }
+
+  // A forced instruction that stalls keeps retrying while the machine is disabled, which sets
+  // the stall flags again on every cycle.
+  refreshForcedStall() {
+    if (this.waiting && this.execCtrl & EXECCTRL_EXEC_STALLED && !this._enabled) {
+      if (this.waitType === WaitType.rxFIFO) this.pio.fdebug |= FDEBUG_RXSTALL << this.index;
+      else if (this.waitType === WaitType.txFIFO || this.waitType === WaitType.Out)
+        this.pio.fdebug |= FDEBUG_TXSTALL << this.index;
     }
   }
 
@@ -844,11 +877,24 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
   stepUnchecked() {
     // Fractional clock divider via phase accumulator: advance by 256 each
     if (this.clockDiv !== 256) {
-      this.curClockPhase += 256;
-      if (this.curClockPhase < this.clockDiv) {
-        return;
+      if (this.clockDiv < 256) {
+        // INT 0 ticks every 65536 cycles, except that FRAC/256 of the intervals last 1 cycle (RP2350A)
+        if (this.zeroDivLeft === 0) this.zeroDivLeft = 65536;
+        if (--this.zeroDivLeft > 0) return;
+        this.zeroDivFrac += this.clockDiv;
+        if (this.zeroDivFrac >= 256) {
+          this.zeroDivFrac -= 256;
+          this.zeroDivLeft = 1;
+        } else {
+          this.zeroDivLeft = 65536;
+        }
+      } else {
+        this.curClockPhase += 256;
+        if (this.curClockPhase < this.clockDiv) {
+          return;
+        }
+        this.curClockPhase -= this.clockDiv;
       }
-      this.curClockPhase -= this.clockDiv;
     }
 
     this.cycles++;
@@ -859,9 +905,15 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
     }
 
     if (this.waiting) {
+      // A stalled IRQ wait that passes takes this cycle; the next instruction runs in the next
+      // (RP2350B: 2 cycles from a flag raised to the instruction after a WAIT for it)
+      const irqWait = this.waitType === WaitType.IRQ && this.pio.irqDeferred;
       this.checkWait();
       if (this.waiting) {
         this.cycles++;
+        return;
+      }
+      if (irqWait) {
         return;
       }
       if (this.remainingDelay > 0) {
@@ -873,6 +925,7 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
     this.pc = this.nextPC & 0x1f;
     this.nextPC = this.pc === this.wrapTop ? this.wrapBottom : this.pc + 1; // set default next PC
     this.executeInstruction(this.pio.instructions[this.pc]);
+    this.autoPullRefill();
   }
 
   setSetPinDirs(value: number) {
@@ -969,7 +1022,8 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
       case SM0_SHIFTCTRL:
         return this.shiftCtrl;
       case SM0_ADDR:
-        return this.pc;
+        // A stopped machine, or one held by IRQ WAIT, reports the address it executes next
+        return !this._enabled || (this.waiting && this.irqWaitStall) ? this.nextPC : this.pc;
       case SM0_INSTR:
         return this.pio.instructions[this.pc];
       case SM0_PINCTRL:
@@ -997,8 +1051,15 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
         /* read-only */
         break;
       case SM0_INSTR:
+        if (this.execCtrl & EXECCTRL_EXEC_STALLED) {
+          // A new forced instruction replaces the one that is stalled
+          this.waiting = false;
+          this.execCtrl &= ~EXECCTRL_EXEC_STALLED;
+        }
+        this.irqWaitStall = false;
         this.executeInstruction(value & 0xffff);
-        if (this.waiting) {
+        this.autoPullRefill();
+        if (this.waiting && !this.irqWaitStall) {
           this.execCtrl |= EXECCTRL_EXEC_STALLED;
         }
         break;
@@ -1086,8 +1147,9 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
 
   restart() {
     this.cycles = 0;
-    this.curClockPhase = 0;
     this.remainingDelay = 0;
+    this.execCtrl &= ~EXECCTRL_EXEC_STALLED;
+    this.irqWaitStall = false;
     this.inputShiftCount = 0;
     this.outputShiftCount = 32;
     this.inputShiftReg = 0;
@@ -1097,6 +1159,8 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
 
   clkDivRestart() {
     this.curClockPhase = 0;
+    this.zeroDivLeft = 0;
+    this.zeroDivFrac = 0;
   }
 
   checkWait() {
@@ -1110,11 +1174,15 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
         const irqValue = !!(targetPio.irq & (1 << this.waitIndex));
         if (irqValue === this.waitPolarity) {
           this.waiting = false;
-          if (irqValue) {
-            targetPio.irq &= ~(1 << this.waitIndex);
-          }
-          if (targetPio !== this.pio) {
-            targetPio.irqUpdated();
+          if (targetPio.irqDeferred) {
+            if (irqValue) targetPio.irqNext |= 1 << (this.waitIndex + 8);
+          } else {
+            if (irqValue) {
+              targetPio.irq &= ~(1 << this.waitIndex);
+            }
+            if (targetPio !== this.pio) {
+              targetPio.irqUpdated();
+            }
           }
         }
         break;
@@ -1136,6 +1204,8 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
           this.waiting = false;
           this.updateDMARx();
           this.pio.checkInterrupts();
+        } else {
+          this.pio.fdebug |= FDEBUG_RXSTALL << this.index; // set again every cycle of the stall
         }
         break;
       }
@@ -1146,6 +1216,8 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
           this.waiting = false;
           this.updateDMATx();
           this.pio.checkInterrupts();
+        } else {
+          this.pio.fdebug |= FDEBUG_TXSTALL << this.index; // set again every cycle of the stall
         }
         break;
       }
@@ -1157,12 +1229,15 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
           this.waiting = false;
           this.updateDMATx();
           this.pio.checkInterrupts();
+        } else {
+          this.pio.fdebug |= FDEBUG_TXSTALL << this.index;
         }
         break;
       }
     }
 
     if (!this.waiting) {
+      this.irqWaitStall = false;
       this.remainingDelay += this.waitDelay;
       this.execCtrl &= ~EXECCTRL_EXEC_STALLED;
     }
@@ -1183,6 +1258,9 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
     this.nextPC = s.i32(this.nextPC);
     this.clockDiv = s.i32(this.clockDiv);
     this.curClockPhase = s.i32(this.curClockPhase);
+    this.zeroDivLeft = s.i32(this.zeroDivLeft);
+    this.irqWaitStall = s.bool(this.irqWaitStall);
+    this.zeroDivFrac = s.i32(this.zeroDivFrac);
     this.remainingDelay = s.i32(this.remainingDelay);
     this.execCtrl = s.i32(this.execCtrl);
     this.shiftCtrl = s.i32(this.shiftCtrl);
@@ -1228,6 +1306,12 @@ export class RPPIO<ChipType extends IRPChip = IRPChip>
   fdebug = 0;
   inputSyncBypass = 0;
   irq = 0;
+  // RP2350: while the chip steps its state machines, their flag changes collect here (sets in
+  // bits 0-7, clears in bits 8-15) and take effect at the end of the cycle, a set winning over
+  // a clear. Every machine in every PIO sees the flags as they were at the start of the cycle
+  // (measured on an RP2350B). Empty outside the chip's cycle loop.
+  irqDeferred = false;
+  irqNext = 0;
   // Fixed by the chip type. readonly, so the save-state coverage test can tell.
   readonly isRp2040 = this.rpchip.identifier == 'rp2040';
   // RP2350 (see RPPIO2350)
@@ -1336,6 +1420,7 @@ export class RPPIO<ChipType extends IRPChip = IRPChip>
           this.machines[3].fifoStat
         );
       case FDEBUG:
+        for (let index = 0; index < 4; index++) this.machines[index].refreshForcedStall();
         return this.fdebug;
       case FLEVEL:
         return (
@@ -1489,22 +1574,29 @@ export class RPPIO<ChipType extends IRPChip = IRPChip>
     return !!(this.pinDirections & (1 << index));
   }
 
+  // Rotates `bits` left by `rot` (0-31), so that a pin group running past pin 31 continues at pin 0.
+  rotateLeft(bits: number, rot: number): number {
+    return rot === 0 ? bits >>> 0 : ((bits << rot) | (bits >>> (32 - rot))) >>> 0;
+  }
+
+  // The pins covered by a group of `count` pins starting at `firstPin`.
+  pinGroupMask(firstPin: number, count: number): number {
+    const low = count >= 32 ? 0xffffffff : ((1 << count) - 1) >>> 0;
+    return this.rotateLeft(low, firstPin & 31);
+  }
+
   pinValuesChanged(value: number, firstPin: number, count: number) {
-    // TODO: wrapping after pin 31
-    const mask = count > 31 ? 0xffffffff : ((1 << count) - 1) << firstPin;
-    const newValue =
-      ((this.pinValues & ~mask) | ((value << firstPin) & mask)) &
-      (this.isRp2040 ? 0x3fffffff : 0xffffffff);
-    this.pinValues = newValue;
+    const mask = this.pinGroupMask(firstPin, count);
+    const shifted = this.rotateLeft(value, firstPin & 31) & mask;
+    this.pinValues =
+      ((this.pinValues & ~mask) | shifted) & (this.isRp2040 ? 0x3fffffff : 0xffffffff);
   }
 
   pinDirectionsChanged(value: number, firstPin: number, count: number) {
-    // TODO: wrapping after pin 31
-    const mask = count > 31 ? 0xffffffff : ((1 << count) - 1) << firstPin;
-    const newValue =
-      ((this.pinDirections & ~mask) | ((value << firstPin) & mask)) &
-      (this.isRp2040 ? 0x3fffffff : 0xffffffff);
-    this.pinDirections = newValue;
+    const mask = this.pinGroupMask(firstPin, count);
+    const shifted = this.rotateLeft(value, firstPin & 31) & mask;
+    this.pinDirections =
+      ((this.pinDirections & ~mask) | shifted) & (this.isRp2040 ? 0x3fffffff : 0xffffffff);
   }
 
   checkInterrupts() {
@@ -1516,6 +1608,19 @@ export class RPPIO<ChipType extends IRPChip = IRPChip>
   irqUpdated() {
     for (const machine of this.machines) {
       machine.checkWait();
+    }
+    this.checkInterrupts();
+  }
+
+  /** Applies the flag changes of the cycle that just ended (see irqNext). */
+  applyIrqNext() {
+    const next = this.irqNext;
+    this.irqNext = 0;
+    this.irq = (this.irq & ~(next >> 8)) | (next & 0xff);
+    // A disabled machine stalled on a forced instruction is not stepped: it checks at once
+    for (let i = 0; i < 4; i++) {
+      const machine = this.machines[i];
+      if (machine.waiting && !machine.enabled) machine.checkWait();
     }
     this.checkInterrupts();
   }

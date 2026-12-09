@@ -11,6 +11,8 @@ const FLEVEL = 0x00c;
 const RXF0 = 0x020;
 const IRQ = 0x030;
 const IRQ_FORCE = 0x034;
+const FDEBUG = 0x008;
+const DBG_PADOUT = 0x03c;
 const DBG_PADOE = 0x040;
 const DBG_CFGINFO = 0x044;
 const SM0_EXECCTRL = 0x0cc;
@@ -254,6 +256,176 @@ describe('RP2350 PIO registers', () => {
     exec(SET_X(0));
     exec(MOV_PINDIRS_X);
     expect(read(DBG_PADOE)).toBe(0);
+  });
+
+  describe('pin groups that run past pin 31', () => {
+    it('wraps SET, MOV and OUT pins and the side-set to pin 0', () => {
+      write(SM0_PINCTRL, (4 << 26) | (30 << 5)); // four SET pins from 30
+      exec(0xe000 | 0xf); // set pins, 15
+      expect(read(DBG_PADOUT)).toBe(0xc0000003);
+      write(SM0_PINCTRL, (8 << 20) | 28); // eight OUT pins from 28
+      exec(0xa02b); // mov x, ~null
+      exec(0xa001); // mov pins, x
+      expect(read(DBG_PADOUT)).toBe(0xf000000f);
+      exec(0xa061); // mov pindirs, x
+      expect(read(DBG_PADOE)).toBe(0xf000000f);
+      write(SM0_PINCTRL, (4 << 29) | (29 << 10)); // four side-set pins from 29
+      exec(0xa003); // mov pins, null (OUT_COUNT 0 leaves the pins)
+      exec(0xa042 | (0xf << 9)); // nop side 0xf
+      expect((read(DBG_PADOUT) & 0xe0000001) >>> 0).toBe(0xe0000001);
+    });
+  });
+
+  describe('clock divider', () => {
+    const SM0_CLKDIV = 0x0c8;
+    const CTRL = 0x000;
+    // Instruction ticks (in cycles since the enable) of a machine looping a NOP
+    const ticks = (intDiv: number, frac: number, count: number) => {
+      const sm = chip.pio[0].machines[0];
+      chip.pio[0].instructions[0] = 0xa042;
+      write(SM0_EXECCTRL, 0);
+      write(SM0_CLKDIV, (intDiv << 16) | (frac << 8));
+      write(CTRL, 0xff0);
+      exec(0x0000);
+      sm.enabled = true;
+      const result: number[] = [];
+      for (let c = 1; result.length < count && c < 700000; c++) {
+        const before = sm.cycles;
+        sm.step();
+        if (sm.cycles !== before) result.push(c);
+      }
+      return result;
+    };
+
+    it('ticks every 65536 cycles with INT 0, except for FRAC/256 of the intervals that last 1', () => {
+      expect(ticks(0, 0, 3)).toEqual([65536, 131072, 196608]);
+      expect(ticks(0, 64, 9)).toEqual([
+        65536, 131072, 196608, 262144, 262145, 327681, 393217, 458753, 458754,
+      ]);
+      expect(ticks(0, 128, 6)).toEqual([65536, 131072, 131073, 196609, 196610, 262146]);
+    });
+
+    it('keeps the divider phase on SM_RESTART and clears it on CLKDIV_RESTART', () => {
+      const sm = chip.pio[0].machines[0];
+      write(SM0_CLKDIV, (2 << 16) | (64 << 8));
+      write(CTRL, 0xff0);
+      sm.enabled = true;
+      for (let i = 0; i < 5; i++) sm.step();
+      const phase = sm.curClockPhase;
+      write(CTRL, 1 << 4); // SM_RESTART of machine 0 (and disables the others)
+      expect(sm.curClockPhase).toBe(phase);
+      write(CTRL, 1 << 8); // CLKDIV_RESTART
+      expect(sm.curClockPhase).toBe(0);
+    });
+  });
+
+  describe('autopull and forced instructions', () => {
+    const TXF0 = 0x010;
+    const AUTOPULL = 1 << 17;
+    const txLevel = () => read(FLEVEL) & 0xf;
+    const OUT_X_32 = 0x6020;
+
+    it('refills the OSR as soon as an OUT empties it', () => {
+      write(0x000, 1 << 4); // SM_RESTART leaves the OSR empty
+      write(SM0_SHIFTCTRL, BASE_SHIFTCTRL | AUTOPULL);
+      for (let i = 1; i <= 4; i++) write(TXF0, i);
+      exec(OUT_X_32);
+      expect(txLevel()).toBe(2); // the OUT pulled one word, the refill another
+      exec(OUT_X_32);
+      expect(txLevel()).toBe(1);
+      exec(OUT_X_32);
+      exec(OUT_X_32);
+      expect(txLevel()).toBe(0);
+      expect(read(FDEBUG)).toBe(0);
+      exec(OUT_X_32); // nothing to pull
+      expect(read(FDEBUG)).toBe(1 << 24);
+    });
+
+    it('stalls a forced instruction until the next one replaces it, setting the flag each read', () => {
+      write(SM0_SHIFTCTRL, BASE_SHIFTCTRL | (1 << 16)); // autopush
+      for (let i = 0; i < 5; i++) exec(0x4020); // in x, 32 into a 4-deep FIFO
+      expect(read(SM0_EXECCTRL) >>> 31).toBe(1);
+      expect(read(FDEBUG)).toBe(1);
+      write(FDEBUG, 0xffffffff);
+      expect(read(FDEBUG)).toBe(1); // still stalled
+      exec(0x0000);
+      expect(read(SM0_EXECCTRL) >>> 31).toBe(0);
+    });
+  });
+
+  describe('threshold and wait details', () => {
+    it('lets PUSH IfFull and PULL IfEmpty honour the thresholds without autopush or autopull', () => {
+      write(SM0_SHIFTCTRL, BASE_SHIFTCTRL);
+      exec(0x4020 | 8); // in x, 8
+      exec(0x8040); // push iffull noblock: 8 of 32 bits
+      expect(read(FSTAT) & 0x100).toBe(0x100); // RX FIFO 0 still empty
+      exec(0x4000); // in pins, 32 fills the ISR
+      exec(0x8040);
+      expect(read(FSTAT) & 0x100).toBe(0);
+    });
+
+    it('leaves EXEC_STALLED clear for a forced IRQ WAIT and reports the next address', () => {
+      const sm = chip.pio[0].machines[0];
+      write(0x000, 1 << 4);
+      exec(0xc020 | 3); // irq wait 3
+      expect(read(SM0_EXECCTRL) >>> 31).toBe(0);
+      expect(sm.waiting).toBe(true);
+      exec(0x0009 | 0); // jmp 9 replaces nothing but moves the stopped machine
+      expect(read(0x0d4)).toBe(9);
+    });
+
+    it('counts the delay of MOV EXEC as well as the delay of the executed instruction', () => {
+      const pio = chip.pio[0];
+      const sm = pio.machines[0];
+      pio.instructions[0] = 0xa081 | (5 << 8); // mov exec, x [5]
+      pio.instructions[1] = 0x0000; // jmp 0
+      write(SM0_EXECCTRL, 1 << 12);
+      write(SM0_SHIFTCTRL, BASE_SHIFTCTRL);
+      exec(SET_X(0));
+      sm.x = 0xa042 | (3 << 8); // mov y, y [3]
+      exec(0x0000);
+      sm.enabled = true;
+      // Per round trip: mov (1) + 5 + the executed instruction (1 + 3) + jmp (1) = 11 cycles
+      let jumps = 0;
+      for (let steps = 0; steps < 111; steps++) {
+        sm.step();
+        if (sm.pc === 1) jumps++;
+      }
+      expect(jumps).toBe(10);
+    });
+  });
+
+  describe('FDEBUG stall flags', () => {
+    it('set TXSTALL again every cycle while the state machine waits for the TX FIFO', () => {
+      const pio = chip.pio[0];
+      const sm = pio.machines[0];
+      pio.instructions[0] = 0x80a0; // pull block
+      pio.instructions[1] = 0x0000;
+      write(SM0_EXECCTRL, 1 << 12);
+      exec(0x0000);
+      sm.enabled = true;
+      for (let i = 0; i < 3; i++) sm.step();
+      expect(read(FDEBUG)).toBe(1 << 24);
+      write(FDEBUG, 0xffffffff);
+      expect(read(FDEBUG)).toBe(0);
+      sm.step();
+      expect(read(FDEBUG)).toBe(1 << 24);
+    });
+
+    it('set RXSTALL again every cycle while the state machine waits for room in the RX FIFO', () => {
+      const pio = chip.pio[0];
+      const sm = pio.machines[0];
+      pio.instructions[0] = 0x8020; // push block
+      pio.instructions[1] = 0x0000;
+      write(SM0_EXECCTRL, 1 << 12);
+      exec(0x0000);
+      sm.enabled = true;
+      for (let i = 0; i < 12; i++) sm.step();
+      expect(read(FDEBUG)).toBe(1);
+      write(FDEBUG, 0xffffffff);
+      sm.step();
+      expect(read(FDEBUG)).toBe(1);
+    });
   });
 
   describe('MOV x, STATUS with the IRQ source', () => {

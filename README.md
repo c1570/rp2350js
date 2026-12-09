@@ -44,6 +44,7 @@ PWM: 12 slices (instead of RP2040's 8), second shared interrupt
 DMA timing like an RP2350A (one engine shared by all channels with round-robin and priorities; start/chain latency, same-word and channel-switch costs, timer pacing, XIP stalls)
 DREQ updates
 PIO2_BASE
+PIO timing: clock divider, stalls, autopull, IRQ flag timing (hardware-checked)
 PIO SHIFTCTRL FJOIN_RX/FJOIN_TX
 SYSINFO_BASE
 SYSCFG_BASE *

@@ -1140,6 +1140,12 @@ export class RP2350 implements IRPChip {
 
   // Split from stepThings to keep the "no PIO running" path cheap.
   stepPios(cycles: number) {
+    const pio0 = this.pio[0];
+    const pio1 = this.pio[1];
+    const pio2 = this.pio[2];
+    pio0.irqDeferred = true;
+    pio1.irqDeferred = true;
+    pio2.irqDeferred = true;
     for (let cycle = 0; cycle < cycles; cycle++) {
       for (let i = 0; i < this.pioActiveSmCount; i++) {
         this.pioActiveSms[i].step();
@@ -1147,6 +1153,22 @@ export class RP2350 implements IRPChip {
       for (let i = 0; i < this.pioActivePioCount; i++) {
         this.pioActivePios[i].checkChangedPins();
       }
+      if (pio0.irqNext | pio1.irqNext | pio2.irqNext) {
+        this.applyPioIrqs();
+      }
+    }
+    pio0.irqDeferred = false;
+    pio1.irqDeferred = false;
+    pio2.irqDeferred = false;
+    // A disabled machine's forced wait may have consumed a flag during the last update
+    if (pio0.irqNext | pio1.irqNext | pio2.irqNext) {
+      this.applyPioIrqs();
+    }
+  }
+
+  private applyPioIrqs() {
+    for (let i = 0; i < 3; i++) {
+      if (this.pio[i].irqNext) this.pio[i].applyIrqNext();
     }
   }
 

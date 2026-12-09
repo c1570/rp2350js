@@ -857,3 +857,211 @@ describe('PIO clock divider', () => {
     expect(sm.cycles).toBe(40);
   });
 });
+
+// Measured on an RP2350B: flag changes by state machines take effect at the end of the cycle
+// for every machine in every PIO, a set wins over a clear in the same cycle, and a stalled
+// WAIT that passes takes its cycle.
+describe('RP2350 PIO IRQ flag timing', () => {
+  let rp2350: RP2350;
+
+  beforeEach(() => {
+    rp2350 = new RP2350();
+  });
+
+  afterEach(() => {
+    for (const pio of rp2350.pio) {
+      pio.stop();
+    }
+  });
+
+  const NOP = pioMOV(PIO_MOV_DEST_Y, PIO_OP_NONE, PIO_SRC_Y);
+  const LOCAL = 0;
+  const PREV = 1;
+  const NEXT = 3;
+
+  // Loads `program` at `offset` of PIO `pio` and starts machine `sm` there
+  function run(pio: number, sm: number, offset: number, program: number[]) {
+    program.forEach((instruction, i) => (rp2350.pio[pio].instructions[offset + i] = instruction));
+    const machine = rp2350.pio[pio].machines[sm];
+    machine.nextPC = offset;
+    machine.enabled = true;
+    return machine;
+  }
+
+  // A machine that raises (or clears) flag `flag` of the PIO `mode` points at in cycle 4
+  function raiseAt4(
+    pio: number,
+    sm: number,
+    offset: number,
+    mode: number,
+    flag: number,
+    clear = false
+  ) {
+    return run(pio, sm, offset, [
+      pioMOV(PIO_MOV_DEST_Y, PIO_OP_NONE, PIO_SRC_Y, 3),
+      pioIRQ(clear, false, rp2350IrqField(mode, flag)),
+      pioJMP(PIO_COND_ALWAYS, offset + 2),
+    ]);
+  }
+
+  // The first cycle (counted from 0) after which `seen()` holds
+  function firstCycle(seen: () => boolean, cycles = 16) {
+    rp2350.updatePioActiveLists();
+    for (let cycle = 0; cycle < cycles; cycle++) {
+      rp2350.stepPios(1);
+      if (seen()) return cycle;
+    }
+    return -1;
+  }
+
+  // A machine that reads flag 3 of its own PIO (block 0) or a neighbour's (1 prev, 2 next)
+  // through STATUS into X every cycle: one instruction wrapping onto itself
+  function statusReader(pio: number, sm: number, offset: number, block: number) {
+    const machine = run(pio, sm, offset, [pioMOV(PIO_MOV_DEST_X, PIO_OP_NONE, PIO_SRC_STATUS)]);
+    machine.execCtrl =
+      (machine.execCtrl & ~0x1fff7f) | (offset << 12) | (offset << 7) | (2 << 5) | (block << 3) | 3;
+    return machine;
+  }
+
+  it('shows a flag raised in cycle 4 from cycle 5 to every machine, whatever their order', () => {
+    for (const [setter, reader] of [
+      [1, 2],
+      [2, 1],
+    ]) {
+      rp2350 = new RP2350();
+      raiseAt4(1, setter, 16, LOCAL, 3);
+      const machine = statusReader(1, reader, 0, 0);
+      // The read in cycle c lands in X when cycle c ends
+      expect(firstCycle(() => machine.x === -1 || machine.x === 0xffffffff)).toBe(5);
+    }
+  });
+
+  it('shows a flag raised in another PIO in the same cycle as a local one', () => {
+    raiseAt4(0, 1, 16, NEXT, 3); // pio0 raises in pio1
+    const own = statusReader(1, 0, 0, 0);
+    const lower = statusReader(2, 0, 0, 1); // pio2 reads pio1 (its prev)
+    const ownAt = firstCycle(() => own.x !== 0 && lower.x !== 0);
+    expect(ownAt).toBe(5);
+    expect(own.x >>> 0).toBe(0xffffffff);
+    expect(lower.x >>> 0).toBe(0xffffffff);
+  });
+
+  it('runs the instruction after a stalled WAIT 2 cycles after the flag is raised', () => {
+    for (const [setPio, setSm, mode, waitSm] of [
+      [1, 1, LOCAL, 0],
+      [1, 0, LOCAL, 1],
+      [0, 1, NEXT, 0],
+      [2, 1, PREV, 0],
+    ]) {
+      rp2350 = new RP2350();
+      raiseAt4(setPio, setSm, 16, mode, 3);
+      const waiter = run(1, waitSm, 0, [
+        pioWAIT(true, PIO_WAIT_SRC_IRQ, rp2350IrqField(LOCAL, 3)),
+        pioJMP(PIO_COND_ALWAYS, 1),
+      ]);
+      expect(firstCycle(() => waiter.pc === 1)).toBe(6);
+    }
+  });
+
+  it('lets two waiters on one flag both go on in the same cycle', () => {
+    raiseAt4(1, 1, 16, LOCAL, 3);
+    const program = [
+      pioWAIT(true, PIO_WAIT_SRC_IRQ, rp2350IrqField(LOCAL, 3)),
+      pioJMP(PIO_COND_ALWAYS, 1),
+    ];
+    const a = run(1, 0, 0, program);
+    const b = run(1, 2, 0, program);
+    const c = run(0, 0, 0, [
+      pioWAIT(true, PIO_WAIT_SRC_IRQ, rp2350IrqField(NEXT, 3)),
+      pioJMP(PIO_COND_ALWAYS, 1),
+    ]);
+    expect(firstCycle(() => a.pc === 1 && b.pc === 1 && c.pc === 1)).toBe(6);
+    expect(rp2350.pio[1].irq).toBe(0);
+  });
+
+  it('lets a set win over a clear in the same cycle', () => {
+    for (const [setPio, setMode, clearPio, clearMode] of [
+      [1, LOCAL, 1, LOCAL],
+      [0, NEXT, 1, LOCAL],
+      [1, LOCAL, 0, NEXT],
+      [2, PREV, 0, NEXT],
+    ]) {
+      rp2350 = new RP2350();
+      // Each PIO runs at most one of them, in SM1 or SM2, at different offsets
+      raiseAt4(setPio, 1, 16, setMode, 3);
+      raiseAt4(clearPio, 2, 20, clearMode, 3, true);
+      firstCycle(() => false, 8);
+      expect(rp2350.pio[1].irq).toBe(1 << 3);
+    }
+    // With the machines swapped in the same PIO
+    rp2350 = new RP2350();
+    raiseAt4(1, 2, 16, LOCAL, 3);
+    raiseAt4(1, 1, 20, LOCAL, 3, true);
+    firstCycle(() => false, 8);
+    expect(rp2350.pio[1].irq).toBe(1 << 3);
+  });
+
+  it('keeps a flag set that a WAIT consumes in the cycle another machine sets it', () => {
+    rp2350.pio[1].irq = 1 << 3;
+    const waiter = run(1, 0, 0, [
+      pioMOV(PIO_MOV_DEST_Y, PIO_OP_NONE, PIO_SRC_Y, 3),
+      pioWAIT(true, PIO_WAIT_SRC_IRQ, rp2350IrqField(LOCAL, 3)),
+      pioJMP(PIO_COND_ALWAYS, 2),
+    ]);
+    raiseAt4(0, 1, 16, NEXT, 3);
+    firstCycle(() => false, 8);
+    expect(waiter.pc).toBe(2);
+    expect(rp2350.pio[1].irq).toBe(1 << 3);
+  });
+
+  it('hands an IRQ WAIT across PIOs: the waiter goes on 2 cycles later, the raiser 3', () => {
+    for (const [pio, mode] of [
+      [1, LOCAL],
+      [0, NEXT],
+    ]) {
+      rp2350 = new RP2350();
+      const raiser = run(pio, 1, 16, [
+        pioMOV(PIO_MOV_DEST_Y, PIO_OP_NONE, PIO_SRC_Y, 3),
+        pioIRQ(false, true, rp2350IrqField(mode, 3)),
+        pioJMP(PIO_COND_ALWAYS, 18),
+      ]);
+      const waiter = run(1, 0, 0, [
+        pioWAIT(true, PIO_WAIT_SRC_IRQ, rp2350IrqField(LOCAL, 3)),
+        pioJMP(PIO_COND_ALWAYS, 1),
+      ]);
+      rp2350.updatePioActiveLists();
+      let waiterAt = -1;
+      let raiserAt = -1;
+      for (let cycle = 0; cycle < 16; cycle++) {
+        rp2350.stepPios(1);
+        if (waiterAt < 0 && waiter.pc === 1) waiterAt = cycle;
+        if (raiserAt < 0 && raiser.pc === 18) raiserAt = cycle;
+      }
+      expect([waiterAt, raiserAt]).toEqual([6, 7]);
+      expect(rp2350.pio[1].irq).toBe(0);
+    }
+  });
+
+  it('runs irq set; wait 1 irq; jmp x-- in 3 cycles per iteration', () => {
+    const machine = run(0, 0, 0, [
+      pioIRQ(false, false, rp2350IrqField(LOCAL, 1)),
+      pioWAIT(true, PIO_WAIT_SRC_IRQ, rp2350IrqField(LOCAL, 1)),
+      pioJMP(PIO_COND_XDEC, 0),
+      pioJMP(PIO_COND_ALWAYS, 3),
+    ]);
+    machine.x = 9;
+    expect(firstCycle(() => machine.pc === 3, 64)).toBe(30);
+  });
+
+  it('leaves nothing pending between calls', () => {
+    raiseAt4(1, 1, 16, LOCAL, 3);
+    raiseAt4(0, 1, 16, NEXT, 5);
+    rp2350.updatePioActiveLists();
+    rp2350.stepPios(5);
+    for (const pio of rp2350.pio) {
+      expect(pio.irqNext).toBe(0);
+      expect(pio.irqDeferred).toBe(false);
+    }
+    expect(rp2350.pio[1].irq).toBe((1 << 3) | (1 << 5));
+  });
+});
