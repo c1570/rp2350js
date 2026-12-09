@@ -478,6 +478,10 @@ export class CortexM0Core implements ICpuCore {
     // Cortex-M has no machine timer interrupt line.
   }
 
+  setSoftwareInterrupt(value: boolean) {
+    // Cortex-M has no machine software interrupt line.
+  }
+
   setInterrupt(irq: number, value: boolean) {
     const irqBit = 1 << irq;
     if (value && !(this.pendingInterrupts & irqBit)) {

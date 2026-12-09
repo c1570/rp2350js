@@ -229,6 +229,10 @@ export class CortexM33Core implements ICpuCore {
     // Cortex-M has no machine timer interrupt line.
   }
 
+  setSoftwareInterrupt(value: boolean) {
+    // Cortex-M has no machine software interrupt line.
+  }
+
   // fpResultScratch and friends are out-parameters refilled before every use.
   transferState(s: SaveStateStream) {
     this.regs.transferState(s);

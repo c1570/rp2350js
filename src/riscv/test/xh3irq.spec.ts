@@ -85,17 +85,22 @@ describe('Xh3irq interrupt controller', () => {
   }
 
   // Force IRQ n via meifa
+  // A MEIFA write replaces the whole 16-IRQ window, so keep the window's other forced bits.
+  function windowBits(win: number): number {
+    let bits = 0;
+    for (let i = 0; i < 16; i++) if (cpu.meifa[win * 16 + i]) bits |= 1 << i;
+    return bits;
+  }
+
   function forceIrq(irq: number) {
     const win = Math.floor(irq / 16);
-    const bit = 1 << irq % 16;
-    csrWrite(MEIFA, (bit << 16) | win);
+    csrWrite(MEIFA, ((windowBits(win) | (1 << irq % 16)) << 16) | win);
   }
 
   // Clear meifa for IRQ n
   function clearForceIrq(irq: number) {
     const win = Math.floor(irq / 16);
-    // Write 0 to the force bit (csrrw replaces the window)
-    csrWrite(MEIFA, win); // bits[31:16]=0, bits[4:0]=win
+    csrWrite(MEIFA, ((windowBits(win) & ~(1 << irq % 16)) << 16) | win);
   }
 
   // Set up the full interrupt enable chain for external interrupts

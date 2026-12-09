@@ -59,6 +59,7 @@ DCP (double coprocessor, register level)
 External interrupts *
 updated IRQ constants
 Xh3irq (MEIEA, MEIPA, MEIFA, MEIPRA, MEINEXT, MEICONTEXT)
+RISC-V software interrupt (SIO RISCV_SOFTIRQ drives MIP.MSIP)
 SIO doorbells (secure and non-secure banks, SIO_IRQ_BELL and SIO_IRQ_BELL_NS)
 Xh3power (h3.block and h3.unblock)
 Xh3bextm (h3.bextmi and h3.bextm)
@@ -73,7 +74,6 @@ flash erase/write (RP2350)
 #### Missing
 
 ```
-Timer and System Interrupts (Xh3irq is there though)
 Exceptions other than the Hazard3 traps listed above (e.g., bus faults on invalid addresses)
 PSRAM: QMI timing/format registers, XIP_CTRL write-enable, cache policy aliases (all aliases map to the same memory)
 Minor GPIO updates (IRQSUMMARY for PROC1 and DORMANT_WAKE, USB pins, PROC1_INTxx)

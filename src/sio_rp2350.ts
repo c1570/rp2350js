@@ -13,6 +13,7 @@ const CPUID = 0x000;
 // / hardware_regs/sio.h). The interrupt (SIO_IRQ_MTIMECMP) is asserted
 // whenever mtime >= mtimecmp, and is what tud_task()'s scheduling loop (and
 // other periodic bare-metal polling) relies on to wake from `wfi`.
+const RISCV_SOFTIRQ = 0x1a0;
 const MTIME_CTRL = 0x1a4;
 const MTIME = 0x1b0;
 const MTIMEH = 0x1b4;
@@ -22,6 +23,9 @@ const MTIME_CTRL_EN = 1 << 0;
 const MTIME_CTRL_FULLSPEED = 1 << 1;
 const MTIME_FREQUENCY = 1_000_000; // 1 MHz tick rate (functional approximation)
 const MTIME_NANOS_PER_TICK: Float64 = 1e9 / MTIME_FREQUENCY;
+// System clock cycles between mtime reaching mtimecmp and the interrupt line rising (a wfi
+// wakes this many cycles after the crossing on an RP2350A).
+const MTIMECMP_SYNC_CYCLES = 4;
 const TWO32: Float64 = 0x100000000;
 // Beyond this many ticks a compare value is unreachable in practice (and no longer exact as a double).
 const MTIME_MAX_SCHEDULABLE_TICKS: Float64 = 9007199254740992; // 2**53
@@ -106,6 +110,8 @@ export class RP2350SIO {
   // The datasheet resets mtimecmph to 0xffffffff too; 0 keeps lo-only writes working and
   // the compare value (0xffffffff ticks, ~71 minutes) is just as unreachable in practice.
   private readonly mtimecmpHigh: [Uint32, Uint32] = [0, 0];
+  // RISCV_SOFTIRQ flags (MIP.MSIP) of each core.
+  private readonly softIrq: [boolean, boolean] = [false, false];
   // Doorbell IN flags, indexed bank * 2 + core (bank 0 secure, 1 non-secure).
   private readonly bellIn: [Uint32, Uint32, Uint32, Uint32] = [0, 0, 0, 0];
   // Fields rather than constructor locals so transferState() can save each FIFO
@@ -138,6 +144,8 @@ export class RP2350SIO {
     this.sioCore[1].transferState(s);
     this.rxFIFO.transferState(s);
     this.txFIFO.transferState(s);
+    this.softIrq[0] = s.bool(this.softIrq[0]);
+    this.softIrq[1] = s.bool(this.softIrq[1]);
     for (let i = 0; i < 4; i++) {
       this.bellIn[i] = s.u32(this.bellIn[i]);
     }
@@ -200,7 +208,7 @@ export class RP2350SIO {
     ) {
       const sinceBase: Float64 = this.rpchip.clock.nanos - this.mtimeBaseNanos;
       const delta: Float64 = (compare - this.mtimeBaseValue) * this.mtimeNanosPerTick - sinceBase;
-      alarm.schedule(delta);
+      alarm.schedule(delta + (MTIMECMP_SYNC_CYCLES * 1e9) / this.rpchip.clkSys);
     }
   }
 
@@ -308,6 +316,9 @@ export class RP2350SIO {
         return cpuCore;
       case SPINLOCK_ST:
         return this.spinLock;
+      case RISCV_SOFTIRQ:
+        // Each core's flag reads back in both its SET bit and its CLR bit.
+        return (this.softIrq[0] ? 0x101 : 0) | (this.softIrq[1] ? 0x202 : 0);
       case MTIME_CTRL:
         return this.mtimeCtrl;
       case MTIME:
@@ -389,6 +400,15 @@ export class RP2350SIO {
       case GPIO_HI_OE_XOR:
         this.gpioHiOutputEnable ^= value & GPIO_MASK;
         break;
+      case RISCV_SOFTIRQ: {
+        // Set and clear bits of both cores; a flag set and cleared by the same write is set.
+        for (let core = 0; core < 2; core++) {
+          if (value & (0x100 << core)) this.softIrq[core] = false;
+          if (value & (1 << core)) this.softIrq[core] = true;
+          this.rpchip.core[core].setSoftwareInterrupt(this.softIrq[core]);
+        }
+        break;
+      }
       case MTIME_CTRL: {
         const timingMask = MTIME_CTRL_EN | MTIME_CTRL_FULLSPEED;
         const timingChanged = (value & timingMask) !== (this.mtimeCtrl & timingMask);

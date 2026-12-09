@@ -2,7 +2,7 @@ import { ICpuCore } from '../cpu-core';
 import type { RP2350 } from '../rp2350';
 import { decodeWord } from './decode';
 import { getDecodeEntry } from './decode-cache';
-import { Uint32, Int53, int53Pack } from '../utils/types';
+import { Uint32, Int53, Float64, int53Pack } from '../utils/types';
 import { SaveStateStream } from '../utils/save-state';
 
 // ─── Deliberately local, do not import these ───────────────────────
@@ -121,6 +121,13 @@ const T_ECALL = 95;
 const T_EBREAK = 96;
 const T_WFI = 97;
 const MIP_MTIP = 1 << 7;
+const MIP_MSIP = 1 << 3;
+// Cycles a divide keeps the core busy after its first one.
+const DIV_STALL_CYCLES = 18;
+// Extra cycles from the machine timer interrupt arriving to the handler's first instruction, on
+// top of a trap entry: the comparator output crosses into the core's clock domain. Measured on an
+// RP2350A as 13 cycles end to end while a trap entry accounts for 3.
+const TIMER_IRQ_ENTRY_EXTRA_CYCLES = 7;
 const T_CSRRW = 98;
 const T_CSRRS = 99;
 const T_CSRRC = 100;
@@ -219,6 +226,17 @@ export class CPU implements ICpuCore {
   meiea = new Array<number>(512);
   meipa = new Array<number>(512);
   meifa = new Array<number>(512);
+  // Level of each external IRQ line as the chip drives it; MEIPA is this OR MEIFA.
+  irqLine = new Array<number>(512);
+  // IRQ whose MEIFA force a MEINEXT read cleared; its pending state follows at the next
+  // instruction boundary so a csrrsi on MEINEXT still sees the value it read.
+  private forceClearedIrq = -1;
+  // A divide runs in the background for the cycles in divStall; an interrupt taken meanwhile
+  // abandons it (Hazard3 takes the interrupt at once and re-executes the divide after the return).
+  private divStall = 0;
+  private divPc = 0;
+  private divRd = 0;
+  private divOld = 0;
   meipra = new Array<number>(512);
   // External-interrupt candidate list: the enabled+pending IRQs, kept sorted by
   // descending priority/ascending irq_number (see updateMEINEXT). Stored as two
@@ -303,6 +321,9 @@ export class CPU implements ICpuCore {
     this.meiea.fill(0);
     this.meipa.fill(0);
     this.meifa.fill(0);
+    this.irqLine.fill(0);
+    this.forceClearedIrq = -1;
+    this.divStall = 0;
     this.meipra.fill(0);
     this.candidateCount = 0;
     this.interruptsUpdated = false;
@@ -338,6 +359,12 @@ export class CPU implements ICpuCore {
     s.i32array(this.meiea, 512);
     s.i32array(this.meipa, 512);
     s.i32array(this.meifa, 512);
+    s.i32array(this.irqLine, 512);
+    this.forceClearedIrq = s.i32(this.forceClearedIrq);
+    this.divStall = s.i32(this.divStall);
+    this.divPc = s.i32(this.divPc);
+    this.divRd = s.i32(this.divRd);
+    this.divOld = s.i32(this.divOld);
     s.i32array(this.meipra, 512);
     s.i32array(this.candidateIrq, 512);
     s.i32array(this.candidatePriority, 512);
@@ -370,12 +397,20 @@ export class CPU implements ICpuCore {
   }
 
   executeInstruction(): number {
-    const before = this.cycles;
+    const start = this.cycles;
     this.checkForInterrupts();
+    // After any trap entry, whose cycles checkForInterrupts() has counted in mcycle already.
+    const before = this.cycles;
     if (this.waiting) {
       this.cycles++;
       if (!(this.csrs[0x320] & 1)) this.mcycle++; // MCOUNTINHIBIT.CY
-      return this.cycles - before;
+      return this.cycles - start;
+    }
+    if (this.divStall > 0) {
+      this.divStall--;
+      this.cycles++;
+      if (!(this.csrs[0x320] & 1)) this.mcycle++; // MCOUNTINHIBIT.CY
+      return this.cycles - start;
     }
     this.curPacked = getDecodeEntry(this.chip, this.pc);
     try {
@@ -386,7 +421,7 @@ export class CPU implements ICpuCore {
     }
     this.cycles++;
     this.countPerformance(before);
-    return this.cycles - before;
+    return this.cycles - start;
   }
 
   /** Advances mcycle by the cycles the retired instruction took (everything since
@@ -879,10 +914,10 @@ export class CPU implements ICpuCore {
         this.setRegister(r, a ^ b);
         break;
       case T_DIV:
+        this.beginDivide(r);
         if (b === 0) this.setRegisterU(r, 0xffffffff);
         else if (a >>> 0 === 0x80000000 && b >>> 0 === 0xffffffff) this.setRegisterU(r, 0x80000000);
         else this.setRegister(r, (a / b) | 0);
-        this.cycles += 18;
         break;
       case T_SH2ADD:
         this.setRegister(r, ((a << 2) + b) & 0xffffffff);
@@ -918,14 +953,15 @@ export class CPU implements ICpuCore {
         break;
       }
       case T_DIVU:
+        this.beginDivide(r);
         if (b === 0) this.setRegisterU(r, 0xffffffff);
         else this.setRegister(r, ((a >>> 0) / (b >>> 0)) >>> 0);
-        this.cycles += 18;
         break;
       case T_OR:
         this.setRegister(r, a | b);
         break;
       case T_REM:
+        this.beginDivide(r);
         // REM: x % 0 = x, and INT_MIN % -1 = 0 per the RISC-V spec (no trap). JS's
         // float-based % yields both for free, but the C transpile of `a % b` is a raw
         // integer idiv, which traps on INT_MIN % -1 (x86) or is UB — hence the explicit
@@ -933,7 +969,6 @@ export class CPU implements ICpuCore {
         if (b === 0) this.setRegister(r, a);
         else if (a >>> 0 === 0x80000000 && b >>> 0 === 0xffffffff) this.setRegister(r, 0);
         else this.setRegister(r, a % b);
-        this.cycles += 18;
         break;
       case T_MAX:
         this.setRegister(r, a > b ? a : b);
@@ -960,8 +995,8 @@ export class CPU implements ICpuCore {
         break;
       }
       case T_REMU:
+        this.beginDivide(r);
         this.setRegisterU(r, (b === 0 ? a : (a >>> 0) % (b >>> 0)) >>> 0);
-        this.cycles += 18;
         break;
     }
   }
@@ -1088,12 +1123,13 @@ export class CPU implements ICpuCore {
     if (value && !this.meiea[irq] && this.meipa[irq]) {
       // interrupt was pending and just has been enabled, put into meicand
       this.meiea[irq] = 1;
-      this.meipa[irq] = 0;
-      this.setInterrupt(irq, true);
+      this.insertCandidate(irq, this.meipra[irq]);
+      this.updateMEINEXT();
+      this.interruptsUpdated = true;
     } else if (!value && this.meiea[irq] && this.meipa[irq]) {
       // interrupt is pending and just has been disabled, remove from meicand
-      this.setInterrupt(irq, false);
-      this.meipa[irq] = 1;
+      this.removeCandidate(irq);
+      this.updateMEINEXT();
     }
     this.meiea[irq] = +value;
   }
@@ -1139,7 +1175,13 @@ export class CPU implements ICpuCore {
   }
 
   setInterrupt(irq: number, value: boolean) {
-    //this.logger.warn(this.coreLabel, `New interrupt: ${irq} = ${value}`);
+    this.irqLine[irq] = value ? 1 : 0;
+    this.updatePending(irq);
+  }
+
+  /** Recomputes MEIPA (the IRQ line or its MEIFA force) and the candidate list for an IRQ. */
+  private updatePending(irq: number) {
+    const value = this.irqLine[irq] !== 0 || this.meifa[irq] !== 0;
     if (value && !this.meipa[irq]) {
       this.meipa[irq] = 1; // Spec: meipa = irq_r | meifa, unconditional on meiea
       if (this.meiea[irq]) {
@@ -1247,6 +1289,20 @@ export class CPU implements ICpuCore {
     return !meinext_noirq && meinext_irq_prio >= meicontext_preempt;
   }
 
+  /** Drives the machine software interrupt line (MIP.MSIP, bit 3). */
+  setSoftwareInterrupt(value: boolean) {
+    if (value) {
+      this.csrs[0x344] |= MIP_MSIP;
+      if (this.csrs[0x304] & MIP_MSIP) this.interruptsUpdated = true;
+    } else {
+      this.csrs[0x344] &= ~MIP_MSIP;
+    }
+  }
+
+  private softwareInterruptPending(): boolean {
+    return (this.csrs[0x304] & this.csrs[0x344] & MIP_MSIP) !== 0;
+  }
+
   private timerInterruptPending(): boolean {
     return (this.csrs[0x304] & this.csrs[0x344] & MIP_MTIP) !== 0;
   }
@@ -1255,7 +1311,11 @@ export class CPU implements ICpuCore {
    * (external ones at or above the current preemption level), regardless of
    * MSTATUS.MIE. */
   wakingInterruptPending(): boolean {
-    return this.externalInterruptPending() || this.timerInterruptPending();
+    return (
+      this.externalInterruptPending() ||
+      this.softwareInterruptPending() ||
+      this.timerInterruptPending()
+    );
   }
 
   // Called between instructions only (mepc must be the next instruction; a
@@ -1265,13 +1325,20 @@ export class CPU implements ICpuCore {
   // the RISC-V priv spec is exactly "the interrupt trap will be taken on the
   // following instruction".
   resolveWakingInterrupt(): boolean {
+    const wasWaiting = this.waiting;
     const external = this.externalInterruptPending();
-    if (!external && !this.timerInterruptPending()) return false;
+    const software = this.softwareInterruptPending();
+    if (!external && !software && !this.timerInterruptPending()) return false;
     if (this.privilege === 0 || this.csrs[0x300] & 0b1000) {
       // ...and MSTATUS.MIE is set (M-mode interrupts are always enabled below M)...
+      const timer = !external && !software;
+      if (this.divStall > 0) this.abandonDivide();
+      if (timer && !wasWaiting) this.cycles += TIMER_IRQ_ENTRY_EXTRA_CYCLES;
       if (external) {
         this.updateMEICONTEXT_priority_save(); // this gets called ONLY on external interrupt trap
         this.trapEntry(((1 << 31) | 11) >>> 0); //TODO hardwired cause MEIP = external interrupt
+      } else if (software) {
+        this.trapEntry(((1 << 31) | 3) >>> 0); // machine software interrupt
       } else {
         this.trapEntry(((1 << 31) | 7) >>> 0); // machine timer interrupt
       }
@@ -1280,10 +1347,45 @@ export class CPU implements ICpuCore {
     return true;
   }
 
+  /** Applies the pending-state change of an IRQ whose force a MEINEXT read cleared. */
+  private beginDivide(rd: number) {
+    // The divide takes its remaining cycles at once unless a clock alarm (a possible interrupt)
+    // falls inside them; then the core stalls one cycle per step so the interrupt can land.
+    const untilAlarm: Float64 = this.chip.clock.nanosToNextAlarm;
+    if (untilAlarm === 0 || untilAlarm > (DIV_STALL_CYCLES * 1e9) / this.chip.clkSys) {
+      this.cycles += DIV_STALL_CYCLES;
+      return;
+    }
+    this.divStall = DIV_STALL_CYCLES;
+    this.divPc = this.pc;
+    this.divRd = rd;
+    this.divOld = this.getRegister(rd);
+  }
+
+  /** Undoes the divide still running; the interrupt return re-executes it. */
+  private abandonDivide() {
+    this.setRegister(this.divRd, this.divOld);
+    this.pc = this.divPc;
+    if (!(this.csrs[0x320] & 4)) this.minstret--; // IR
+    this.divStall = 0;
+  }
+
+  private applyForceClear() {
+    if (this.forceClearedIrq >= 0) {
+      const irq = this.forceClearedIrq;
+      this.forceClearedIrq = -1;
+      this.updatePending(irq); // a forced IRQ with no line behind it deasserts
+    }
+  }
+
   checkForInterrupts() {
     if (!this.interruptsUpdated) return;
     this.interruptsUpdated = false;
+    this.applyForceClear();
+    const before = this.cycles;
     this.resolveWakingInterrupt();
+    // Trap entry cycles count in mcycle before the handler's first instruction reads it.
+    if (this.cycles !== before && !(this.csrs[0x320] & 1)) this.mcycle += this.cycles - before; // MCOUNTINHIBIT.CY
   }
 
   trapEntry(mcause: number, fromStep: boolean = false) {
@@ -1444,8 +1546,7 @@ export class CPU implements ICpuCore {
         for (let irq = (raw_write & 0b11111) * 16; irq < (raw_write & 0b11111) * 16 + 16; irq++) {
           const forced = state & 1;
           this.meifa[irq] = forced;
-          if (forced) this.setInterrupt(irq, true);
-          else if (irq >= 46) this.setInterrupt(irq, false);
+          this.updatePending(irq);
           state >>= 1;
         }
         return;
@@ -1456,8 +1557,11 @@ export class CPU implements ICpuCore {
         for (let irq = (raw_write & 0b11111) * 4; irq < (raw_write & 0b11111) * 4 + 4; irq++) {
           this.meipra[irq] = state & 0b1111;
           if (this.meipa[irq]) {
-            this.setInterrupt(irq, false);
-            this.setInterrupt(irq, true);
+            // re-sort the candidate list with the new priority
+            this.removeCandidate(irq);
+            if (this.meiea[irq]) this.insertCandidate(irq, this.meipra[irq]);
+            this.updateMEINEXT();
+            this.interruptsUpdated = true;
           }
           state >>= 4;
         }
@@ -1553,14 +1657,16 @@ export class CPU implements ICpuCore {
       case 0xbe3:
         return (this.packReverse(this.meipra, (raw_write & 0b11111) * 4, 4, 4) << 16) >>> 0;
       case 0xbe4: {
+        this.applyForceClear();
         const meinext = this.csrs[csr] >>> 0;
         if (!(meinext >> 31)) {
           // reading MEINEXT clears MEIFA bits
           const irq = (meinext >> 2) & 511;
-          const old_forced = this.meifa[irq];
-          this.meifa[irq] = 0;
-          if (irq >= 46 && old_forced) this.setInterrupt(irq, false); // for soft irqs, removing MEIFA will deassert the irq
-          //TODO deassert lower irqs as well?
+          if (this.meifa[irq]) {
+            this.meifa[irq] = 0;
+            this.forceClearedIrq = irq;
+            this.interruptsUpdated = true;
+          }
         }
         return meinext;
       }

@@ -60,6 +60,8 @@ describe('RISC-V opcode regression', () => {
     cpu.chip.writeUint32(SCRATCH + 4, 0);
     cpu.pc = SCRATCH;
     cpu.next_pc = 0;
+    // The cases run single instructions back to back: let the previous divide finish.
+    (cpu as unknown as { divStall: number }).divStall = 0;
     cpu.executeInstruction();
     for (const idx in expectedRegs) {
       expect(cpu.getRegisterU(+idx), `${label}x${idx}`).toBe(expectedRegs[idx] >>> 0);

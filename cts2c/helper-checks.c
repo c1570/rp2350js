@@ -112,6 +112,7 @@ static uint32_t rv_alu(RP2350* mcu, CPU* cpu, uint32_t insn, uint32_t a, uint32_
   RP2350_writeUint32(mcu, base, insn);
   cpu->pc = (int32_t)base;
   cpu->next_pc = (int32_t)(base + 4);
+  cpu->divStall = 0; // a divide from the previous call must not delay this one
   CPU_executeInstruction(cpu);
   return (uint32_t)cpu->regs[5];
 }

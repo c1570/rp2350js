@@ -278,7 +278,7 @@ describe('RP2350', () => {
       rp2350.currentCore = 0;
       rp2350.writeUint32(SIO_MTIMECMP, 100);
       expect(rp2350.core0.meipa[IRQ2350.SIO_IRQ_MTIMECMP]).toBeFalsy();
-      rp2350.clock.tick(100_000); // 100 ticks at the 1MHz mtime rate
+      rp2350.clock.tick(100_100); // 100 ticks at the 1MHz mtime rate, plus the compare latency
       expect(rp2350.core0.meipa[IRQ2350.SIO_IRQ_MTIMECMP]).toBeTruthy();
     });
 
@@ -304,7 +304,7 @@ describe('RP2350', () => {
       const rp2350 = new RP2350();
       rp2350.currentCore = 0;
       rp2350.writeUint32(SIO_MTIMECMP, 100);
-      rp2350.clock.tick(100_000);
+      rp2350.clock.tick(100_100);
       expect(rp2350.core0.meipa[IRQ2350.SIO_IRQ_MTIMECMP]).toBeTruthy();
 
       rp2350.writeUint32(SIO_MTIMECMP, 100_000_000);
