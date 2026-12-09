@@ -197,6 +197,8 @@ export interface M33CoreState {
   rcpSalt: number;
   rcpSaltValid: boolean;
   rcpCount: number;
+  // State of the PRNG behind rcp_random_byte, seeded from the salt's high word.
+  rcpRandom: number;
   // MPU state (8 regions).
   mpuCtrl: number;
   mpuRnr: number;
@@ -313,6 +315,7 @@ export class RPPPB2350<ChipType extends IRPChip = IRPChip> extends BasePeriphera
       rcpSalt: 0,
       rcpSaltValid: false,
       rcpCount: 0,
+      rcpRandom: 1,
       mpuCtrl: 0,
       mpuRnr: 0,
       mpuRegions: Array.from({ length: 8 }, () => ({ rbar: 0, rlar: 0 })),
@@ -740,6 +743,7 @@ export class RPPPB2350<ChipType extends IRPChip = IRPChip> extends BasePeriphera
     st.rcpSalt = s.u32(st.rcpSalt);
     st.rcpSaltValid = s.bool(st.rcpSaltValid);
     st.rcpCount = s.i32(st.rcpCount);
+    st.rcpRandom = s.u32(st.rcpRandom);
     st.mpuCtrl = s.i32(st.mpuCtrl);
     st.mpuRnr = s.i32(st.mpuRnr);
     for (let i = 0; i < 8; i++) {

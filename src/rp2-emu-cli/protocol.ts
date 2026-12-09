@@ -55,7 +55,7 @@ export interface DaemonState {
   fwPath: string | null;
   fwArch: 'riscv' | 'arm';
   /** Bootrom source description, for status output. */
-  bootrom: 'rp2350-a2' | 'rp2040-b1' | 'none' | string;
+  bootrom: 'rp2350-a3' | 'rp2040-b1' | 'none' | string;
 }
 
 /** Status reported by the daemon's internal "status" pseudo-tool. */

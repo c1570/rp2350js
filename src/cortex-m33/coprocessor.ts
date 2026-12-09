@@ -243,7 +243,10 @@ function cp7Rcp(core: CortexM33Core, hw0: number, hw1: number): number {
       }
       return 1;
     case 2:
-      if (!isRead && opc2 === 0 && CRn === 0 && CRm === 0) {
+      if (isRead && opc2 === 0 && CRn === 0 && CRm === 0) {
+        // rcp_random_byte: the next byte of the per-core PRNG.
+        writeMrcResult(core, Rt, rcpRandomByte(st));
+      } else if (!isRead && opc2 === 0 && CRn === 0 && CRm === 0) {
         // rcp_btrue: assert R[t] == 0xa500a500.
         if (regs.r[Rt] >>> 0 !== 0xa500a500) core.pendingFault = 3;
       }
@@ -273,6 +276,17 @@ function cp7Rcp(core: CortexM33Core, hw0: number, hw1: number): number {
     default:
       return 1; // NOP for unimplemented ops.
   }
+}
+
+// The hardware draws these bytes from a PRNG over the salt's upper bits; the exact
+// sequence is not observable beyond "some byte", so a xorshift32 stands in for it.
+function rcpRandomByte(st: M33CoreState): number {
+  let x = st.rcpRandom >>> 0;
+  x = (x ^ (x << 13)) >>> 0;
+  x = (x ^ (x >>> 17)) >>> 0;
+  x = (x ^ (x << 5)) >>> 0;
+  st.rcpRandom = x;
+  return x & 0xff;
 }
 
 function cp7McrrMrrc(core: CortexM33Core, hw0: number, hw1: number): number {
@@ -311,6 +325,8 @@ function cp7McrrMrrc(core: CortexM33Core, hw0: number, hw1: number): number {
         // returned by rcp_canary_get, which is all the model needs.
         target.rcpSalt = regs.r[Rt];
         target.rcpSaltValid = true;
+        // xorshift32 needs a nonzero state.
+        target.rcpRandom = regs.r[Rt2] >>> 0 || 1;
       }
       return 1;
     }

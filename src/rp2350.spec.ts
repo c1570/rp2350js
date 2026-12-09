@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import { describe, expect, it, vi } from 'vitest';
 import { BasePeripheral } from './peripherals/peripheral';
 import { RP2350 } from './rp2350';
-import { bootrom_rp2350_A2 } from './bootroms';
+import { bootrom_rp2350 } from './bootroms';
 import { loadHex } from './utils/load-hex';
 import { GPIOPinState } from '../src/gpio-pin';
 import { IRQ2350 } from './irq_rp2350';
@@ -41,7 +41,7 @@ describe('RP2350', () => {
   describe('rp2350js regression tests', () => {
     it('should run blink_simple', () => {
       const rp2350 = new RP2350();
-      rp2350.loadBootrom(bootrom_rp2350_A2);
+      rp2350.loadBootrom(bootrom_rp2350);
       const hex = fs.readFileSync('./demo/riscv_blink/blink_simple.hex', 'utf-8');
       loadHex(hex, rp2350.sram, 0x20000000);
       rp2350.core0.pc = rp2350.core1.pc = 0x20000220;
@@ -60,7 +60,7 @@ describe('RP2350', () => {
 
     it('should run hello_timer', () => {
       const rp2350 = new RP2350();
-      rp2350.loadBootrom(bootrom_rp2350_A2);
+      rp2350.loadBootrom(bootrom_rp2350);
       const hex = fs.readFileSync('./demo/riscv_timer/hello_timer.hex', 'utf-8');
       loadHex(hex, rp2350.flash, 0x10000000);
       rp2350.core0.pc = rp2350.core1.pc = 0x10000036;
@@ -105,7 +105,7 @@ describe('RP2350', () => {
 
   it('should run pio_blink', () => {
     const rp2350 = new RP2350();
-    rp2350.loadBootrom(bootrom_rp2350_A2);
+    rp2350.loadBootrom(bootrom_rp2350);
     const hex = fs.readFileSync('./demo/riscv_pio_blink/pio_blink.hex', 'utf-8');
     loadHex(hex, rp2350.sram, 0x20000000);
 

@@ -236,11 +236,11 @@ Usage:
   rp2_emu <tool-subcommand> [flags]    (auto-starts the daemon if needed)
 
 Daemon control:
-  start [--bootrom <rp2350-a2|rp2040-b1|none|path>]
+  start [--bootrom <rp2350-a3|rp2040-b1|none|path>]
         [--firmware <path>] [--firmware-arch <riscv|arm>]
         [--foreground]
         [--no-autostart]
-      Start the background emulator daemon. Default bootrom is rp2350-a2.
+      Start the background emulator daemon. Default bootrom is rp2350-a3.
       --foreground keeps it in the foreground (default: detach).
 
   stop
@@ -331,7 +331,7 @@ async function cmdStart(parsed: ParsedArgs): Promise<number> {
     }
   }
 
-  const bootrom = (parsed.flags.bootrom as string) ?? 'rp2350-a2';
+  const bootrom = (parsed.flags.bootrom as string) ?? 'rp2350-a3';
   const firmware = parsed.flags.firmware as string | undefined;
   const firmwareArch = parsed.flags['firmware-arch'] as 'riscv' | 'arm' | undefined;
   const foreground = parsed.flags.foreground === true;

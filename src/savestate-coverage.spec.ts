@@ -5,7 +5,7 @@ import { parse } from '@babel/parser';
 import { describe, expect, it } from 'vitest';
 import { RP2040 } from './rp2040';
 import { RP2350 } from './rp2350';
-import { bootrom_rp2350_A2 } from './bootroms';
+import { bootrom_rp2350 } from './bootroms';
 import { loadHex } from './utils/load-hex';
 import { ConsoleLogger, LogLevel } from './utils/logging';
 import { SERIALIZATION_QUIRK_INCOMPLETE } from './utils/save-state';
@@ -711,7 +711,7 @@ const ANY_PENDING = new Set([...PENDING.rp2350Riscv, ...PENDING.rp2350Arm, ...PE
 function blinkChip(): RP2350 {
   const chip = new RP2350();
   chip.logger = new ConsoleLogger(LogLevel.Error, true);
-  chip.loadBootrom(bootrom_rp2350_A2);
+  chip.loadBootrom(bootrom_rp2350);
   loadHex(fs.readFileSync('./demo/riscv_blink/blink_simple.hex', 'utf-8'), chip.sram, 0x20000000);
   chip.core0.pc = chip.core1.pc = 0x20000220;
   for (let i = 0; i < 100000; i++) {

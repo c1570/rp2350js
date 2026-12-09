@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import { describe, expect, it } from 'vitest';
 import { RP2040 } from './rp2040';
 import { RP2350 } from './rp2350';
-import { bootrom_rp2350_A2 } from './bootroms';
+import { bootrom_rp2350 } from './bootroms';
 import { GPIOPinState } from './gpio-pin';
 import { loadHex } from './utils/load-hex';
 import { ConsoleLogger, LogLevel } from './utils/logging';
@@ -129,7 +129,7 @@ function newChip(firmware: Firmware): TestChip {
     chip.loadFirmware(firmware.file);
     return chip;
   }
-  chip.loadBootrom(bootrom_rp2350_A2);
+  chip.loadBootrom(bootrom_rp2350);
   const hex = fs.readFileSync(firmware.file, 'utf-8');
   loadHex(hex, firmware.sram ? chip.sram : chip.flash, firmware.sram ? 0x20000000 : 0x10000000);
   chip.core0.pc = chip.core1.pc = firmware.pc;

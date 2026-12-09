@@ -162,7 +162,7 @@ describe('daemon IPC integration', () => {
     sockPath = path.join(tmp, 'test.sock');
     statePath = path.join(tmp, 'test.state.json');
     const running = await startDaemon({
-      bootrom: 'rp2350-a2',
+      bootrom: 'rp2350-a3',
       foreground: true,
       socketOverride: sockPath,
       stateOverride: statePath,
@@ -221,7 +221,7 @@ describe('daemon IPC integration', () => {
     const state = JSON.parse(fs.readFileSync(statePath, 'utf-8'));
     expect(state.socketPath).toBe(sockPath);
     expect(state.pid).toBe(process.pid);
-    expect(state.bootrom).toBe('rp2350-a2');
+    expect(state.bootrom).toBe('rp2350-a3');
   });
 
   test('get_status returns running state', async () => {

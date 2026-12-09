@@ -195,6 +195,23 @@ describe('Cortex-M33 CP7 RCP', () => {
     expect(core.regs.ipsr).toBe(2); // NMI
   });
 
+  it('rcp_random_byte writes a byte to Rt and leaves flags alone', () => {
+    // The bootrom adds a delay derived from this byte to a canary, so a register left
+    // untouched corrupts the canary and ends in an NMI.
+    const { chip, core } = setup();
+    const seen = new Set<number>();
+    for (let i = 0; i < 16; i++) {
+      core.regs.r[3] = 0xdeadbeef;
+      put32(chip, SRAM, 0xfe50, 0x3710); // mrc2 p7, 2, r3, c0, c0, 0
+      core.PC = SRAM;
+      core.executeInstruction();
+      expect(core.regs.r[3]).toBeLessThan(0x100);
+      seen.add(core.regs.r[3]);
+    }
+    expect(seen.size).toBeGreaterThan(1);
+    expect(core.pendingFault).toBe(NO_PENDING_FAULT);
+  });
+
   it('rcp_count_init sets counter', () => {
     const { chip, core } = setup();
     const st = chip.ppb!.coreState[0];

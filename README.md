@@ -32,7 +32,7 @@ This is a much improved fork of Uri Shaked's [rp2040js](https://github.com/wokwi
 `*` = needs checking/fixing
 
 ```
-Bootrom
+Bootrom (A3)
 GPIOs 30-47
 IRQSUMMARY (PROC0)
 BOOTRAM_BASE

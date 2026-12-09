@@ -5,4 +5,4 @@
 // EmulatorController (or the RP2350McpServer shim that wraps it).
 
 export { bootromB1 } from './bootrom-rp2040-b1';
-export { bootrom_rp2350_A2 } from './bootrom-rp2350-a2';
+export { bootrom_rp2350 } from './bootrom-rp2350';

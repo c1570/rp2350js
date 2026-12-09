@@ -2,7 +2,7 @@
  * Tests for the bootrom-based firmware loading path.
  *
  * Verifies that:
- *   - The RP2350 constructor auto-loads the bundled A2 bootrom.
+ *   - The RP2350 constructor auto-loads the bundled bootrom.
  *   - The RP2040 constructor auto-loads the B1 bootrom.
  *   - RP2350.loadFirmware() drives the bootrom end-to-end:
  *       * For SRAM images, sets up the watchdog-scratch vectored-boot
@@ -38,9 +38,9 @@ const RISCV_RESET_VECTOR = 0x7dfc;
 const WATCHDOG_SCRATCH = (i: number) => 0x400d800c + i * 4;
 
 describe('bootrom auto-load', () => {
-  test('RP2350 constructor auto-loads the bundled A2 bootrom', () => {
+  test('RP2350 constructor auto-loads the bundled bootrom', () => {
     const chip = new RP2350();
-    // First bootrom word of the A2 image (little-endian read of bytes
+    // First bootrom word of the bundled image (little-endian read of bytes
     // 0x0,0x1,0x2,0x3). Sanity-check that *something* got loaded.
     const firstWord = chip.bootrom[0];
     expect(firstWord).not.toBe(0);

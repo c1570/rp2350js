@@ -45,7 +45,7 @@ import { RPWatchdog } from './peripherals/watchdog';
 import { ConsoleLogger, Logger, LogLevel } from './utils/logging';
 import { CortexM33Core } from './cortex-m33/core';
 import { RPPPB2350 } from './peripherals/ppb_rp2350';
-import { bootrom_rp2350_A2 } from './bootroms';
+import { bootrom_rp2350 } from './bootroms';
 import { loadFirmware, LoadFirmwareOptions, LoadFirmwareResult } from './utils/load-firmware';
 import { Uint32, Float64, Int53, Int53Array } from './utils/types';
 import {
@@ -429,12 +429,12 @@ export class RP2350 implements IRPChip {
     this.otp.writeUint32(0x158, archsel);
     this.otp.writeUint32(0x15c, archsel);
 
-    // Auto-load the bundled A2 bootrom and erased-flash state before the
+    // Auto-load the bundled bootrom and erased-flash state before the
     // initial reset, so freshly-constructed chips boot the same way real
     // silicon does. Subsequent reset() calls preserve flash contents
     // (matching hardware); callers can override the bootrom via a
     // subsequent `loadBootrom(...)` call.
-    this.bootrom.set(bootrom_rp2350_A2);
+    this.bootrom.set(bootrom_rp2350);
     this.flash.fill(0xff);
 
     this.reset();

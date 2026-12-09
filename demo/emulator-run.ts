@@ -9,8 +9,7 @@ import { RISCVGDBServer } from '../src/gdb/riscv-gdb-server';
 
 const mcu = new RP2350({ loadFirmware: `${filename}.hex` });
 
-const disassembly =
-  fs.readFileSync('./demo/bootrom_rp2350.dis', 'utf-8') + fs.readFileSync(`${filename}.dis`);
+const disassembly = fs.readFileSync(`${filename}.dis`, 'utf-8');
 mcu.loadDisassembly(disassembly);
 
 //const gdbServer = new GDBTCPServer(new RISCVGDBServer(mcu), 3333);

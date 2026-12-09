@@ -55,7 +55,7 @@ npx ts-node src/rp2-emu-cli/rp2-emu.ts status
 ## Daemon lifecycle
 
 ```bash
-rp2_emu start                                  # default bootrom (rp2350-a2)
+rp2_emu start                                  # default bootrom (rp2350-a3)
 rp2_emu start --bootrom rp2040-b1
 rp2_emu start --firmware demo/riscv_blink/blink_simple.hex
 rp2_emu start --firmware foo.uf2 --firmware-arch arm

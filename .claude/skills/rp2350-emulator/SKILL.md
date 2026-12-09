@@ -112,7 +112,7 @@ and the optional MCP shim in `src/mcp/mcp-server.ts`). The full tool list:
   `--no-autostart` to disable.
 - **Explicit control:** `rp2_emu start [--bootrom <spec>] [--firmware <path>]`,
   `rp2_emu stop`, `rp2_emu status`, `rp2_emu restart`.
-- **Default bootrom:** `rp2350-a2` (the bundled RP2350 bootrom). Alternatives:
+- **Default bootrom:** `rp2350-a3` (the bundled RP2350 bootrom). Alternatives:
   `--bootrom rp2040-b1`, `--bootrom none`, or `--bootrom <path-to-.bin>`.
 
 ## Cross-references
