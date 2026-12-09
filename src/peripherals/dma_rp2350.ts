@@ -157,6 +157,12 @@ const DMA_SWITCH_RUN = 3;
 const DMA_HIGH_PRIORITY_SHARE = 4;
 /** Delay, after the other channel is ready, of a transfer that gives way to it. */
 const DMA_DEFER_NANOS = 0.001;
+/**
+ * Times closer than this count as equal. Times are sums of fractional cycle lengths, so
+ * two events in the same cycle can differ by rounding, and that difference depends on
+ * the absolute time; comparing with this margin keeps the outcome independent of it.
+ */
+const DMA_TIME_EPSILON = 0.0001;
 /** Extra cycles for a read or write that hits the same 32-bit word as the channel's
  * previous one (narrow transfers, a constant read address). */
 const DMA_SAME_WORD_CYCLES = 0.65;
@@ -293,7 +299,7 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
     const now = this.rpchip.clock.getNanos();
     const cycleNanos = dma.cycleNanos();
     this.pending = false;
-    if (dma.engineFree > now) {
+    if (dma.engineFree > now + DMA_TIME_EPSILON) {
       // The engine is moving another channel's data
       this.pending = true;
       this.transferAlarm.schedule(dma.engineFree - now);
@@ -317,7 +323,7 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
       cycles += DMA_SAME_WORD_CYCLES;
     this.lastReadWord = readWord;
     this.lastWriteWord = writeWord;
-    if (dma.lastChannel >= 0 && now - dma.engineFree <= cycleNanos) {
+    if (dma.lastChannel >= 0 && now - dma.engineFree <= cycleNanos + DMA_TIME_EPSILON) {
       if (dma.lastChannel !== this.index) {
         dma.switchRun++;
         if (dma.switchRun >= DMA_SWITCH_RUN) cycles += DMA_SWITCH_CYCLES;
@@ -617,7 +623,7 @@ export class RP2350DMA<ChipType extends IRPChip = IRPChip>
     const myDistance = (channel.index - this.lastChannel - 1 + CHANNEL_COUNT) % CHANNEL_COUNT;
     let earliest: Float64 = -1;
     for (const other of this.channels) {
-      if (other.index === channel.index || !other.isPending || other.pendingAt > time) {
+      if (other.index === channel.index || !other.isPending || other.pendingAt > time + DMA_TIME_EPSILON) {
         continue;
       }
       let defer = false;
