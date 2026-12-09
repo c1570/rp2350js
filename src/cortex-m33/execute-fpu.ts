@@ -5,7 +5,8 @@
  *   Sm = (Vm << 1) | M  where Vm=hw1[3:0],    M=hw1[5]
  */
 
-import { CortexM33Core } from './core';
+import { CortexM33Core, NO_DCP_REG } from './core';
+import { cyclesIO } from './execute-thumb16';
 import * as fpu from './fpu-helpers';
 import { FpResult } from './fpu-helpers';
 import { Float32, Float64, Uint32 } from '../utils/types';
@@ -95,7 +96,115 @@ function intToFloatBits(value: Float64, fpscr: number, out: FpResult): Uint32 {
   return floatToBits(out.value);
 }
 
+/**
+ * FPU timing measured on an RP2350A: arithmetic, conversions and rounding deliver their
+ * result one cycle late to the next FP instruction; the multiply-accumulate family takes
+ * four cycles (three for the accumulator operand); VDIV and VSQRT occupy the unit for 14.
+ * Moves, VABS/VNEG, VSEL and loads have no latency.
+ */
+const FP_LATE = 2;
+const FP_MAC_LATENCY = 4;
+const FP_LONG_BUSY = 14;
+
+/** Cycles instruction `now` has to wait for the registers (-1 for none) and the unit. */
+function fpWait(core: CortexM33Core, arith: boolean, a: number, b: number, c: number): number {
+  const now = core.cycles;
+  let ready: number = arith ? core.fpBusyUntil : 0;
+  if (a >= 0 && core.fpReady[a] > ready) ready = core.fpReady[a];
+  if (b >= 0 && core.fpReady[b] > ready) ready = core.fpReady[b];
+  if (c >= 0 && core.fpReady[c] - 1 > ready) ready = core.fpReady[c] - 1; // accumulator operand
+  return ready > now ? ready - now : 0;
+}
+
+/** Wait and result bookkeeping for one decoded FP instruction; returns the cycles waited. */
+function fpuTiming(core: CortexM33Core, hw0: number, hw1: number): number {
+  const sd = getSd(hw0, hw1);
+  const sn = getSn(hw0, hw1);
+  const sm = getSm(hw0, hw1);
+  const coproc = (hw1 >>> 8) & 0xf;
+  const second = (hw1 & 0x40) !== 0;
+  let wait = 0;
+  let dest = -1;
+  let latency = 1;
+  let busy = 0;
+  const opc1 = (hw0 >>> 4) & 0xb;
+  if (
+    (hw0 & 0xff00) === 0xee00 &&
+    (hw1 & 0x10) === 0 &&
+    (opc1 <= 0x3 || opc1 === 0x8 || opc1 === 0x9 || opc1 === 0xa)
+  ) {
+    if (opc1 === 0x0 || opc1 === 0x1 || opc1 === 0x9 || opc1 === 0xa) {
+      wait = fpWait(core, true, sn, sm, sd);
+      latency = FP_MAC_LATENCY;
+    } else {
+      wait = fpWait(core, true, sn, sm, -1);
+      latency = FP_LATE;
+      if (opc1 === 0x8) {
+        busy = FP_LONG_BUSY;
+        latency = FP_LONG_BUSY + 1;
+      }
+    }
+    dest = sd;
+  } else if ((hw0 & 0xffb0) === 0xeeb0 && (hw1 & 0x10) === 0) {
+    const opc3 = hw0 & 0xf;
+    if (!second) {
+      dest = sd; // VMOV immediate
+    } else if (opc3 < 2) {
+      // VMOV/VABS/VNEG take no extra cycle; VSQRT (opc3=1, hw1[7]=1) occupies the unit.
+      wait = fpWait(core, opc3 === 1 && (hw1 & 0x80) !== 0, -1, sm, -1);
+      dest = sd;
+      if (opc3 === 1 && (hw1 & 0x80) !== 0) {
+        busy = FP_LONG_BUSY;
+        latency = FP_LONG_BUSY + 1;
+      }
+    } else if (opc3 === 4 || opc3 === 5) {
+      wait = fpWait(core, true, sd, opc3 === 4 ? sm : -1, -1); // VCMP has no register result
+    } else {
+      const fixed = opc3 === 0xa || opc3 === 0xb || opc3 === 0xe || opc3 === 0xf;
+      wait = fpWait(core, true, fixed ? sd : sm, opc3 === 3 ? sd : -1, -1); // VCVTB.F16 keeps half of Sd
+      dest = sd;
+      latency = FP_LATE;
+    }
+  } else if ((hw0 & 0xffb8) === 0xfeb8 && (hw1 & 0x10) === 0) {
+    wait = fpWait(core, true, sm, -1, -1);
+    dest = sd;
+    latency = FP_LATE;
+  } else if ((hw0 & 0xffb0) === 0xfe80 && (hw1 & 0x10) === 0) {
+    wait = fpWait(core, true, sn, sm, -1);
+    dest = sd;
+    latency = FP_LATE;
+  } else if ((hw0 & 0xff80) === 0xfe00) {
+    wait = fpWait(core, true, sn, sm, -1);
+    dest = sd;
+  } else if ((hw0 & 0x0f00) === 0x0e00 && (hw1 & 0x10) !== 0 && ((hw0 >>> 5) & 7) !== 7) {
+    // VMOV Sn, Rt (to the FPU, no latency) / VMOV Rt, Sn (waits for the value)
+    if ((hw0 & 0x10) === 0) dest = sn;
+    else {
+      wait = fpWait(core, false, sn, -1, -1);
+      core.lateLo = (hw1 >>> 12) & 0xf; // the core register arrives a cycle late
+      core.lateHi = NO_DCP_REG;
+      core.lateSkipsDcp = false;
+    }
+  } else if ((hw0 & 0xff00) === 0xed00 && (hw0 & 0x20) === 0) {
+    if ((hw0 & 0x10) === 0) wait = fpWait(core, false, sd, -1, -1); // VSTR
+    else dest = sd;
+  }
+  if (dest >= 0) {
+    const issue = core.cycles + wait;
+    core.fpReady[dest] = issue + latency;
+    if (busy > 0) core.fpBusyUntil = issue + busy;
+  }
+  void coproc;
+  return wait;
+}
+
 export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): number {
+  const cycles = fpuExecuteInner(core, hw0, hw1);
+  if (cycles < 0 || ((hw1 >>> 8) & 0xf) !== 10) return cycles;
+  return cycles + fpuTiming(core, hw0, hw1);
+}
+
+function fpuExecuteInner(core: CortexM33Core, hw0: number, hw1: number): number {
   const regs = core.regs;
   let fpscr = regs.fpscr;
   const coproc = (hw1 >>> 8) & 0xf;
@@ -439,7 +548,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
       } else {
         regs.fpscr = regs.r[rt] & 0xf7c0009f; // writable bits: NZCV, AHP, DN, FZ, RMode, cumulative flags
       }
-      return 2;
+      return l === 1 && rt === 15 ? 2 : 1;
     }
     // VMOV Sn, Rt (L=0) / VMOV Rt, Sn (L=1). Sn is independent of Rt.
     const sn = getSn(hw0, hw1);
@@ -477,7 +586,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
         core.chip.writeUint32((addr + 4) >>> 0, regs.s[sd + 1]);
       }
     }
-    return 2;
+    return (coproc === 11 ? 2 : 1) + cyclesIO(core, addr, !isLoad);
   }
 
   // VLDM/VSTM (load/store multiple single-precision registers). General form
@@ -506,7 +615,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
     if (w) {
       regs.r[rn] = u ? (regs.r[rn] + count * 4) >>> 0 : (regs.r[rn] - count * 4) >>> 0;
     }
-    return 2;
+    return (count > 0 ? count : 1) * (1 + cyclesIO(core, regs.r[rn], !isLoad));
   }
 
   // VPUSH/VPOP: hw0 is always 0xed2d (VPUSH) or 0xecbd (VPOP).
@@ -519,7 +628,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
       addr = (addr + 4) >>> 0;
     }
     regs.sp = (regs.sp - imm8 * 4) >>> 0;
-    return 2;
+    return imm8 > 0 ? imm8 : 1;
   }
   if (hw0 === 0xecbd) {
     const sd = getSd(hw0, hw1);
@@ -530,7 +639,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
       addr = (addr + 4) >>> 0;
     }
     regs.sp = (regs.sp + imm8 * 4) >>> 0;
-    return 2;
+    return imm8 > 0 ? imm8 : 1;
   }
 
   // VSEL{cc}.F32 Sd, Sn, Sm — ARMv8-M-specific conditional select: Sd = Sn if

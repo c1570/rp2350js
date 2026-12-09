@@ -48,14 +48,16 @@ function advanceItState(core: CortexM33Core) {
   }
 }
 
-/** Cycle cost helper for I/O (mirrors cortex-m0-core.ts cyclesIO). */
-function cyclesIO(core: CortexM33Core, addr: number, write = false): number {
+/** Extra cycles (on top of the instruction's own) an access to `addr` costs on an RP2350A. */
+export function cyclesIO(core: CortexM33Core, addr: number, write = false): number {
   addr = addr >>> 0;
   const chip = core.chip;
   // SIO region: single-cycle on RP2350.
   if (addr >= 0xd0000000 && addr < 0xe0000000) return 0;
-  // APB peripherals: read 3, write 4.
-  if (addr >= 0x40000000 && addr < 0x50000000) return write ? 4 : 3;
+  // APB peripherals: back-to-back loads take 3 cycles each and stores 4 (measured on an RP2350A
+  // with 16-bit and 32-bit encodings), so 2 and 3 on top of the instruction's own cycle. PIO,
+  // SIO and the other AHB targets take the plain 1 cycle.
+  if (addr >= 0x40000000 && addr < 0x50000000) return write ? 3 : 2;
   void chip;
   // Other memory: a load's second cycle overlaps the next instruction and stores
   // retire through the write buffer, so a plain access costs one cycle in total.
@@ -332,8 +334,8 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     if (take) {
       regs.pc = (regs.pc + imm + 2) >>> 0;
       // (the +2 reflects that PC at this point is opcodePC+2 per ARM ARM.)
-      void imm;
-      deltaCycles++;
+      // A branch to the next instruction costs nothing extra.
+      if (imm !== 0) deltaCycles++;
     }
   }
   // CMN (register)
@@ -412,8 +414,8 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     for (let i = 0; i < 8; i++) {
       if (regList & (1 << i)) {
         regs.r[i] = readU32(core, address);
+        deltaCycles += 1 + cyclesIO(core, address);
         address += 4;
-        deltaCycles++;
         core.loadDest = i;
       }
     }
@@ -806,8 +808,8 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     for (let i = 0; i < 8; i++) {
       if (regList & (1 << i)) {
         core.chip.writeUint32(address, regs.r[i]);
+        deltaCycles += 1 + cyclesIO(core, address, true);
         address += 4;
-        deltaCycles++;
       }
     }
     if (deltaCycles === 0) deltaCycles = 1;
@@ -906,6 +908,7 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
   else if (opcode >> 8 === 0b11011111) {
     core.pendingSVCall = true;
     core.interruptsUpdated = true;
+    deltaCycles++;
   }
   // SXTB
   else if (opcode >> 6 === 0b1011001001) {

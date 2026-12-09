@@ -6,7 +6,7 @@ import { executeThumb16, advanceItState } from './execute-thumb16';
 import { executeThumb32, isThumb32, ImmCarry, Mul64Result } from './execute-thumb32';
 import type { M33CoreState } from '../peripherals/ppb_rp2350';
 import { FpResult } from './fpu-helpers';
-import { Int53 } from '../utils/types';
+import { Int53, Int53Array } from '../utils/types';
 import { SaveStateStream } from '../utils/save-state';
 import { isDcpInstruction, loadUseStall, NO_LOAD_DEST } from './load-use';
 
@@ -94,6 +94,16 @@ export class CortexM33Core implements ICpuCore {
    * for one (test/dcp_timing).
    */
   lateSkipsDcp = false;
+
+  /** Cycle at which each S register's value can be consumed (FPU result latency). */
+  readonly fpReady = new Int53Array(32);
+  /** Cycle until which the FPU is occupied by a VDIV or VSQRT. */
+  fpBusyUntil: Int53 = 0;
+
+  /** The previous instruction was a NOP, IT or branch that dual-issued for free. */
+  lastFolded = false;
+  /** The previous instruction was a 32-bit one. */
+  lastWide = false;
 
   /** True while parked in WFI. */
   waiting = false;
@@ -210,6 +220,10 @@ export class CortexM33Core implements ICpuCore {
     this.lateLo = NO_DCP_REG;
     this.lateHi = NO_DCP_REG;
     this.lateSkipsDcp = false;
+    for (let i = 0; i < 32; i++) this.fpReady[i] = 0;
+    this.fpBusyUntil = 0;
+    this.lastFolded = false;
+    this.lastWide = false;
     this.currentMode = ExecutionModeM33.Thread;
     this.secure = true;
 
@@ -250,6 +264,10 @@ export class CortexM33Core implements ICpuCore {
     this.lateLo = s.i32(this.lateLo);
     this.lateHi = s.i32(this.lateHi);
     this.lateSkipsDcp = s.bool(this.lateSkipsDcp);
+    for (let i = 0; i < 32; i++) this.fpReady[i] = s.i53(this.fpReady[i]);
+    this.fpBusyUntil = s.i53(this.fpBusyUntil);
+    this.lastFolded = s.bool(this.lastFolded);
+    this.lastWide = s.bool(this.lastWide);
     this.breakRewind = s.i32(this.breakRewind);
     this.currentInstrAddr = s.i32(this.currentInstrAddr);
     this.pendingSVCall = s.bool(this.pendingSVCall);
@@ -784,6 +802,9 @@ export class CortexM33Core implements ICpuCore {
       this.lateHi = NO_DCP_REG;
     }
 
+    const wasFolded = this.lastFolded || this.lastWide;
+    this.lastFolded = false;
+    this.lastWide = wide;
     let deltaCycles: number;
     if (pass) {
       if (wide) {
@@ -816,6 +837,19 @@ export class CortexM33Core implements ICpuCore {
           deltaCycles = 1;
         } else {
           deltaCycles = result;
+          // A NOP, IT, or branch that is not taken (or goes to the next instruction) issues
+          // together with its neighbour on the M33, so every other one is free
+          // (measured on an RP2350A).
+          const foldable =
+            deltaCycles === 1 &&
+            (opcode === 0xbf00 ||
+              (opcode >> 8 === 0xbf && (opcode & 0xf) !== 0) ||
+              (opcode & 0xf500) === 0xb100 ||
+              (opcode >> 12 === 0xd && ((opcode >> 8) & 0xf) < 0xe));
+          if (foldable && !wasFolded) {
+            deltaCycles = 0;
+            this.lastFolded = true;
+          }
         }
       }
     } else {

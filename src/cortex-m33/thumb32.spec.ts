@@ -1302,6 +1302,31 @@ describe('Cortex-M33 Thumb-32 instructions', () => {
   });
 });
 
+describe('APB access cost', () => {
+  const WATCHDOG_SCRATCH0 = 0x400d800c;
+  // Measured on an RP2350A: back-to-back accesses cost 3 cycles for an APB load and 4 for a
+  // store, with the 16-bit and the 32-bit encodings alike; AHB targets (SRAM, PIO) cost 1.
+  const cost = (hw0: number, hw1: number | undefined, base: number) => {
+    const { chip, core } = setup();
+    core.regs.r[1] = base;
+    if (hw1 === undefined) chip.writeUint16(SRAM, hw0);
+    else putInsn32(chip, SRAM, hw0, hw1);
+    return core.executeInstruction();
+  };
+
+  it('charges 3 cycles for ldr and 4 for str in the 16-bit encodings', () => {
+    expect(cost(0x680a, undefined, WATCHDOG_SCRATCH0)).toBe(3); // ldr r2, [r1]
+    expect(cost(0x600a, undefined, WATCHDOG_SCRATCH0)).toBe(4); // str r2, [r1]
+    expect(cost(0x680a, undefined, 0x50200004)).toBe(1); // PIO is AHB
+  });
+
+  it('charges the same for ldr.w and str.w', () => {
+    expect(cost(0xf8d1, 0x2000, WATCHDOG_SCRATCH0)).toBe(3); // ldr.w r2, [r1]
+    expect(cost(0xf8c1, 0x2000, WATCHDOG_SCRATCH0)).toBe(4); // str.w r2, [r1]
+    expect(cost(0xf8d1, 0x2000, 0x50200004)).toBe(1);
+  });
+});
+
 describe('DSP extension and exclusive access', () => {
   // Expected values were checked against an RP2350A (hardware sweep of every encoding).
   const run = (

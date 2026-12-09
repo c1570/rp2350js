@@ -19,7 +19,7 @@ import { CortexM33Core, NO_DCP_REG, NO_PENDING_FAULT } from './core';
 import { conditionPassed } from './conditions';
 import { fpuExecute } from './execute-fpu';
 import { coprocessorExecute } from './coprocessor';
-import { handleHint, WFI_CYCLES } from './execute-thumb16';
+import { cyclesIO, handleHint, WFI_CYCLES } from './execute-thumb16';
 import { Int53 } from '../utils/types';
 import {
   executeDualMultiply,
@@ -257,7 +257,7 @@ export function executeThumb32(
       const sysm = hw1 & 0xff;
       const value = readSpecialRegister(core, sysm);
       if (rd !== 15) regs.r[rd] = value >>> 0;
-      return 2;
+      return 1;
     }
     // MSR: hw0[15:4] = 0xf380, hw1[15:8] = 0x88.
     // hw1[11:10] is the mask: 10 selects the whole register (and APSR's NZCVQ), 01 selects
@@ -266,7 +266,7 @@ export function executeThumb32(
       const rn = hw0 & 0xf;
       const sysm = hw1 & 0xff;
       writeSpecialRegister(core, sysm, regs.r[rn], (hw1 >>> 10) & 3);
-      return 2;
+      return 1;
     }
     // NOP.W, YIELD.W, WFE.W, WFI.W and SEV.W share the 16-bit hints' behaviour and cost.
     if (hw0 === 0xf3af && (hw1 & 0xfff8) === 0x8000 && (hw1 & 7) <= 4) {
@@ -342,8 +342,8 @@ export function executeThumb32(
           } else {
             core.chip.writeUint32(addr, regs.r[i]);
           }
+          cycles += 1 + cyclesIO(core, addr, !isLoad);
           addr = (addr + 4) >>> 0;
-          cycles++;
         }
       }
       if (!isLoad || list === 0) return cycles > 0 ? cycles : 1;
@@ -403,7 +403,7 @@ export function executeThumb32(
           ? core.readUint16Unaligned(tblAddr)
           : core.chip.readUint8(tblAddr);
         core.bxWritePC((opcodePC + 4 + halfOffset * 2) >>> 0);
-        return 3;
+        return 4;
       }
       const subOp = (hw1 >>> 4) & 0xf;
       if (op1 === 0xd) {
@@ -523,15 +523,12 @@ export function executeThumb32(
     if (prefix === 0xfb00) {
       const cycles = dispatchMultiply(core, hw0, hw1);
       // A multiply's result is late by one cycle (test/dcp_timing: `mul+use` rows). The long
-      // multiplies write two words, both of them late; the divides write one but are not
-      // multiplies, so they are left alone.
-      const op = (hw0 >>> 4) & 0xf;
-      if (op !== 0b1001 && op !== 0b1011) {
-        const is64 = (hw0 & 0x80) !== 0;
-        core.lateLo = is64 ? (hw1 >>> 12) & 0xf : (hw1 >>> 8) & 0xf;
-        core.lateHi = is64 ? (hw1 >>> 8) & 0xf : NO_DCP_REG;
-        core.lateSkipsDcp = false;
-      }
+      // multiplies write two words, both of them late; so is a divide's result (checked on an
+      // RP2350A: `udiv+use` takes one cycle more than the divide and the use).
+      const is64 = (hw0 & 0x80) !== 0;
+      core.lateLo = is64 ? (hw1 >>> 12) & 0xf : (hw1 >>> 8) & 0xf;
+      core.lateHi = is64 ? (hw1 >>> 8) & 0xf : NO_DCP_REG;
+      core.lateSkipsDcp = false;
       return cycles;
     }
     // 0xee/0xef/0xfe/0xff → coprocessor (FPU + RP2350 coprocs). The 0xfe/0xff
@@ -767,6 +764,17 @@ function dispatchDpPlainImm(core: CortexM33Core, hw0: number, hw1: number): numb
   return -1;
 }
 
+/**
+ * Cycles of SDIV/UDIV (operands as magnitudes): measured on an RP2350A, the divider retires
+ * four quotient bits per cycle after a fixed start, so the cost follows the difference in
+ * leading zeros; a divisor larger than the dividend takes 2, a zero divisor 1.
+ */
+function divideCycles(dividend: number, divisor: number): number {
+  if (divisor === 0) return 1;
+  const diff = Math.clz32(divisor) - Math.clz32(dividend);
+  return diff < 0 ? 2 : 4 + (diff >> 2);
+}
+
 // ---- Long branch dispatch (BL, B.W T3/T4) ----
 function dispatchLongBranch(
   core: CortexM33Core,
@@ -794,7 +802,7 @@ function dispatchLongBranch(
     regs.lr = (pc4 | 1) >>> 0;
     regs.pc = (pc4 + offset) >>> 0;
     core.blTaken(core, false);
-    return 4;
+    return 2;
   }
 
   if (((hw1 >>> 12) & 0x1) === 1) {
@@ -805,7 +813,7 @@ function dispatchLongBranch(
     const imm25 = (s << 24) | (i1 << 23) | (i2 << 22) | (imm10 << 12) | (imm11 << 1);
     const offset = signExtend(imm25, 25);
     regs.pc = (pc4 + offset) >>> 0;
-    return 3;
+    return 2;
   }
 
   // hw1[14]=0, hw1[12]=0.
@@ -819,6 +827,7 @@ function dispatchLongBranch(
   const offset = signExtend(imm21, 21);
   if (conditionPassed(regs, cond)) {
     regs.pc = (pc4 + offset) >>> 0;
+    return 2;
   }
   return 1;
 }
@@ -1107,8 +1116,8 @@ function dispatchLoadStoreSingle(
 
   if (wbAddr >= 0 && rn !== 15) regs.r[rn] = wbAddr >>> 0;
   if (isLoad && rt !== 15) core.loadDest = rt;
-  // Same pipelined single-cycle cost as the 16-bit loads and stores.
-  return 1;
+  // Same cost as the 16-bit loads and stores: one cycle, plus the APB wait states
+  return 1 + cyclesIO(core, addr, !isLoad);
 }
 
 // ---- Data processing (register) ----
@@ -1427,7 +1436,7 @@ function dispatchMultiply(core: CortexM33Core, hw0: number, hw1: number): number
     const divisor = regs.r[rm] >>> 0;
     const dividend = regs.r[rn] >>> 0;
     regs.r[rd] = divisor === 0 ? 0 : ((dividend >>> 0) / (divisor >>> 0)) >>> 0;
-    return 12;
+    return divideCycles(dividend, divisor);
   }
   if (op === 0b1001) {
     // SDIV
@@ -1438,7 +1447,10 @@ function dispatchMultiply(core: CortexM33Core, hw0: number, hw1: number): number
     } else {
       regs.r[rd] = ((dividend / divisor) | 0) >>> 0;
     }
-    return 12;
+    return divideCycles(
+      dividend < 0 ? -dividend >>> 0 : dividend,
+      divisor < 0 ? -divisor >>> 0 : divisor
+    );
   }
   // 64-bit-result long multiply. RdLo = hw1[15:12], RdHi = hw1[11:8].
   const rdLo = ra;
