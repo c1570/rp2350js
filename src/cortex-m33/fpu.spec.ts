@@ -170,7 +170,8 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
     put32(chip, SRAM, 0xeee1, 0x0a10); // vmsr fpscr, r0
     core.PC = SRAM;
     core.executeInstruction();
-    expect(core.regs.fpscr).toBe(0xdeadbeef);
+    // Only NZCV, AHP, DN, FZ, RMode and the cumulative flags are writable (checked on an RP2350A)
+    expect(core.regs.fpscr >>> 0).toBe(0xd680008f);
   });
 
   it('VMOV.F32 s0, #1.0 loads immediate', () => {
@@ -340,7 +341,7 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
       put32(chip, SRAM, 0xeee1, 0x1a10);
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.fpscr).toBe(0xdeadbeef);
+      expect(core.regs.fpscr >>> 0).toBe(0xd680008f);
     });
 
     it('VSTR S0, [R9, #4] uses the U bit, not Rn bit3', () => {
@@ -444,8 +445,8 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
 
     it('FZ=1 flushes positive denormal input to +0 and sets IDC', () => {
       const { chip, core } = setup();
-      // Enable FZ (bit 8 of FPSCR).
-      core.regs.fpscr = 0x100;
+      // Enable FZ (bit 24 of FPSCR).
+      core.regs.fpscr = 0x01000000;
       // Load a positive denormal into s1; VADD s0,s1,s2 (s2=0) will trigger
       // checkInput on s1. Denormal: exp=0, frac=1 → 2^-149 ≈ 1.4e-45.
       const dnBuf = new ArrayBuffer(4);
@@ -461,7 +462,7 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
 
     it('FZ=1 flushes negative denormal to -0 preserving sign', () => {
       const { chip, core } = setup();
-      core.regs.fpscr = 0x100;
+      core.regs.fpscr = 0x01000000;
       const dnBuf = new ArrayBuffer(4);
       new DataView(dnBuf).setUint32(0, 0x80000001, true); // negative denormal
       setS(core, 1, new DataView(dnBuf).getFloat32(0, true));
@@ -474,7 +475,7 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
       expect(Object.is(getS(core, 0), -0)).toBe(true);
     });
 
-    it('IDC set on denormal input even when FZ=0', () => {
+    it('IDC stays clear for a denormal input when FZ=0', () => {
       const { chip, core } = setup();
       core.regs.fpscr = 0; // FZ=0
       const dnBuf = new ArrayBuffer(4);
@@ -484,7 +485,7 @@ describe('Cortex-M33 FPU (VFPv5-SP)', () => {
       put32(chip, SRAM, 0xee30, 0x0a81); // vadd.f32 s0, s1, s2
       core.PC = SRAM;
       core.executeInstruction();
-      expect(core.regs.fpscr & 0x80).not.toBe(0); // IDC set even without FZ
+      expect(core.regs.fpscr & 0x80).toBe(0); // IDC only reports flushed inputs
     });
   });
 
@@ -903,5 +904,88 @@ describe('Cortex-M33 FPU NaN results (FPProcessNaNs)', () => {
     const r = run(0xeea0, 0x0a81, f32ToU32(Infinity), 0, QNAN_PAYLOAD);
     expect(r.result).toBe(0x7fc00000);
     expect(r.fpscr & IOC).toBe(IOC);
+  });
+});
+
+describe('FPU rounding, flags and conversions (checked on an RP2350A)', () => {
+  const run = (hw0: number, hw1: number, s: number[], fpscr = 0) => {
+    const { chip, core } = setup();
+    put32(chip, SRAM, hw0, hw1);
+    core.PC = SRAM;
+    s.forEach((v, i) => (core.regs.s[i] = v >>> 0));
+    core.regs.fpscr = fpscr;
+    core.executeInstruction();
+    return { s0: core.regs.s[0] >>> 0, fpscr: core.regs.fpscr >>> 0 };
+  };
+  const RP = 0x00400000;
+  const RM = 0x00800000;
+  const RZ = 0x00c00000;
+  const FZ = 0x01000000;
+
+  it('vadd rounds under every FPSCR.RMode and flags overflow', () => {
+    const maxPlusHalfUlp = [0, 0x7f7fffff, 0x73800000];
+    expect(run(0xee30, 0x0a81, maxPlusHalfUlp, RZ)).toEqual({ s0: 0x7f7fffff, fpscr: RZ | 0x14 });
+    expect(run(0xee30, 0x0a81, maxPlusHalfUlp, RP)).toEqual({ s0: 0x7f800000, fpscr: RP | 0x14 });
+    expect(run(0xee30, 0x0a81, [0, 0x3f800000, 0x33800000])).toEqual({
+      s0: 0x3f800000,
+      fpscr: 0x10,
+    });
+  });
+
+  it('exact results raise no flags and an infinity operand is not an overflow', () => {
+    expect(run(0xee30, 0x0a81, [0, 0x3f800000, 0x3f800000])).toEqual({ s0: 0x40000000, fpscr: 0 });
+    expect(run(0xee30, 0x0a81, [0, 0x7f800000, 0x3f800000])).toEqual({ s0: 0x7f800000, fpscr: 0 });
+    expect(run(0xee80, 0x0a81, [0, 0x7f800000, 0x80000000])).toEqual({ s0: 0xff800000, fpscr: 0 });
+  });
+
+  it('FZ flushes a tiny result to zero with UFC and a tiny inexact result sets UFC and IXC', () => {
+    expect(run(0xee20, 0x0a81, [0, 0x00800000, 0x3f000000], FZ)).toEqual({
+      s0: 0,
+      fpscr: FZ | 0x08,
+    });
+    expect(run(0xee20, 0x0a81, [0, 0x00800001, 0x3f000000])).toEqual({ s0: 0x400000, fpscr: 0x18 });
+  });
+
+  it('vdiv rounds toward minus infinity under RM', () => {
+    expect(run(0xee80, 0x0a81, [0, 0x3f800000, 0x40400000], RM)).toEqual({
+      s0: 0x3eaaaaaa,
+      fpscr: RM | 0x10,
+    });
+    expect(run(0xee80, 0x0a81, [0, 0x3f800000, 0])).toEqual({ s0: 0x7f800000, fpscr: 0x02 });
+  });
+
+  it('vmla rounds the product first while vfma fuses it', () => {
+    const operands = [0x3f800001, 0x3f800001, 0xbf800002];
+    expect(run(0xee00, 0x0a81, operands).s0).toBe(0xb4800000);
+    expect(run(0xeea0, 0x0a81, operands).s0).toBe(0xb4800001);
+  });
+
+  it('conversions to integers saturate and the fixed-point forms round to nearest', () => {
+    expect(run(0xeebd, 0x0ae0, [0, 0x4f000000])).toEqual({ s0: 0x7fffffff, fpscr: 0x01 });
+    // vcvt.f32.s32 s0, s0, #4 ignores FPSCR.RMode
+    expect(run(0xeeba, 0x0ace, [0x40490fdb], RZ)).toEqual({ s0: 0x4c809220, fpscr: RZ | 0x10 });
+  });
+
+  it('converts to and from half precision', () => {
+    expect(run(0xeeb3, 0x0a60, [0, 0x477ff000])).toEqual({ s0: 0x7c00, fpscr: 0x14 });
+    expect(run(0xeeb2, 0x0a60, [0, 0x7c01])).toEqual({ s0: 0x7fc02000, fpscr: 0x01 });
+  });
+
+  it('vrintx signals inexact, vmaxnm prefers a number over a quiet NaN, vcmpe signals on NaN', () => {
+    expect(run(0xeeb7, 0x0a60, [0, 0x3fc00000])).toEqual({ s0: 0x40000000, fpscr: 0x10 });
+    expect(run(0xfe80, 0x0ac1, [0, 0x7fc00000, 0x40000000]).s0).toBe(0x40000000);
+    expect(run(0xeeb4, 0x0ae0, [0x7fc00000, 0x3f800000]).fpscr).toBe(0x30000001);
+  });
+
+  it('vstmdb and vldmdb use the decrement-before form', () => {
+    const { chip, core } = setup();
+    core.regs.r[1] = SRAM + 0x100;
+    [1, 2, 3, 4].forEach((v, i) => (core.regs.s[i] = v));
+    put32(chip, SRAM, 0xed21, 0x0a04); // vstmdb r1!, {s0-s3}
+    core.PC = SRAM;
+    core.executeInstruction();
+    expect(core.regs.r[1]).toBe(SRAM + 0xf0);
+    expect(chip.readUint32(SRAM + 0xf0)).toBe(1);
+    expect(chip.readUint32(SRAM + 0xfc)).toBe(4);
   });
 });

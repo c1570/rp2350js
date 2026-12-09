@@ -100,6 +100,10 @@ GLITCH_DETECTOR_BASE
 Hazard3: User mode privilege checks (CSR access, mret, wfi)
 Xh3pmpm (Physical Memory Protection PMP)
 full lr.w/sc.w reservation semantics would need (expensive) tracking of all SRAM (DMA etc.) writes
+
+Cortex-M33: TT/TTT/TTA/TTAT SAU and IDAU region fields (bootrom regions), MPU attributes
+Cortex-M33: global exclusive monitor and address matching for STREX
+Cortex-M33: BXNS, BLXNS, SG
 ```
 
 Notes

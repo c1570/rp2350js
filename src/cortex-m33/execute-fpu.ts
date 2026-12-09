@@ -7,6 +7,7 @@
 
 import { CortexM33Core } from './core';
 import * as fpu from './fpu-helpers';
+import { FpResult } from './fpu-helpers';
 import { Float32, Float64, Uint32 } from '../utils/types';
 
 function getSd(hw0: number, hw1: number): number {
@@ -44,6 +45,56 @@ function resultBits(f: Float32): number {
   return isNaN(f) ? fpu.DEFAULT_NAN_BITS : floatToBits(f);
 }
 
+/** VLDM/VSTM increment-after (P=0, U=1) and decrement-before (P=1, U=0, W=1) forms. */
+function vldmForm(hw0: number): boolean {
+  const p = (hw0 >>> 8) & 1;
+  const u = (hw0 >>> 7) & 1;
+  const w = (hw0 >>> 5) & 1;
+  return (p === 0 && u === 1) || (p === 1 && u === 0 && w === 1);
+}
+
+/** A denormal register value reads as a signed zero under FZ. */
+function flushedBits(bits: Uint32, fpscr: number): Uint32 {
+  if ((fpscr & fpu.FPSCR_FZ) !== 0 && (bits & 0x7f800000) === 0) return (bits & 0x80000000) >>> 0;
+  return bits;
+}
+
+function isNaNBits(bits: number): boolean {
+  return (bits & 0x7fffffff) >>> 0 > 0x7f800000;
+}
+
+/** One binary op (0 add, 1 sub, 2 mul, 3 div) on register bits, NaN rules included. */
+function binaryBits(
+  out: FpResult,
+  op: number,
+  aBits: Uint32,
+  bBits: Uint32,
+  fpscr: number
+): Uint32 {
+  const nan = fpu.processNaNs(fpscr, aBits, bBits, 0);
+  if (nan !== 0) {
+    out.fpscr = fpu.signallingNaNFlags(fpscr, aBits, bBits, 0);
+    return nan;
+  }
+  const a: Float32 = bitsToFloat(aBits);
+  const b: Float32 = bitsToFloat(bBits);
+  if (op === 0) fpu.f32add(fpscr, a, b, out);
+  else if (op === 1) fpu.f32sub(fpscr, a, b, out);
+  else if (op === 2) fpu.f32mul(fpscr, a, b, out);
+  else fpu.f32div(fpscr, a, b, out);
+  return resultBits(out.value);
+}
+
+/** Integer (or scaled integer) to binary32 bits under FPSCR.RMode. */
+function intToFloatBits(value: Float64, fpscr: number, out: FpResult): Uint32 {
+  if (value === 0) {
+    out.fpscr = fpscr;
+    return 0;
+  }
+  fpu.fpRound(value, 0, fpscr, out);
+  return floatToBits(out.value);
+}
+
 export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): number {
   const regs = core.regs;
   let fpscr = regs.fpscr;
@@ -56,52 +107,40 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
     return -1; // caller dispatches UsageFault via pendingFault
   }
 
-  // Three-register data processing: hw0[7:4] = opc1 (VADD/VSUB opc1=0x3 with
-  // hw1[6] distinguishing add/sub, VMUL opc1=0x2, VDIV opc1=0x8). Bit1 of
-  // this nibble is hw0 bit6, the D bit from Sd's encoding (see getSd), not
-  // part of the opcode — mask it out, or an odd Sd flips VDIV's opc1
-  // (0b1000) to 0b1100 and the dispatch below is missed entirely.
+  // Data processing, three registers. opc1 = hw0[7:4] without the D bit: 0 VMLA/VMLS,
+  // 1 VNMLA/VNMLS, 2 VMUL/VNMUL, 3 VADD/VSUB, 8 VDIV (hw1[6] selects the second form). hw1[4]
+  // = 1 marks the register-transfer encodings that share these hw0 values.
   const opc1 = (hw0 >>> 4) & 0xb;
-
-  // Three-register arithmetic: only for data-processing prefix (hw0[15:8]=0xee).
-  if ((hw0 & 0xff00) === 0xee00 && (opc1 === 0x3 || opc1 === 0x2 || opc1 === 0x8)) {
+  const out = core.fpResultScratch;
+  if (
+    (hw0 & 0xff00) === 0xee00 &&
+    (hw1 & 0x10) === 0 &&
+    (opc1 === 0x0 || opc1 === 0x1 || opc1 === 0x2 || opc1 === 0x3 || opc1 === 0x8)
+  ) {
     const sd = getSd(hw0, hw1);
     const sn = getSn(hw0, hw1);
     const sm = getSm(hw0, hw1);
-    const nan = fpu.processNaNs(fpscr, regs.s[sn], regs.s[sm], 0);
-    if (nan !== 0) {
-      // VNMUL negates its result, NaNs included
-      const negate = opc1 === 0x2 && (hw1 & 0x40) !== 0;
-      regs.s[sd] = negate ? (nan ^ 0x80000000) >>> 0 : nan;
-      regs.fpscr = fpu.signallingNaNFlags(fpscr, regs.s[sn], regs.s[sm], 0);
-      return 1;
-    }
-    const a = bitsToFloat(regs.s[sn]);
-    const b = bitsToFloat(regs.s[sm]);
-    let result: Float32;
+    const second = (hw1 & 0x40) !== 0;
+    let bits: Uint32 = 0;
     if (opc1 === 0x3) {
-      // VADD (hw1[6]=0) or VSUB (hw1[6]=1).
-      const sub = (hw1 & 0x40) !== 0;
-      if (sub) fpu.f32sub(fpscr, a, b, core.fpResultScratch);
-      else fpu.f32add(fpscr, a, b, core.fpResultScratch);
-      result = core.fpResultScratch.value;
-      fpscr = core.fpResultScratch.fpscr;
+      bits = binaryBits(out, second ? 1 : 0, regs.s[sn], regs.s[sm], fpscr);
     } else if (opc1 === 0x2) {
-      // VMUL (hw1[6]=0) or VNMUL (hw1[6]=1). The negate is a pure sign flip
-      // applied after the multiply (no exception-flag change), per FPNeg §A2.2.6.
-      const negate = (hw1 & 0x40) !== 0;
-      fpu.f32mul(fpscr, a, b, core.fpResultScratch);
-      result = core.fpResultScratch.value;
-      fpscr = core.fpResultScratch.fpscr;
-      if (negate) result = -result;
+      bits = binaryBits(out, 2, regs.s[sn], regs.s[sm], fpscr);
+      // VNMUL negates its result, NaNs included
+      if (second) bits = (bits ^ 0x80000000) >>> 0;
+    } else if (opc1 === 0x8) {
+      bits = binaryBits(out, 3, regs.s[sn], regs.s[sm], fpscr);
     } else {
-      // VDIV.
-      fpu.f32div(fpscr, a, b, core.fpResultScratch);
-      result = core.fpResultScratch.value;
-      fpscr = core.fpResultScratch.fpscr;
+      // VMLA/VMLS/VNMLA/VNMLS: a multiply rounded on its own, then an add.
+      //   VMLA: Sd + P   VMLS: Sd - P   VNMLA: -Sd - P   VNMLS: -Sd + P
+      let product: Uint32 = binaryBits(out, 2, regs.s[sn], regs.s[sm], fpscr);
+      fpscr = out.fpscr;
+      if (second) product = (product ^ 0x80000000) >>> 0;
+      const addend: Uint32 = opc1 === 0x1 ? (regs.s[sd] ^ 0x80000000) >>> 0 : regs.s[sd];
+      bits = binaryBits(out, 0, addend, product, fpscr);
     }
-    regs.s[sd] = resultBits(result);
-    regs.fpscr = fpscr;
+    regs.s[sd] = bits;
+    regs.fpscr = out.fpscr;
     return 1;
   }
 
@@ -145,27 +184,22 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
       bitsToFloat(regs.s[sm]),
       negateAddend,
       negateProduct,
-      core.fpResultScratch
+      out
     );
-    regs.s[sd] = resultBits(core.fpResultScratch.value);
-    regs.fpscr = core.fpResultScratch.fpscr;
+    regs.s[sd] = resultBits(out.value);
+    regs.fpscr = out.fpscr;
     return 1;
   }
 
-  // hw0[7:4] = 0xb: VMOV imm (hw1[6]=0) or unary/misc (hw1[6]=1), only for
-  // the data-processing prefix (hw0[15:8]=0xee). The group check masks OUT
-  // bit6 (the D bit from Sd's encoding, see getSd) rather than comparing the
-  // whole nibble — comparing the raw nibble only matches 0xb when Sd is even
-  // (D=0) and misses every odd-Sd unary op (VABS/VNEG/VSQRT/VMOV/VCMP). The
-  // broadened bit7/5/4 mask is also satisfied by VMRS/VMOV-Rt<->Sn
-  // (register-transfer, e.g. VMRS hw0=0xeef1), so this additionally requires
-  // hw1[4]=0, the data-processing/register-transfer discriminator.
-  if ((hw0 & 0xff00) === 0xee00 && (hw0 & 0xb0) === 0xb0 && (hw1 & 0x10) === 0) {
-    const op2Lo = (hw1 >>> 6) & 1;
+  // VMOV imm and the unary/conversion group: hw0 = 0xeeb0..0xeebf, hw1[4]=0.
+  if ((hw0 & 0xffb0) === 0xeeb0 && (hw1 & 0x10) === 0) {
     const sd = getSd(hw0, hw1);
     const sm = getSm(hw0, hw1);
+    const opc3 = hw0 & 0xf;
+    const nBit = (hw1 >>> 7) & 1;
+    const rmode = (fpscr >>> 22) & 3;
 
-    if (op2Lo === 0) {
+    if ((hw1 & 0x40) === 0) {
       // VMOV.F32 Sd, #imm. imm8 = (hw0[3:0] << 4) | hw1[3:0].
       const imm8 = ((hw0 & 0xf) << 4) | (hw1 & 0xf);
       const sign = (imm8 >>> 7) & 1;
@@ -173,112 +207,171 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
       const notB = b ^ 1;
       const repB = b ? 0x1f : 0;
       const payload = imm8 & 0x3f;
-      const bits = ((sign << 31) | (notB << 30) | (repB << 25) | (payload << 19)) >>> 0;
-      regs.s[sd] = bits;
+      regs.s[sd] = ((sign << 31) | (notB << 30) | (repB << 25) | (payload << 19)) >>> 0;
       return 1;
     }
-
-    // Unary/misc: opcode = (hw0[3:0], hw1[7]).
-    const opc3 = hw0 & 0xf;
-    const nBit = (hw1 >>> 7) & 1;
-    if (opc3 === 0 && nBit === 1) {
+    if (opc3 === 0 && nBit === 0) {
+      regs.s[sd] = regs.s[sm];
+    } else if (opc3 === 0) {
       // VABS and VNEG only touch the sign bit, NaN payloads included.
       regs.s[sd] = regs.s[sm] & 0x7fffffff;
-    } else if (opc3 === 1 && nBit === 1) {
+    } else if (opc3 === 1 && nBit === 0) {
+      regs.s[sd] = (regs.s[sm] ^ 0x80000000) >>> 0;
+    } else if (opc3 === 1) {
       const nan = fpu.processNaNs(fpscr, regs.s[sm], 0, 0);
       if (nan !== 0) {
         fpscr = fpu.signallingNaNFlags(fpscr, regs.s[sm], 0, 0);
         regs.s[sd] = nan;
       } else {
-        fpu.f32sqrt(fpscr, bitsToFloat(regs.s[sm]), core.fpResultScratch);
-        fpscr = core.fpResultScratch.fpscr;
-        regs.s[sd] = resultBits(core.fpResultScratch.value);
+        fpu.f32sqrt(fpscr, bitsToFloat(regs.s[sm]), out);
+        fpscr = out.fpscr;
+        regs.s[sd] = resultBits(out.value);
       }
-    } else if (opc3 === 1 && nBit === 0) {
-      regs.s[sd] = (regs.s[sm] ^ 0x80000000) >>> 0;
+    } else if (opc3 === 2) {
+      // VCVTB/VCVTT.F32.F16: the half in the bottom (B) or top (T) of Sm
+      const half = nBit ? regs.s[sm] >>> 16 : regs.s[sm] & 0xffff;
+      regs.s[sd] = fpu.f16toF32Bits(half, fpscr, out);
+      fpscr = out.fpscr;
+    } else if (opc3 === 3) {
+      // VCVTB/VCVTT.F16.F32: the other half of Sd is kept
+      const half = fpu.f32toF16Bits(regs.s[sm], fpscr, out);
+      fpscr = out.fpscr;
+      regs.s[sd] = nBit
+        ? ((regs.s[sd] & 0xffff) | (half << 16)) >>> 0
+        : ((regs.s[sd] & 0xffff0000) | half) >>> 0;
     } else if (opc3 === 4 || opc3 === 5) {
-      // VCMP.F32 Sd, Sm (opc3=4) or VCMP.F32 Sd, #0.0 (opc3=5, Sm field
-      // unused/must be 0). hw1[7] additionally distinguishes VCMP from the
-      // signaling-NaN VCMPE form in both cases; not modeled — same
-      // simplification the existing register-register VCMP already made
-      // (f32cmp treats every NaN as invalid regardless of E).
-      const operand2: Float32 = opc3 === 5 ? 0 : bitsToFloat(regs.s[sm]);
-      fpscr = fpu.f32cmp(fpscr, bitsToFloat(regs.s[sd]), operand2);
-    } else if (opc3 === 0 && nBit === 0) {
-      regs.s[sd] = regs.s[sm];
-    } else if (opc3 === 0x8) {
-      // VCVT.F32.{U32,S32} Sd, Sm — int-to-float; Sm holds the integer's bits.
-      // hw1[7]: 1 = signed (S32), 0 = unsigned (U32).
-      // Rounds to nearest like every other FPU op here; FPSCR.RMode isn't modelled.
-      const signed = (hw1 >>> 7) & 1;
-      const bits: Uint32 = regs.s[sm];
-      // A binary64 intermediate holds any 32-bit integer exactly, in C as well.
-      let exact: Float64 = bits;
-      if (signed && exact >= 0x80000000) exact -= 0x100000000;
-      const rounded: Float32 = Math.fround(exact);
-      regs.s[sd] = floatToBits(rounded);
-      if (rounded !== exact) fpscr |= fpu.FPSCR_IXC;
-    } else if ((opc3 === 0xa || opc3 === 0xb) && coproc === 10) {
-      // VCVT.F32.{S16,U16,S32,U32} Sdm, Sdm, #fbits (Armv8-M C2.4.324).
-      // hw0[0] is U (0 signed, 1 unsigned); hw1[7] is sx (0 16-bit,
-      // 1 32-bit). The source and destination share Sdm; imm4:i encodes
-      // the integer width minus fbits, not a second source register.
-      const unsigned = opc3 === 0xb;
-      const width = nBit ? 32 : 16;
-      const esc = 2 * (hw1 & 0xf) + ((hw1 >>> 5) & 1);
-      const fbits = width - esc;
-      if (fbits < 0) return -1;
-      const bits: Uint32 = regs.s[sd];
-      // Use explicit binary64 intermediates so the TypeScript-to-C build
-      // preserves unsigned 32-bit values and fractional scaling as well.
-      let intVal: Float64 = width === 32 ? bits : bits & 0xffff;
-      if (!unsigned) {
-        if (width === 32 && intVal >= 0x80000000) intVal -= 0x100000000;
-        else if (width === 16 && intVal >= 0x8000) intVal -= 0x10000;
-      }
-      // The conversion always rounds to nearest, independently of FPSCR.RMode.
-      const exact: Float64 = intVal / Math.pow(2, fbits);
-      const rounded: Float32 = Math.fround(exact);
-      regs.s[sd] = floatToBits(rounded);
-      if (rounded !== exact) fpscr |= fpu.FPSCR_IXC;
-    } else if (opc3 === 0xc || opc3 === 0xd) {
-      // VCVT.{U32,S32}.F32 Sd, Sm — float-to-int, round-toward-zero form
-      // (hw1[7]=1; the FPSCR-rounding-mode "VCVTR" form is hw1[7]=0 and isn't
-      // implemented — real toolchains emit round-toward-zero for C-style
-      // int-truncation semantics, which is what MicroPython/CPython need).
-      // opc3 bit0: 0=unsigned dest (U32, 0xc), 1=signed dest (S32, 0xd).
-      // Per ARM FPToFixed: NaN converts to 0 (+IOC); out-of-range saturates
-      // to the destination type's min/max (+IOC).
-      const signed = opc3 === 0xd;
-      const src: Float64 = bitsToFloat(regs.s[sm]);
-      let result: Uint32 = 0;
-      if (Number.isNaN(src)) {
-        fpscr |= fpu.FPSCR_IOC;
+      // VCMP/VCMPE Sd, Sm (opc3=4) or Sd, #0.0 (opc3=5); hw1[7] is the E (signalling) bit.
+      const bBits: Uint32 = opc3 === 5 ? 0 : regs.s[sm];
+      fpu.f32cmp(
+        fpscr,
+        bitsToFloat(regs.s[sd]),
+        bitsToFloat(bBits),
+        regs.s[sd],
+        bBits,
+        nBit === 1,
+        out
+      );
+      fpscr = out.fpscr;
+    } else if (opc3 === 6 || opc3 === 7) {
+      // VRINTR (hw1[7]=0) / VRINTZ (1) / VRINTX (opc3=7)
+      const nan = fpu.processNaNs(fpscr, regs.s[sm], 0, 0);
+      if (nan !== 0) {
+        fpscr = fpu.signallingNaNFlags(fpscr, regs.s[sm], 0, 0);
+        regs.s[sd] = nan;
       } else {
-        // Saturate in binary64 so the C build compares against the real limits:
-        // an int32 temporary turns the unsigned maximum into -1 and makes the
-        // cast of an out-of-range float undefined.
-        const truncated: Float64 = Math.trunc(src);
-        const min: Float64 = signed ? -0x80000000 : 0;
-        const max: Float64 = signed ? 0x7fffffff : 0xffffffff;
-        let clamped: Float64 = truncated;
-        if (truncated < min) {
-          clamped = min;
-          fpscr |= fpu.FPSCR_IOC;
-        } else if (truncated > max) {
-          clamped = max;
-          fpscr |= fpu.FPSCR_IOC;
-        }
-        // Map negative results to their two's-complement value in [0, 2^32), so the
-        // final cast to uint32 is defined in C as well.
-        if (clamped < 0) clamped += 0x100000000;
-        result = clamped >>> 0;
+        const mode = opc3 === 6 && nBit === 1 ? 3 : rmode;
+        fpu.f32roundInt(fpscr, bitsToFloat(regs.s[sm]), mode, opc3 === 7, out);
+        fpscr = out.fpscr;
+        regs.s[sd] = resultBits(out.value);
       }
-      regs.s[sd] = result;
+    } else if (opc3 === 0x8) {
+      // VCVT.F32.{U32,S32} Sd, Sm; hw1[7]: 1 = signed. Rounds under FPSCR.RMode.
+      let value: Float64 = regs.s[sm] >>> 0;
+      if (nBit === 1 && value >= 2147483648) value -= 4294967296;
+      regs.s[sd] = intToFloatBits(value, fpscr, out);
+      fpscr = out.fpscr;
+    } else if (opc3 === 0xa || opc3 === 0xb) {
+      // VCVT.F32.{S16,U16,S32,U32} Sdm, Sdm, #fbits (opc3=0xa signed, 0xb unsigned);
+      // hw1[7] picks the 32-bit integer; imm4:i encodes the width minus fbits.
+      const width = nBit ? 32 : 16;
+      const fbits = width - (2 * (hw1 & 0xf) + ((hw1 >>> 5) & 1));
+      if (fbits < 0) return -1;
+      let value: Float64 = width === 32 ? regs.s[sd] >>> 0 : regs.s[sd] & 0xffff;
+      if (opc3 === 0xa) {
+        if (width === 32 && value >= 2147483648) value -= 4294967296;
+        else if (width === 16 && value >= 32768) value -= 65536;
+      }
+      // Fixed-point conversions always round to nearest
+      regs.s[sd] = intToFloatBits(value / Math.pow(2, fbits), fpscr & ~0x00c00000, out);
+      fpscr = out.fpscr | (fpscr & 0x00c00000);
+    } else if (opc3 === 0xc || opc3 === 0xd) {
+      // VCVT/VCVTR.{U32,S32}.F32: hw1[7]=1 rounds toward zero, 0 uses FPSCR.RMode.
+      regs.s[sd] = fpu.f32toFixed(
+        fpscr,
+        bitsToFloat(regs.s[sm]),
+        32,
+        opc3 === 0xd,
+        0,
+        nBit === 1 ? 3 : rmode,
+        out
+      );
+      fpscr = out.fpscr;
+    } else if (opc3 === 0xe || opc3 === 0xf) {
+      // VCVT.{S16,U16,S32,U32}.F32 Sdm, Sdm, #fbits (opc3=0xe signed, 0xf unsigned)
+      const width = nBit ? 32 : 16;
+      const fbits = width - (2 * (hw1 & 0xf) + ((hw1 >>> 5) & 1));
+      if (fbits < 0) return -1;
+      regs.s[sd] = fpu.f32toFixed(
+        fpscr,
+        bitsToFloat(regs.s[sd]),
+        width,
+        opc3 === 0xe,
+        fbits,
+        3,
+        out
+      );
+      fpscr = out.fpscr;
     } else {
       return -1;
     }
     regs.fpscr = fpscr;
+    return 1;
+  }
+
+  // VRINTA/N/P/M and VCVTA/N/P/M (hw0 = 0xfeb8..0xfebf): rounding mode A, N, P, M by hw0[1:0].
+  if ((hw0 & 0xffb8) === 0xfeb8 && (hw1 & 0x10) === 0) {
+    const sd = getSd(hw0, hw1);
+    const sm = getSm(hw0, hw1);
+    const mode = (hw0 & 3) === 0 ? 4 : (hw0 & 3) === 1 ? 0 : (hw0 & 3) === 2 ? 1 : 2;
+    if ((hw0 & 4) === 0) {
+      const nan = fpu.processNaNs(fpscr, regs.s[sm], 0, 0);
+      if (nan !== 0) {
+        regs.fpscr = fpu.signallingNaNFlags(fpscr, regs.s[sm], 0, 0);
+        regs.s[sd] = nan;
+      } else {
+        fpu.f32roundInt(fpscr, bitsToFloat(regs.s[sm]), mode, false, out);
+        regs.fpscr = out.fpscr;
+        regs.s[sd] = resultBits(out.value);
+      }
+    } else {
+      regs.s[sd] = fpu.f32toFixed(
+        fpscr,
+        bitsToFloat(regs.s[sm]),
+        32,
+        (hw1 & 0x80) !== 0,
+        0,
+        mode,
+        out
+      );
+      regs.fpscr = out.fpscr;
+    }
+    return 1;
+  }
+
+  // VMAXNM/VMINNM (hw0 = 0xfe80 | D<<6, hw1[6] selects min)
+  if ((hw0 & 0xffb0) === 0xfe80 && (hw1 & 0x10) === 0) {
+    const sd = getSd(hw0, hw1);
+    const aRaw: Uint32 = regs.s[getSn(hw0, hw1)];
+    const bRaw: Uint32 = regs.s[getSm(hw0, hw1)];
+    const aBits: Uint32 = flushedBits(aRaw, fpscr);
+    const bBits: Uint32 = flushedBits(bRaw, fpscr);
+    const nan = fpu.processNaNs(fpscr, aBits, bBits, 0);
+    if (nan !== 0 && isNaNBits(aBits) && isNaNBits(bBits)) {
+      regs.fpscr = fpu.signallingNaNFlags(fpscr, aRaw, bRaw, 0);
+      regs.s[sd] = nan;
+    } else {
+      // a quiet NaN against a number gives the number; a signalling NaN is quieted
+      regs.fpscr = fpu.signallingNaNFlags(fpscr, aRaw, bRaw, 0);
+      if (nan !== 0 && fpu.signallingNaN(aBits, bBits)) regs.s[sd] = nan;
+      else
+        regs.s[sd] = fpu.f32maxMinNum(
+          bitsToFloat(aBits),
+          bitsToFloat(bBits),
+          aBits,
+          bBits,
+          (hw1 & 0x40) === 0
+        );
+    }
     return 1;
   }
 
@@ -344,7 +437,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
           regs.r[rt] = fpscr;
         }
       } else {
-        regs.fpscr = regs.r[rt];
+        regs.fpscr = regs.r[rt] & 0xf7c0009f; // writable bits: NZCV, AHP, DN, FZ, RMode, cumulative flags
       }
       return 2;
     }
@@ -394,11 +487,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
   // Fields: U=hw0[7], D=hw0[6], W=hw0[5], L=hw0[4], Rn=hw0[3:0];
   // hw1: Vd[15:12], coproc[11:8], imm8[7:0].
   // Verified against `arm-none-eabi-as`.
-  if (
-    ((hw0 & 0xff00) === 0xec00 || (hw0 & 0xff00) === 0xed00) &&
-    coproc === 10 &&
-    ((hw0 >>> 5) & 0x7) >= 0b100
-  ) {
+  if (((hw0 & 0xff00) === 0xec00 || (hw0 & 0xff00) === 0xed00) && coproc === 10 && vldmForm(hw0)) {
     const u = (hw0 >>> 7) & 1;
     const w = (hw0 >>> 5) & 1;
     const isLoad = (hw0 >>> 4) & 1;
@@ -451,7 +540,7 @@ export function fpuExecute(core: CortexM33Core, hw0: number, hw1: number): numbe
   // conditions are encodable (hw0[5:4]): EQ, VS, GE, GT — evaluated against
   // the *APSR* condition flags (regs.N/Z/C/V, same ones a normal conditional
   // branch reads), not FPSCR's comparison flags.
-  if ((hw0 & 0xff00) === 0xfe00) {
+  if ((hw0 & 0xff80) === 0xfe00) {
     const cc = (hw0 >>> 4) & 0x3;
     const sd = getSd(hw0, hw1);
     const sn = getSn(hw0, hw1);

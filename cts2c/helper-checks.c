@@ -152,6 +152,30 @@ static uint32_t m33_vcvt_to_int(RP2350* mcu, CortexM33Core* core, bool isSigned,
   return core->regs->s[0];
 }
 
+// Executes one FPU instruction with s0..s2 and FPSCR preset; the result is compared with
+// the values the TypeScript core produces (both checked against an RP2350A sweep).
+static void m33_fp(const char* name, uint16_t w1, uint16_t w2, uint32_t s0, uint32_t s1, uint32_t s2,
+                   uint32_t fpscr, uint32_t wantS0, uint32_t wantFpscr) {
+  RP2350Options options = {.coreArch = "arm", .loadFirmware = NULL};
+  RP2350* mcu = RP2350_new(&options);
+  CortexM33Core* core = RP2350_armCore0_get(mcu);
+  const uint32_t base = 0x20040000;
+  CortexM33Core_ppb(core)->cpacr |= 0xf << 20;
+  core->regs->s[0] = s0;
+  core->regs->s[1] = s1;
+  core->regs->s[2] = s2;
+  core->regs->fpscr = (int32_t)fpscr;
+  RP2350_writeUint16(mcu, base, w1);
+  RP2350_writeUint16(mcu, base + 2, w2);
+  core->regs->r[15] = base;
+  CortexM33Core_executeInstruction(core);
+  char label[96];
+  snprintf(label, sizeof(label), "m33 fp %s s0", name);
+  checkU32(label, core->regs->s[0], wantS0);
+  snprintf(label, sizeof(label), "m33 fp %s fpscr", name);
+  checkU32(label, (uint32_t)core->regs->fpscr, wantFpscr);
+}
+
 static uint32_t m0_exec(RP2040* mcu, CortexM0Core* core, uint16_t insn, uint32_t a, uint32_t b) {
   const uint32_t base = 0x20040000;
   core->registers[1] = a;
@@ -1105,6 +1129,39 @@ int main(void) {
     checkU32("m33 sdiv 5/0", m33_exec(mcu, core, SDIV_W1, DIV_W2, 5, 0, NULL), 0); // untrapped: 0
     checkU32("m33 udiv 0xffffffff/0x10", m33_exec(mcu, core, UDIV_W1, DIV_W2, 0xffffffff, 0x10, NULL), 0x0fffffffu);
     checkU32("m33 udiv 5/0", m33_exec(mcu, core, UDIV_W1, DIV_W2, 5, 0, NULL), 0); // untrapped: 0
+  }
+
+  // ─── Cortex-M33 FPU rounding modes, flags and conversions ──────────────
+  {
+    m33_fp("vadd 1+2^-24 inexact RN", 0xee30, 0xa81, 0x0u, 0x3f800000u, 0x33800000u, 0x0u, 0x3f800000u, 0x10u);
+    m33_fp("vadd FLT_MAX+ulp RZ", 0xee30, 0xa81, 0x0u, 0x7f7fffffu, 0x73800000u, 0xc00000u, 0x7f7fffffu, 0xc00014u);
+    m33_fp("vadd FLT_MAX+ulp RP", 0xee30, 0xa81, 0x0u, 0x7f7fffffu, 0x73800000u, 0x400000u, 0x7f800000u, 0x400014u);
+    m33_fp("vmul denormal result FZ", 0xee20, 0xa81, 0x0u, 0x800000u, 0x3f000000u, 0x1000000u, 0x0u, 0x1000008u);
+    m33_fp("vmul tiny inexact", 0xee20, 0xa81, 0x0u, 0x800001u, 0x3f000000u, 0x0u, 0x400000u, 0x18u);
+    m33_fp("vdiv 1/3 RM", 0xee80, 0xa81, 0x0u, 0x3f800000u, 0x40400000u, 0x800000u, 0x3eaaaaaau, 0x800010u);
+    m33_fp("vdiv 1/0", 0xee80, 0xa81, 0x0u, 0x3f800000u, 0x0u, 0x0u, 0x7f800000u, 0x2u);
+    m33_fp("vsqrt 2", 0xeeb1, 0xae0, 0x0u, 0x40000000u, 0x0u, 0x0u, 0x3fb504f3u, 0x10u);
+    m33_fp("vfma", 0xeea0, 0xa81, 0x3f800001u, 0x3f800001u, 0xbf800002u, 0x0u, 0xb4800001u, 0x0u);
+    m33_fp("vmla", 0xee00, 0xa81, 0x3f800001u, 0x3f800001u, 0xbf800002u, 0x0u, 0xb4800000u, 0x10u);
+    m33_fp("vcvt.s32.f32 saturate", 0xeebd, 0xae0, 0x0u, 0x4f000000u, 0x0u, 0x0u, 0x7fffffffu, 0x1u);
+    m33_fp("vcvt.f32.s32 #4 RZ", 0xeeba, 0xace, 0x40490fdbu, 0x0u, 0x0u, 0xc00000u, 0x4c809220u, 0xc00010u);
+    m33_fp("vcvtb.f16.f32", 0xeeb3, 0xa60, 0x0u, 0x477ff000u, 0x0u, 0x0u, 0x7c00u, 0x14u);
+    m33_fp("vcvtb.f32.f16", 0xeeb2, 0xa60, 0x0u, 0x7c01u, 0x0u, 0x0u, 0x7fc02000u, 0x1u);
+    m33_fp("vrintx", 0xeeb7, 0xa60, 0x0u, 0x3fc00000u, 0x0u, 0x0u, 0x40000000u, 0x10u);
+    m33_fp("vcmpe NaN", 0xeeb4, 0xae0, 0x7fc00000u, 0x3f800000u, 0x0u, 0x0u, 0x7fc00000u, 0x30000001u);
+    m33_fp("vminnm NaN", 0xfe80, 0xac1, 0x0u, 0x7fc00000u, 0x40000000u, 0x0u, 0x40000000u, 0x0u);
+  }
+
+  // ─── Cortex-M33 DSP extension: packed add, saturating add and USAT ────
+  {
+    RP2350Options options = {.coreArch = "arm", .loadFirmware = NULL};
+    RP2350* mcu = RP2350_new(&options);
+    CortexM33Core* core = RP2350_armCore0_get(mcu);
+    checkU32("m33 uadd8", m33_exec(mcu, core, 0xfa81, 0xf542, 0xff010203, 0x01010101, NULL), 0x00020304u);
+    checkU32("m33 uadd8 GE", (uint32_t)M33Registers_GE_get(core->regs), 8);
+    checkU32("m33 qadd", m33_exec(mcu, core, 0xfa82, 0xf581, 0x7fffffff, 1, NULL), 0x7fffffffu);
+    checkBool("m33 qadd Q", M33Registers_Q_get(core->regs), true);
+    checkU32("m33 usat #8", m33_exec(mcu, core, 0xf381, 0x0508, 0x1ff, 0, NULL), 0xffu);
   }
 
   // ─── Cortex-M33 VCVT.{U32,S32}.F32 saturation ──────────────────────────

@@ -5,7 +5,7 @@
  */
 import { CortexM33Core } from './core';
 import { mul64 } from './execute-thumb32';
-import { Int53, Uint32 } from '../utils/types';
+import { Float64, Int53, Uint32 } from '../utils/types';
 
 function laneValue(x: number, lane: number, width: number, isUnsigned: boolean): number {
   if (width === 8) {
@@ -127,7 +127,9 @@ export function executeDualMultiply(core: CortexM33Core, hw0: number, hw1: numbe
   const yHi = swap ? (y << 16) >> 16 : y >> 16;
   const p1 = ((x << 16) >> 16) * yLo;
   const p2 = (x >> 16) * yHi;
-  let sum: Int53 = isSub ? p1 - p2 : p1 + p2;
+  // 64-bit accumulation: p1 +/- p2 can pass the int32 range, which a 32-bit C int would wrap
+  let sum: Int53 = p1;
+  sum += isSub ? -p2 : p2;
   if (ra !== 15) sum += regs.r[ra] | 0;
   regs.r[(hw1 >>> 8) & 0xf] = sum >>> 0;
   // SMUSD never sets Q; the others flag a result outside the signed 32-bit range.
@@ -157,7 +159,9 @@ export function executeDualMultiplyLong(core: CortexM33Core, hw0: number, hw1: n
   const yHi = swap ? (y << 16) >> 16 : y >> 16;
   const p1 = ((x << 16) >> 16) * yLo;
   const p2 = (x >> 16) * yHi;
-  addSigned64(core, (hw1 >>> 12) & 0xf, (hw1 >>> 8) & 0xf, isSub ? p1 - p2 : p1 + p2);
+  let sum: Int53 = p1;
+  sum += isSub ? -p2 : p2;
+  addSigned64(core, (hw1 >>> 12) & 0xf, (hw1 >>> 8) & 0xf, sum);
   return 1;
 }
 
@@ -196,7 +200,10 @@ export function executeWordHalfMultiply(core: CortexM33Core, hw0: number, hw1: n
   const ra = (hw1 >>> 12) & 0xf;
   const y = regs.r[hw1 & 0xf];
   const half = (hw1 & 0x10) !== 0 ? y >> 16 : (y << 16) >> 16;
-  let result: Int53 = Math.floor(((regs.r[hw0 & 0xf] | 0) * half) / 65536);
+  // The product needs up to 47 bits: multiply in double, divide as a floor
+  let product: Float64 = regs.r[hw0 & 0xf] | 0;
+  product *= half;
+  let result: Int53 = Math.floor(product / 65536);
   if (ra !== 15) {
     result += regs.r[ra] | 0;
     if (result > 0x7fffffff || result < -0x80000000) regs.setQ();

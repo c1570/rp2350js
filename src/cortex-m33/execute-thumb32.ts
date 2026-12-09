@@ -20,6 +20,7 @@ import { conditionPassed } from './conditions';
 import { fpuExecute } from './execute-fpu';
 import { coprocessorExecute } from './coprocessor';
 import { handleHint, WFI_CYCLES } from './execute-thumb16';
+import { Int53 } from '../utils/types';
 import {
   executeDualMultiply,
   executeDualMultiplyLong,
@@ -1351,8 +1352,9 @@ function dispatchMultiply(core: CortexM33Core, hw0: number, hw1: number): number
     if (ra === 0xf) {
       regs.r[rd] = product >>> 0;
     } else {
-      const acc = regs.r[ra] | 0;
-      const sum = acc + product;
+      // 64-bit sum: acc + product can pass the int32 range, which a 32-bit C int would wrap
+      let sum: Int53 = regs.r[ra] | 0;
+      sum += product;
       regs.r[rd] = sum >>> 0;
       if (sum > 0x7fffffff || sum < -0x80000000) {
         regs.setQ();
