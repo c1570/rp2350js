@@ -59,6 +59,7 @@ DCP (double coprocessor, register level)
 External interrupts *
 updated IRQ constants
 Xh3irq (MEIEA, MEIPA, MEIFA, MEIPRA, MEINEXT, MEICONTEXT)
+SIO doorbells (secure and non-secure banks, SIO_IRQ_BELL and SIO_IRQ_BELL_NS)
 Xh3power (h3.block and h3.unblock)
 Xh3bextm (h3.bextmi and h3.bextm)
 all Hazard3 opcodes (including RV32C, RV32Zcb, etc.; simplified reservation for lr.w/sc.w)
@@ -81,8 +82,7 @@ DMA: contention that depends on the SRAM banks used
 TIMER: registers LOCK and SOURCE
 Correct timers when changing sys_clk/PLL
 QMI address translation
-SIO: secure vs. insecure, SIO_NONSEC_BASE
-Doorbells
+SIO: secure vs. insecure, SIO_NONSEC_BASE (only the doorbell registers are modelled in the non-secure window)
 TMDS Encoder
 XIP_MAINTENANCE_BASE (cache maintenance writes are handled)
 XIP_AUX_BASE

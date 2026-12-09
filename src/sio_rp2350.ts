@@ -4,6 +4,7 @@ import { RPSIOCore } from './sio-core';
 import { FIFO } from './utils/fifo';
 import { Float64, Uint32 } from './utils/types';
 import { SaveStateStream } from './utils/save-state';
+import { IRQ2350 } from './irq_rp2350';
 
 const CPUID = 0x000;
 
@@ -49,6 +50,19 @@ const GPIO_HI_OE_XOR = 0x04c; // GPIO32..47, QSPI, USB output enable XOR
 
 const GPIO_MASK = 0x3fffffff;
 
+// Doorbells: eight flags per core and security bank. A core posts to the other core
+// through OUT_SET/OUT_CLR (reads return the flags currently posted to the other core),
+// and sees and acknowledges its own flags through IN_SET/IN_CLR. A core's secure bank
+// raises SIO_IRQ_BELL and its non-secure bank (SIO_NS, 0xd0020000) SIO_IRQ_BELL_NS
+// while any flag is set.
+const DOORBELL_OUT_SET = 0x180;
+const DOORBELL_OUT_CLR = 0x184;
+const DOORBELL_IN_SET = 0x188;
+const DOORBELL_IN_CLR = 0x18c;
+const DOORBELL_MASK = 0xff;
+const SIO_NS_OFFSET = 0x20000;
+const SIO_NS_END = 0x20200;
+
 //SPINLOCK
 const SPINLOCK_ST = 0x5c;
 const SPINLOCK0 = 0x100;
@@ -92,6 +106,8 @@ export class RP2350SIO {
   // The datasheet resets mtimecmph to 0xffffffff too; 0 keeps lo-only writes working and
   // the compare value (0xffffffff ticks, ~71 minutes) is just as unreachable in practice.
   private readonly mtimecmpHigh: [Uint32, Uint32] = [0, 0];
+  // Doorbell IN flags, indexed bank * 2 + core (bank 0 secure, 1 non-secure).
+  private readonly bellIn: [Uint32, Uint32, Uint32, Uint32] = [0, 0, 0, 0];
   // Fields rather than constructor locals so transferState() can save each FIFO
   // exactly once: both cores share them (one core's rx is the other's tx).
   private readonly rxFIFO = new FIFO(8);
@@ -122,6 +138,9 @@ export class RP2350SIO {
     this.sioCore[1].transferState(s);
     this.rxFIFO.transferState(s);
     this.txFIFO.transferState(s);
+    for (let i = 0; i < 4; i++) {
+      this.bellIn[i] = s.u32(this.bellIn[i]);
+    }
     this.mtimeBaseValue = s.f64(this.mtimeBaseValue);
     this.mtimeBaseNanos = s.f64(this.mtimeBaseNanos);
     this.mtimeEnabled = s.bool(this.mtimeEnabled);
@@ -185,7 +204,59 @@ export class RP2350SIO {
     }
   }
 
+  private updateDoorbellIrq(bank: number, cpuCore: number) {
+    const irq = bank === 0 ? IRQ2350.SIO_IRQ_BELL : IRQ2350.SIO_IRQ_BELL_NS;
+    this.rpchip.setInterruptCore(irq, this.bellIn[bank * 2 + cpuCore] !== 0, cpuCore);
+  }
+
+  /** Returns the doorbell register value, or -1 when offset is not a doorbell register. */
+  private readDoorbell(offset: number, cpuCore: number, bank: number): number {
+    switch (offset) {
+      case DOORBELL_OUT_SET:
+      case DOORBELL_OUT_CLR:
+        return this.bellIn[bank * 2 + (1 - cpuCore)];
+      case DOORBELL_IN_SET:
+      case DOORBELL_IN_CLR:
+        return this.bellIn[bank * 2 + cpuCore];
+    }
+    return -1;
+  }
+
+  private writeDoorbell(offset: number, value: number, cpuCore: number, bank: number): boolean {
+    const bits = value & DOORBELL_MASK;
+    let target = cpuCore;
+    switch (offset) {
+      case DOORBELL_OUT_SET:
+        target = 1 - cpuCore;
+        this.bellIn[bank * 2 + target] |= bits;
+        break;
+      case DOORBELL_OUT_CLR:
+        target = 1 - cpuCore;
+        this.bellIn[bank * 2 + target] &= ~bits;
+        break;
+      case DOORBELL_IN_SET:
+        this.bellIn[bank * 2 + target] |= bits;
+        break;
+      case DOORBELL_IN_CLR:
+        this.bellIn[bank * 2 + target] &= ~bits;
+        break;
+      default:
+        return false;
+    }
+    this.updateDoorbellIrq(bank, target);
+    return true;
+  }
+
   readUint32(offset: number, cpuCore: number): number {
+    if (offset >= SIO_NS_OFFSET && offset < SIO_NS_END) {
+      // Only the doorbells are modelled in the non-secure SIO window.
+      const nsValue = this.readDoorbell(offset - SIO_NS_OFFSET, cpuCore, 1);
+      return nsValue < 0 ? 0 : nsValue;
+    }
+    const bellValue = this.readDoorbell(offset, cpuCore, 0);
+    if (bellValue >= 0) {
+      return bellValue;
+    }
     if (offset >= SPINLOCK0 && offset <= SPINLOCK31) {
       const bitIndexMask = 1 << ((offset - SPINLOCK0) / 4);
       if (this.spinLock & bitIndexMask) {
@@ -253,6 +324,13 @@ export class RP2350SIO {
   }
 
   writeUint32(offset: number, value: number, cpuCore: number) {
+    if (offset >= SIO_NS_OFFSET && offset < SIO_NS_END) {
+      this.writeDoorbell(offset - SIO_NS_OFFSET, value, cpuCore, 1);
+      return;
+    }
+    if (this.writeDoorbell(offset, value, cpuCore, 0)) {
+      return;
+    }
     if (offset >= SPINLOCK0 && offset <= SPINLOCK31) {
       const bitIndexMask = ~(1 << ((offset - SPINLOCK0) / 4));
       this.spinLock &= bitIndexMask;
