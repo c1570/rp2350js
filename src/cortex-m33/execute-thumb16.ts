@@ -139,7 +139,7 @@ export function checkTraceMagicM33(core: CortexM33Core, opcodePC: number) {
 
 // Extra cycles of a wfi on an RP2350A (sleep entry and wake-up), also when an interrupt is
 // already pending.
-const WFI_CYCLES = 14;
+export const WFI_CYCLES = 14;
 
 export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: number): number {
   const regs = core.regs;
@@ -966,7 +966,7 @@ function bxWritePC(core: CortexM33Core, address: number) {
 }
 
 /** Handle NOP / YIELD / WFE / WFI / SEV hint encodings. */
-function handleHint(core: CortexM33Core, opcode: number) {
+export function handleHint(core: CortexM33Core, opcode: number) {
   switch (opcode & 0xff) {
     case 0x00: // NOP
       return;

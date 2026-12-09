@@ -109,6 +109,8 @@ export class CortexM33Core implements ICpuCore {
   // System exception pending flags.
   pendingSVCall = false;
   pendingFault: number = NO_PENDING_FAULT;
+  /** Local exclusive monitor: set by LDREX*, cleared by STREX*, CLREX and exception entry. */
+  exclusiveOpen = false;
 
   /** Current execution mode (Thread vs Handler). */
   currentMode: ExecutionModeM33 = ExecutionModeM33.Thread;
@@ -200,6 +202,7 @@ export class CortexM33Core implements ICpuCore {
     this.interruptsUpdated = false;
     this.pendingSVCall = false;
     this.pendingFault = NO_PENDING_FAULT;
+    this.exclusiveOpen = false;
     this.exceptionReturnCycles = 0;
     this.returnedFromException = false;
     this.loadDest = NO_LOAD_DEST;
@@ -251,6 +254,7 @@ export class CortexM33Core implements ICpuCore {
     this.currentInstrAddr = s.i32(this.currentInstrAddr);
     this.pendingSVCall = s.bool(this.pendingSVCall);
     this.pendingFault = s.i32(this.pendingFault);
+    this.exclusiveOpen = s.bool(this.exclusiveOpen);
     this.currentMode = s.i32(this.currentMode) as ExecutionModeM33;
     this.secure = s.bool(this.secure);
   }
@@ -393,6 +397,7 @@ export class CortexM33Core implements ICpuCore {
 
   /** Exception entry with FP stacking, stack-limit check, lockup detection. */
   exceptionEntry(excNum: number) {
+    this.exclusiveOpen = false;
     const regs = this.regs;
     const st = this.ppb();
 

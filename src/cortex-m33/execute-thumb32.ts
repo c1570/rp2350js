@@ -19,6 +19,21 @@ import { CortexM33Core, NO_DCP_REG, NO_PENDING_FAULT } from './core';
 import { conditionPassed } from './conditions';
 import { fpuExecute } from './execute-fpu';
 import { coprocessorExecute } from './coprocessor';
+import { handleHint, WFI_CYCLES } from './execute-thumb16';
+import {
+  executeDualMultiply,
+  executeDualMultiplyLong,
+  executeExtend16,
+  executeParallelAddSub,
+  executePkh,
+  executeSat16,
+  executeSaturatingArith,
+  executeSel,
+  executeSmlalxy,
+  executeUmaal,
+  executeUsad8,
+  executeWordHalfMultiply,
+} from './execute-dsp';
 
 /**
  * Out-parameter for thumbExpandImm/thumbExpandImmC. Same out-param pattern as
@@ -124,7 +139,7 @@ function signExtend(value: number, bits: number): number {
 }
 
 /** 64-bit unsigned multiply helper; writes {hi32, lo32} into `out` (see Mul64Result). */
-function mul64(a: number, b: number, out: Mul64Result): void {
+export function mul64(a: number, b: number, out: Mul64Result): void {
   // Split each 32-bit value into two 16-bit halves to avoid JS Number precision.
   const aLo = a & 0xffff;
   const aHi = a >>> 16;
@@ -193,10 +208,11 @@ export function executeThumb32(
     // Stub: we don't model per-region SAU security, so approximate "is the
     // tested address Secure" as "are we currently executing Secure" — true
     // for any non-partitioned/non-TrustZone-split image (the common case).
-    // Bit 22 is the real TT result's "S" (Secure) attribute bit; that's the
+    // Bits 19:18 (RW, R) are set because the MPU is not modelled: every address is readable and
+    // writable. Bit 22 is the real TT result's "S" (Secure) attribute bit; that's the
     // only bit callers commonly test (e.g. the SDK's rom_func_lookup, which
     // shifts it into the sign bit to choose the ARM_SEC vs ARM_NONSEC mask).
-    regs.r[rt] = core.secure ? 0x400000 : 0;
+    regs.r[rt] = core.secure ? 0x4c0000 : 0;
     return 1;
   }
 
@@ -243,15 +259,23 @@ export function executeThumb32(
       return 2;
     }
     // MSR: hw0[15:4] = 0xf380, hw1[15:8] = 0x88.
-    if ((hw0 & 0xfff0) === 0xf380 && (hw1 & 0xff00) === 0x8800) {
+    // hw1[11:10] is the mask: 10 selects the whole register (and APSR's NZCVQ), 01 selects
+    // APSR's GE bits, 11 both.
+    if ((hw0 & 0xfff0) === 0xf380 && (hw1 & 0xf300) === 0x8000 && (hw1 & 0x0c00) !== 0) {
       const rn = hw0 & 0xf;
       const sysm = hw1 & 0xff;
-      writeSpecialRegister(core, sysm, regs.r[rn]);
+      writeSpecialRegister(core, sysm, regs.r[rn], (hw1 >>> 10) & 3);
       return 2;
+    }
+    // NOP.W, YIELD.W, WFE.W, WFI.W and SEV.W share the 16-bit hints' behaviour and cost.
+    if (hw0 === 0xf3af && (hw1 & 0xfff8) === 0x8000 && (hw1 & 7) <= 4) {
+      handleHint(core, (hw1 & 7) << 4);
+      return hw1 === 0x8003 ? 1 + WFI_CYCLES : 1;
     }
     // DSB/DMB/ISB/CLREX/NOP.W: hw0 = 0xf3bf.
     if (hw0 === 0xf3bf) {
       const op2 = (hw1 >>> 4) & 0xf;
+      if (op2 === 0x2) core.exclusiveOpen = false; // CLREX
       if (op2 <= 0x2) return 1; // NOP/YIELD/CLREX
       if (op2 >= 0x4 && op2 <= 0x6) return 2; // DSB/DMB/ISB
       return -1;
@@ -354,6 +378,7 @@ export function executeThumb32(
         // LDREX Rt, [Rn] (plain word, imm8 fixed at 0).
         const rt = (hw1 >>> 12) & 0xf;
         regs.r[rt] = core.chip.readUint32(base) >>> 0;
+        core.exclusiveOpen = true;
         return 2;
       }
       if (op1 === 0x4) {
@@ -362,8 +387,7 @@ export function executeThumb32(
         // the Rd-first assembly syntax).
         const rt = (hw1 >>> 12) & 0xf;
         const rd = (hw1 >>> 8) & 0xf;
-        core.chip.writeUint32(base, regs.r[rt]);
-        regs.r[rd] = 0; // success
+        regs.r[rd] = storeExclusive(core, base, 4, regs.r[rt]);
         return 2;
       }
       // op1 is 0xc (store family) or 0xd (load family / TBB-TBH).
@@ -386,18 +410,21 @@ export function executeThumb32(
         const rt = rtOrRd;
         switch (subOp) {
           case 0x4:
+          case 0x8:
           case 0xc:
             regs.r[rt] = core.chip.readUint8(base);
             break;
           case 0x5:
+          case 0x9:
           case 0xd:
             regs.r[rt] = core.chip.readUint16(base) >>> 0;
             break;
           default:
-            // 0x8/0x9 aren't real ops here (LDAB/LDAH use 8/9 too — but those
-            // are byte/half, handled above by matching hw0's op1 instead);
             // 0xa/0xe: word-sized LDA/LDAEX.
             regs.r[rt] = core.chip.readUint32(base) >>> 0;
+        }
+        if (subOp === 0x4 || subOp === 0x5 || subOp === 0xc || subOp === 0xd || subOp === 0xe) {
+          core.exclusiveOpen = true;
         }
         return 2;
       }
@@ -410,19 +437,17 @@ export function executeThumb32(
       const isExStore =
         subOp === 0x4 || subOp === 0x5 || subOp === 0xc || subOp === 0xd || subOp === 0xe;
       const rt = rtOrRd;
-      switch (subOp) {
-        case 0x4:
-        case 0x8:
-          core.chip.writeUint8(base, regs.r[rt] & 0xff);
-          break;
-        case 0x5:
-        case 0x9:
-          core.chip.writeUint16(base, regs.r[rt] & 0xffff);
-          break;
-        default:
-          core.chip.writeUint32(base, regs.r[rt]);
+      const storeSize =
+        subOp === 0x4 || subOp === 0x8 || subOp === 0xc
+          ? 1
+          : subOp === 0x5 || subOp === 0x9 || subOp === 0xd
+          ? 2
+          : 4;
+      if (isExStore) {
+        regs.r[hw1 & 0xf] = storeExclusive(core, base, storeSize, regs.r[rt]);
+      } else {
+        storeSized(core, base, storeSize, regs.r[rt]);
       }
-      if (isExStore) regs.r[hw1 & 0xf] = 0; // status: success
       return 2;
     }
     if (sub === 0b00 && (hw0 & 0x40) !== 0) {
@@ -693,13 +718,17 @@ function dispatchDpPlainImm(core: CortexM33Core, hw0: number, hw1: number): numb
   //   Rm = hw0[3:0], Rd = hw1[11:8], sat_imm = hw1[4:0] (sat width = sat_imm+1)
   //   shift = (hw1[14:12]<<2)|hw1[7:6]; hw0[5]=1 → ASR, 0 → LSL
   //   SSAT: opField=16(LSL)/18(ASR); USAT: opField=24(LSL)/26(ASR) [hw0[7] set]
+  if ((opField === 0b10010 || opField === 0b11010) && (hw1 & 0x70c0) === 0) {
+    return executeSat16(core, hw0, hw1);
+  }
   if (opField === 0b10000 || opField === 0b10010 || opField === 0b11000 || opField === 0b11010) {
     const isUnsigned = (opField & 0b01000) !== 0;
     const isAsr = (opField & 0b00010) !== 0;
     const rmReg = hw0 & 0xf;
     const rdSat = (hw1 >>> 8) & 0xf;
     const satImm = hw1 & 0x1f;
-    const satWidth = satImm + 1;
+    // SSAT #n encodes n-1; USAT #n encodes n.
+    const satWidth = isUnsigned ? satImm : satImm + 1;
     const imm2sat = (hw1 >>> 6) & 0x3;
     const shiftAmt = (imm3 << 2) | imm2sat;
     let val = regs.r[rmReg] | 0;
@@ -808,6 +837,7 @@ function dispatchDpShiftedReg(core: CortexM33Core, hw0: number, hw1: number): nu
   const imm2 = (hw1 >>> 6) & 0x3;
   const shiftType = (hw1 >>> 4) & 0x3;
   const shiftAmt = (imm3 << 2) | imm2;
+  if (op === 0b0110 && !setFlags) return executePkh(core, hw0, hw1);
   const rnVal = rn === 15 ? (regs.pc & ~3) >>> 0 : regs.r[rn]; // PC read aligns, ARMv8-M
   const rmVal = regs.r[rm];
 
@@ -1081,6 +1111,23 @@ function dispatchLoadStoreSingle(
 }
 
 // ---- Data processing (register) ----
+function storeSized(core: CortexM33Core, addr: number, size: number, value: number): void {
+  if (size === 1) core.chip.writeUint8(addr, value & 0xff);
+  else if (size === 2) core.chip.writeUint16(addr, value & 0xffff);
+  else core.chip.writeUint32(addr, value);
+}
+
+// STREX family: the store only happens while the local monitor is in the exclusive state (set by
+// an earlier load-exclusive); the monitor is open again afterwards. Returns the status register
+// value (0 success, 1 failure).
+function storeExclusive(core: CortexM33Core, addr: number, size: number, value: number): number {
+  const succeeded = core.exclusiveOpen;
+  core.exclusiveOpen = false;
+  if (!succeeded) return 1;
+  storeSized(core, addr, size, value);
+  return 0;
+}
+
 function dispatchDpRegister(core: CortexM33Core, hw0: number, hw1: number): number {
   const regs = core.regs;
   const rn = hw0 & 0xf;
@@ -1163,6 +1210,17 @@ function dispatchDpRegister(core: CortexM33Core, hw0: number, hw1: number): numb
     return 1;
   }
 
+  // Parallel add/subtract (hw1[7]=0), SEL and QADD/QSUB/QDADD/QDSUB share the 0xfa8x-0xfaex
+  // space with REV/CLZ, which have hw1[7]=1 and op1 = 001 / 011.
+  if ((hw0 & 0x80) !== 0 && (hw1 & 0xf080) === 0xf000) {
+    const op1 = (hw0 >>> 4) & 7;
+    if (op1 !== 3 && op1 !== 7) return executeParallelAddSub(core, hw0, hw1);
+  }
+  if ((hw0 & 0xfff0) === 0xfaa0 && (hw1 & 0xf0f0) === 0xf080) return executeSel(core, hw0, hw1);
+  if ((hw0 & 0xfff0) === 0xfa80 && (hw1 & 0xf0c0) === 0xf080) {
+    return executeSaturatingArith(core, hw0, hw1);
+  }
+
   // REV.W/REV16.W/RBIT/REVSH.W: hw0 = 0xfa90|Rm, hw1 = Rd(4) sel(4) Rm2(4),
   // sel selects the sub-op (0x8=REV, 0x9=REV16, 0xa=RBIT, 0xb=REVSH).
   // CLZ: hw0 = 0xfab0|Rm, hw1 = Rd(4) 0x8 Rm2(4). Verified against
@@ -1234,6 +1292,7 @@ function dispatchDpRegister(core: CortexM33Core, hw0: number, hw1: number): numb
   // aren't implemented.
   if ((hw0 & 0xff00) === 0xfa00) {
     const subop = (hw0 >>> 4) & 0xf;
+    if (subop === 0x2 || subop === 0x3) return executeExtend16(core, hw0, hw1);
     if (subop === 0x0 || subop === 0x1 || subop === 0x4 || subop === 0x5) {
       const rotate = ((hw1 >>> 4) & 0x3) * 8;
       const rmVal = regs.r[rm] >>> 0;
@@ -1301,6 +1360,16 @@ function dispatchMultiply(core: CortexM33Core, hw0: number, hw1: number): number
     }
     return 1;
   }
+  if ((op === 0b0010 || op === 0b0100) && (op2 & 0xe) === 0) {
+    return executeDualMultiply(core, hw0, hw1);
+  }
+  if (op === 0b0011 && (op2 & 0xe) === 0) return executeWordHalfMultiply(core, hw0, hw1);
+  if (op === 0b0111 && op2 === 0) return executeUsad8(core, hw0, hw1);
+  if ((op === 0b1100 || op === 0b1101) && (op2 & 0xe) === 0xc) {
+    return executeDualMultiplyLong(core, hw0, hw1);
+  }
+  if (op === 0b1100 && (op2 & 0xc) === 0x8) return executeSmlalxy(core, hw0, hw1);
+  if (op === 0b1110 && op2 === 0x6) return executeUmaal(core, hw0, hw1);
   if (op === 0b0101) {
     // SMMLA/SMMLAR/SMMUL/SMMULR (DSP extension): signed modular multiply —
     // the high 32 bits of a 32x32→64 signed product, optionally rounded (R
@@ -1423,7 +1492,7 @@ function readSpecialRegister(core: CortexM33Core, sysm: number): number {
   const regs = core.regs;
   switch (sysm) {
     case 0: // APSR
-      return regs.xpsr & 0xf8000000;
+      return regs.xpsr & 0xf80f0000;
     case 1: // IAPSR
       return regs.xpsr & 0x07000000;
     case 3: // XPSR
@@ -1472,11 +1541,12 @@ function readSpecialRegister(core: CortexM33Core, sysm: number): number {
   }
 }
 
-function writeSpecialRegister(core: CortexM33Core, sysm: number, value: number) {
+function writeSpecialRegister(core: CortexM33Core, sysm: number, value: number, mask: number) {
   const regs = core.regs;
   switch (sysm) {
     case 0: // APSR
-      regs.xpsr = (regs.xpsr & ~0xf8000000) | (value & 0xf8000000);
+      if ((mask & 2) !== 0) regs.xpsr = (regs.xpsr & ~0xf8000000) | (value & 0xf8000000);
+      if ((mask & 1) !== 0) regs.xpsr = (regs.xpsr & ~0x000f0000) | (value & 0x000f0000);
       break;
     case 1: // IAPSR
       regs.xpsr = (regs.xpsr & ~0x07000000) | (value & 0x07000000);

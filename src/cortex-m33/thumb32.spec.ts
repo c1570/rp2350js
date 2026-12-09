@@ -298,13 +298,14 @@ describe('Cortex-M33 Thumb-32 instructions', () => {
       expect(r.Q).toBe(true);
     });
     it('USAT saturates to unsigned range', () => {
-      // usat r0, #8, r1 → clamp to [0, 255]. hw0=0xf381 (Rm=1, USAT), hw1=0x0007.
-      const r = step32(0xf381, 0x0007, { r1: -1 >>> 0 });
+      // usat r0, #8, r1 → clamp to [0, 255]. hw0=0xf381 (Rm=1, USAT), hw1=0x0008 (USAT encodes
+      // #n as n, unlike SSAT's n-1).
+      const r = step32(0xf381, 0x0008, { r1: -1 >>> 0 });
       expect(r.r0).toBe(0);
       expect(r.Q).toBe(true);
     });
     it('USAT does not saturate in-range', () => {
-      const r = step32(0xf381, 0x0007, { r1: 200 });
+      const r = step32(0xf381, 0x0008, { r1: 200 });
       expect(r.r0).toBe(200);
       expect(r.Q).toBe(false);
     });
@@ -896,6 +897,7 @@ describe('Cortex-M33 Thumb-32 instructions', () => {
       const { chip, core } = setup();
       core.regs.r[1] = SRAM + 0x300;
       core.regs.r[2] = 0x12345678;
+      core.exclusiveOpen = true; // as after an LDREX
       putInsn32(chip, SRAM, 0xe841, 0x2000);
       core.executeInstruction();
       expect(chip.readUint32(SRAM + 0x300)).toBe(0x12345678);
@@ -917,6 +919,7 @@ describe('Cortex-M33 Thumb-32 instructions', () => {
       const { chip, core } = setup();
       core.regs.r[1] = SRAM + 0x300;
       core.regs.r[2] = 0xab;
+      core.exclusiveOpen = true; // as after an LDAEXB
       putInsn32(chip, SRAM, 0xe8c1, 0x2fc0);
       core.executeInstruction();
       expect(chip.readUint8(SRAM + 0x300)).toBe(0xab);
@@ -1296,5 +1299,133 @@ describe('Cortex-M33 Thumb-32 instructions', () => {
       core.executeInstruction();
       expect(core.regs.r[0]).toBe(0xdffffffc >>> 0);
     });
+  });
+});
+
+describe('DSP extension and exclusive access', () => {
+  // Expected values were checked against an RP2350A (hardware sweep of every encoding).
+  const run = (
+    insns: number[][],
+    regs: Record<number, number>,
+    prep?: (core: CortexM33Core, chip: RP2350) => void
+  ) => {
+    const { chip, core } = setup();
+    insns.forEach(([hw0, hw1], i) => putInsn32(chip, SRAM + i * 4, hw0, hw1));
+    for (const [r, v] of Object.entries(regs)) core.regs.r[Number(r)] = v >>> 0;
+    prep?.(core, chip);
+    for (let i = 0; i < insns.length; i++) core.executeInstruction();
+    return core;
+  };
+
+  it('uadd8 sets one GE bit per byte carry', () => {
+    const core = run([[0xfa82, 0xf143]], { 2: 0xff010203, 3: 0x01010101 });
+    expect(core.regs.r[1]).toBe(0x00020304);
+    expect(core.regs.GE).toBe(0b1000);
+  });
+
+  it('sadd16 wraps and sets GE when each signed sum is non-negative', () => {
+    const core = run([[0xfa92, 0xf103]], { 2: 0x7fff0001, 3: 0x00010002 });
+    expect(core.regs.r[1]).toBe(0x80000003);
+    expect(core.regs.GE).toBe(0b1111);
+  });
+
+  it('uqsub8 saturates at zero and shadd16 halves', () => {
+    expect(run([[0xfac2, 0xf153]], { 2: 0x05050505, 3: 0x06040506 }).regs.r[1]).toBe(0x00010000);
+    expect(run([[0xfa92, 0xf123]], { 2: 0xfffe0004, 3: 0x00020004 }).regs.r[1]).toBe(0x00000004);
+  });
+
+  it('sel picks bytes by GE', () => {
+    const core = run([[0xfaa2, 0xf183]], { 2: 0x11223344, 3: 0xaabbccdd }, (c) => {
+      c.regs.GE = 0b1010;
+    });
+    expect(core.regs.r[1]).toBe(0x11bb33dd);
+  });
+
+  it('qadd saturates and sets Q', () => {
+    const core = run([[0xfa83, 0xf182]], { 2: 0x7fffffff, 3: 1 });
+    expect(core.regs.r[1]).toBe(0x7fffffff);
+    expect(core.regs.Q).toBe(true);
+  });
+
+  it('usad8, smlad, smlald and umaal', () => {
+    expect(run([[0xfb72, 0xf103]], { 2: 0x01020304, 3: 0x04030201 }).regs.r[1]).toBe(8);
+    expect(run([[0xfb22, 0x4103]], { 2: 0x00020003, 3: 0x00040005, 4: 10 }).regs.r[1]).toBe(33);
+    const long = run([[0xfbc2, 0x14c3]], { 1: 0xffffffff, 4: 0, 2: 0x00020003, 3: 0x00040005 });
+    expect([long.regs.r[1], long.regs.r[4]]).toEqual([22, 1]);
+    const maal = run([[0xfbe2, 0x1463]], {
+      1: 0xffffffff,
+      4: 0xffffffff,
+      2: 0xffffffff,
+      3: 0xffffffff,
+    });
+    expect([maal.regs.r[1], maal.regs.r[4]]).toEqual([0xffffffff, 0xffffffff]);
+  });
+
+  it('pkhbt shifts Rm before taking its top halfword', () => {
+    expect(run([[0xeac2, 0x1103]], { 2: 0x1111aaaa, 3: 0x0000bbbb }).regs.r[1]).toBe(0x000baaaa);
+  });
+
+  it('usat #8 saturates at 255 and ssat16 clamps both halves', () => {
+    const over = run([[0xf382, 0x0108]], { 2: 0x1ff });
+    expect(over.regs.r[1]).toBe(0xff);
+    expect(over.regs.Q).toBe(true);
+    const fits = run([[0xf382, 0x0108]], { 2: 0xfe });
+    expect(fits.regs.r[1]).toBe(0xfe);
+    expect(fits.regs.Q).toBe(false);
+    expect(run([[0xf322, 0x0107]], { 2: 0x01000080 }).regs.r[1]).toBe(0x007f007f);
+  });
+
+  it('ldab loads one byte', () => {
+    const core = run([[0xe8d2, 0x1f8f]], { 2: SRAM + 0x100 }, (_c, chip) => {
+      chip.writeUint32(SRAM + 0x100, 0x11223344);
+    });
+    expect(core.regs.r[1]).toBe(0x44);
+  });
+
+  it('strex fails without a preceding ldrex and succeeds after one', () => {
+    const { chip, core } = setup();
+    chip.writeUint32(SRAM + 0x100, 0x1111);
+    core.regs.r[2] = 0x2222;
+    core.regs.r[3] = SRAM + 0x100;
+    putInsn32(chip, SRAM, 0xe843, 0x2100); // strex r1, r2, [r3]
+    core.executeInstruction();
+    expect(core.regs.r[1]).toBe(1);
+    expect(chip.readUint32(SRAM + 0x100)).toBe(0x1111);
+    core.PC = SRAM;
+    putInsn32(chip, SRAM + 8, 0xe853, 0x0f00); // ldrex r0, [r3]
+    core.PC = SRAM + 8;
+    core.executeInstruction();
+    core.PC = SRAM;
+    core.executeInstruction();
+    expect(core.regs.r[1]).toBe(0);
+    expect(chip.readUint32(SRAM + 0x100)).toBe(0x2222);
+  });
+
+  it('msr apsr_g writes only the GE bits', () => {
+    const core = run([[0xf381, 0x8400]], { 1: 0xf00a0000 });
+    expect(core.regs.GE).toBe(0b1010);
+    expect(core.regs.N).toBe(false);
+  });
+});
+
+describe('wide hint instructions', () => {
+  it('wfi.w sleeps like wfi, wfe.w consumes a registered event and sev.w raises one on the other core', () => {
+    const { chip, core } = setup();
+    putInsn32(chip, SRAM, 0xf3af, 0x8003); // wfi.w
+    core.executeInstruction();
+    expect(core.waiting).toBe(true);
+
+    const second = setup();
+    second.core.eventRegistered = true;
+    putInsn32(second.chip, SRAM, 0xf3af, 0x8002); // wfe.w
+    second.core.executeInstruction();
+    expect(second.core.waiting).toBe(false);
+    expect(second.core.eventRegistered).toBe(false);
+
+    const third = setup();
+    putInsn32(third.chip, SRAM, 0xf3af, 0x8004); // sev.w
+    third.core.executeInstruction();
+    expect(third.chip.armCore1.eventRegistered).toBe(true); // SEV signals the other core
+    expect(third.core.regs.pc).toBe(SRAM + 4);
   });
 });
