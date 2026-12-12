@@ -401,6 +401,11 @@ export class RP2350 implements IRPChip {
   private xipChargeCores: boolean;
   // Stall cycles of XIP accesses made outside a core's instruction (DMA); see takeXipStall().
   private xipUnchargedStall = 0;
+  /** Set by a watchdog trigger. The reset runs at the end of stepThings(), once the
+   * instruction that wrote WATCHDOG_CTRL has completed: resetting the cores inside that
+   * instruction would let it go on with the fresh reset state (a RISC-V core would add
+   * its length to the reset pc). */
+  private watchdogResetPending = false;
   // Set while an instruction fetch runs through xipAccess().
   private xipFetching = false;
 
@@ -463,9 +468,7 @@ export class RP2350 implements IRPChip {
     // matching real silicon. Watchdog scratch is outside the PSM reset
     // scope, so vectored-boot info survives.
     this.watchdog.onWatchdogTrigger = () => {
-      this.logger.warn('WATCHDOG', 'Watchdog fired — resetting chip');
-      this.reset();
-      this.watchdog.reset();
+      this.watchdogResetPending = true;
     };
 
     if (options.loadFirmware) {
@@ -1183,6 +1186,16 @@ export class RP2350 implements IRPChip {
     this.xipChargeCores = false;
     this.clock.tick(cycles * cycleNanos);
     this.xipChargeCores = this.xipTiming;
+    if (this.watchdogResetPending) {
+      this.watchdogReset();
+    }
+  }
+
+  private watchdogReset() {
+    this.watchdogResetPending = false;
+    this.logger.warn('WATCHDOG', 'Watchdog fired — resetting chip');
+    this.reset();
+    this.watchdog.resetAfterTrigger();
   }
 
   step() {

@@ -102,6 +102,14 @@ export class RPWatchdog<ChipType extends IRPChip = IRPChip>
     this.alarm.enable = false;
   }
 
+  /** The reset the watchdog itself causes: like reset(), but REASON keeps the cause, so
+   * firmware can tell a watchdog reboot (watchdog_caused_reboot()) from a power-on. */
+  resetAfterTrigger() {
+    const reason = this.reason;
+    this.reset();
+    this.reason = reason;
+  }
+
   readUint32(offset: number) {
     switch (offset) {
       case CTRL:

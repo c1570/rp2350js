@@ -4,7 +4,7 @@ import { M33Registers } from './registers';
 import { conditionPassed } from './conditions';
 import { executeThumb16, advanceItState } from './execute-thumb16';
 import { executeThumb32, isThumb32, ImmCarry, Mul64Result } from './execute-thumb32';
-import type { M33CoreState } from '../peripherals/ppb_rp2350';
+import type { M33CoreState, RPPPB2350 } from '../peripherals/ppb_rp2350';
 import { FpResult } from './fpu-helpers';
 import { Int53, Int53Array } from '../utils/types';
 import { SaveStateStream } from '../utils/save-state';
@@ -181,6 +181,11 @@ export class CortexM33Core implements ICpuCore {
   }
 
   /** Fetch the per-core PPB state if the chip is ARM. */
+  private ppbBlock(): RPPPB2350 {
+    const chip = this.chip as unknown as { ppb?: RPPPB2350 };
+    return chip.ppb!;
+  }
+
   ppb(): M33CoreState {
     const chip = this.chip as unknown as {
       ppb?: { coreState: [M33CoreState, M33CoreState] };
@@ -205,6 +210,7 @@ export class CortexM33Core implements ICpuCore {
    * all 8 coprocessor slots (CP0-CP11) directly. See `RP2350.reset()`.
    */
   reset(enableCoprocessors = false) {
+    this.ppbBlock().resetCoreState(this.coreIndex);
     this.regs.reset();
     this.cycles = 0;
     this.waiting = false;

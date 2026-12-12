@@ -280,8 +280,16 @@ const CONSTANT_FIELDS: Record<string, string[]> = {
   // Board wiring the host sets once (per-board crystal), not runtime state.
   RP2040: ['xoscFreq', 'roscFreq'],
   // xipChargeCores only drops during stepThings and otherwise equals xipTiming, a
-  // constructor option; xipFetching is set only while one instruction fetch runs.
-  RP2350: ['xoscFreq', 'roscFreq', 'xipChargeCores', 'xipFetching', 'xipUnchargedStall'],
+  // constructor option; xipFetching is set only while one instruction fetch runs;
+  // watchdogResetPending is set and consumed within one stepThings.
+  RP2350: [
+    'xoscFreq',
+    'roscFreq',
+    'xipChargeCores',
+    'xipFetching',
+    'xipUnchargedStall',
+    'watchdogResetPending',
+  ],
   // Timing options the chip copies in from RP2350Options at construction.
   RPXIPQMI: ['flashBusyTiming', 'directTiming'],
   // Recomputed from reg[] by every PLL write; only used in a log line.

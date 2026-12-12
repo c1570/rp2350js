@@ -78,7 +78,7 @@ export const MPU_MAIR1 = 0xedc4;
 function mpuAlias(offset: number, rnr: number): number {
   if (offset < MPU_RBAR_A1 || offset > MPU_RLAR_A3) return -1;
   const n = ((offset - MPU_RBAR_A1) >> 3) + 1;
-  const region = ((rnr & 0x7) & ~3) + n;
+  const region = (rnr & 0x7 & ~3) + n;
   const isRlar = ((offset - MPU_RBAR_A1) & 4) !== 0 ? 1 : 0;
   return (region << 1) | isRlar;
 }
@@ -332,6 +332,69 @@ export class RPPPB2350<ChipType extends IRPChip = IRPChip> extends BasePeriphera
       systickTimer,
       systickAlarm,
     };
+  }
+
+  /**
+   * A processor reset (power-on, or the watchdog's, which resets both processors) puts a
+   * core's PPB back to its construction state: NVIC, system exception pendings, VTOR (so
+   * the reset vector comes from the bootrom again), SCB, FPU, DCP/RCP, MPU, SAU and
+   * SysTick. The SysTick timer and alarm objects are kept, since the clock takes no new
+   * alarms after construction.
+   */
+  resetCoreState(coreIndex: number) {
+    const st = this.coreState[coreIndex];
+    for (let i = 0; i < 2; i++) {
+      st.nvicPending[i] = 0;
+      st.nvicEnabled[i] = 0;
+      st.nvicActive[i] = 0;
+      st.mpuMair[i] = 0;
+    }
+    for (let i = 0; i < NUM_EXTERNAL_IRQS; i++) {
+      st.nvicPriority[i] = 0;
+    }
+    st.pendingNMI = false;
+    st.pendingPendSV = false;
+    st.pendingSystick = false;
+    st.vtor = 0;
+    st.aircr = 0;
+    st.scr = 0;
+    st.ccr = 0;
+    st.shcsr = 0;
+    st.cfsr = 0;
+    st.hfsr = 0;
+    st.cpacr = 0;
+    st.shpr2 = 0;
+    st.shpr3 = 0;
+    st.fpccr = 0;
+    st.fpcar = 0;
+    st.fpdscr = 0;
+    for (let i = 0; i < 16; i++) {
+      st.dcpRegs[i] = 0;
+    }
+    st.rcpSalt = 0;
+    st.rcpSaltValid = false;
+    st.rcpCount = 0;
+    st.rcpRandom = 1;
+    st.mpuCtrl = 0;
+    st.mpuRnr = 0;
+    st.sauCtrl = 0;
+    st.sauRnr = 0;
+    for (let i = 0; i < 8; i++) {
+      st.mpuRegions[i].rbar = 0;
+      st.mpuRegions[i].rlar = 0;
+      st.sauRegions[i].rbar = 0;
+      st.sauRegions[i].rlar = 0;
+    }
+    st.sfsr = 0;
+    st.sfar = 0;
+    st.systickCountFlag = false;
+    st.systickClkSource = false;
+    st.systickIntEnable = false;
+    st.systickReload = 0;
+    st.systickTimer.enable = false;
+    st.systickTimer.set(0);
+    st.systickAlarm.target = 0;
+    st.systickAlarm.enable = true;
   }
 
   readUint32ViaCore(offset: number, core: number): number {
