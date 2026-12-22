@@ -1,0 +1,232 @@
+[   720557] == Q13 connect detection
+[  1121597] A1 CONTROLLER_EN, no pull-downs: 2 changes in 400 ms
+[  1121645]   +0.37 us: phy=J speed=0 conn_dis=0 suspended=0
+[  1121694]   +5796.54 us: phy=SE1 speed=0 conn_dis=0 suspended=0
+[  1521741] A2 then PULLDOWN_EN: 7 changes in 400 ms
+[  1521783]   +0.40 us: phy=SE1 speed=0 conn_dis=0 suspended=0
+[  1521833]   +0.88 us: phy=J speed=0 conn_dis=0 suspended=0
+[  1521883]   +100001.02 us: phy=SE0 speed=0 conn_dis=0 suspended=0
+[  1521936]   +150001.09 us: phy=J speed=0 conn_dis=0 suspended=0
+[  1521989]   +150003.80 us: phy=J speed=2 conn_dis=1 suspended=0
+[  1522041]   +153001.72 us: phy=J speed=2 conn_dis=1 suspended=1
+[  1522093]   +153002.04 us: phy=J speed=0 conn_dis=1 suspended=1
+[  1923155] B1 PULLDOWN_EN, controller disabled: 1 changes in 400 ms
+[  1923205]   +0.39 us: phy=J speed=0 conn_dis=0 suspended=0
+[  2323249] B2 then CONTROLLER_EN: 5 changes in 400 ms
+[  2323292]   +0.37 us: phy=J speed=0 conn_dis=0 suspended=0
+[  2323342]   +100003.02 us: phy=SE0 speed=0 conn_dis=0 suspended=0
+[  2323396]   +150002.91 us: phy=J speed=0 conn_dis=0 suspended=0
+[  2323448]   +150005.61 us: phy=J speed=2 conn_dis=1 suspended=0
+[  2323501]   +153003.72 us: phy=J speed=0 conn_dis=1 suspended=1
+[  3324563] C both, 600 ms after block reset: 5 changes in 400 ms
+[  3324612]   +0.38 us: phy=J speed=0 conn_dis=0 suspended=0
+[  3324662]   +100002.94 us: phy=SE0 speed=0 conn_dis=0 suspended=0
+[  3324716]   +150002.92 us: phy=J speed=0 conn_dis=0 suspended=0
+[  3324768]   +150005.62 us: phy=J speed=2 conn_dis=1 suspended=0
+[  3324821]   +153003.73 us: phy=J speed=0 conn_dis=1 suspended=1
+[  3875888] D1 SOFs running, then CONTROLLER_EN=0: 1 changes in 300 ms
+[  3875940]   +0.39 us: phy=J speed=0 conn_dis=0 suspended=0
+[  4275984] D2 CONTROLLER_EN=1 again: 2161 changes in 400 ms
+[  4276031]   +0.38 us: phy=J speed=0 conn_dis=0 suspended=0
+[  4276081]   +100002.98 us: phy=SE0 speed=0 conn_dis=0 suspended=0
+[  4276134]   +150003.10 us: phy=J speed=0 conn_dis=0 suspended=0
+[  4276187]   +150005.62 us: phy=J speed=2 conn_dis=1 suspended=0
+[  4276239]   +151006.37 us: phy=K speed=2 conn_dis=1 suspended=0
+[  4276292]   +151006.84 us: phy=J speed=2 conn_dis=1 suspended=0
+[  4276344]   +151007.32 us: phy=K speed=2 conn_dis=1 suspended=0
+[  4276397]   +151008.47 us: phy=SE0 speed=2 conn_dis=1 suspended=0
+[  4276450]   +151008.79 us: phy=J speed=2 conn_dis=1 suspended=0
+[  4276502]   +152005.81 us: phy=K speed=2 conn_dis=1 suspended=0
+[  4276555]   +152006.62 us: phy=J speed=2 conn_dis=1 suspended=0
+[  4276607]   +152006.94 us: phy=K speed=2 conn_dis=1 suspended=0
+[  4827675] E1 SOFs running, then PULLDOWN_EN=0: 2615 changes in 300 ms
+[  4827727]   +0.39 us: phy=J speed=2 conn_dis=0 suspended=0
+[  4827776]   +1.06 us: phy=K speed=2 conn_dis=0 suspended=0
+[  4827825]   +1.54 us: phy=J speed=2 conn_dis=0 suspended=0
+[  4827873]   +1.86 us: phy=K speed=2 conn_dis=0 suspended=0
+[  4827922]   +2.34 us: phy=J speed=2 conn_dis=0 suspended=0
+[  4827971]   +2.66 us: phy=K speed=2 conn_dis=0 suspended=0
+[  4828019]   +3.14 us: phy=SE0 speed=2 conn_dis=0 suspended=0
+[  4828069]   +3.46 us: phy=J speed=2 conn_dis=0 suspended=0
+[  4828119]   +1000.48 us: phy=K speed=2 conn_dis=0 suspended=0
+[  4828170]   +1001.29 us: phy=J speed=2 conn_dis=0 suspended=0
+[  4828220]   +1001.61 us: phy=K speed=2 conn_dis=0 suspended=0
+[  4828271]   +1001.94 us: phy=J speed=2 conn_dis=0 suspended=0
+[  5228317] E2 PULLDOWN_EN=1 again: 3540 changes in 400 ms
+[  5228363]   +0.39 us: phy=J speed=2 conn_dis=0 suspended=0
+[  5228412]   +359.42 us: phy=K speed=2 conn_dis=0 suspended=0
+[  5228462]   +359.90 us: phy=J speed=2 conn_dis=0 suspended=0
+[  5228512]   +360.22 us: phy=K speed=2 conn_dis=0 suspended=0
+[  5228563]   +360.54 us: phy=J speed=2 conn_dis=0 suspended=0
+[  5228613]   +361.21 us: phy=K speed=2 conn_dis=0 suspended=0
+[  5228663]   +361.54 us: phy=SE0 speed=2 conn_dis=0 suspended=0
+[  5228714]   +361.86 us: phy=J speed=2 conn_dis=0 suspended=0
+[  5228765]   +1359.42 us: phy=K speed=2 conn_dis=0 suspended=0
+[  5228816]   +1359.90 us: phy=J speed=2 conn_dis=0 suspended=0
+[  5228867]   +1360.37 us: phy=K speed=2 conn_dis=0 suspended=0
+[  5228918]   +1360.69 us: phy=J speed=2 conn_dis=0 suspended=0
+[  5233963] F block held in reset: sio_dm:dp=00
+[  5234997] F block out of reset, MAIN_CTRL=00000000: phy=J sio_dm:dp=00
+[  5676070] G enable with SOF off: speed=0, 1 bursts in 400 ms, longest SE0 50000.08 us
+[  5676125]   lines: 1 bursts
+[  5676172]   burst   0 at 100002.85 d=0.00 len=49999.96 se0=50000.08
+[  6117264] G enable with SOF on: speed=2, 284 bursts in 400 ms, longest SE0 50000.02 us
+[  6117321]   lines: 284 bursts
+[  6117369]   burst   0 at 100002.74 d=0.00 len=49999.90 se0=50000.02
+[  6117438]   burst   1 at 151005.60 d=51002.85 len=2.76 se0=0.12
+[  6117506]   burst   2 at 152005.59 d=999.99 len=2.78 se0=0.12
+[  6117572]   burst   3 at 153005.60 d=1000.01 len=2.77 se0=0.24
+[  6381585] == Q1 RESET_BUS, registers (SOF on); before: addr1=1 addr0=0
+[  6483640]   SIE_CTRL just after write=20008600, RESET_BUS cleared after 0.20 us (0 = never)
+[  6483718]   SIE_STATUS before=08000205(spd2 RXTO) after=08000205(spd2 RXTO)
+[  6483765]   INTR before=00844 after=00845
+[  6483877]   reg -1.92: sie=08000201(spd2 RXTO) intr=00840 buff=0 ctrl=20008602 epx=[b1 --D0--:0 | b0 FLD1--:13] i1=--D0--:0 i2=--D0--:0
+[  6483986]   reg +0.12: sie=08000001(spd0 RXTO) intr=00841 ctrl=20008600
+[  6484053]   reg +50003.11: sie=08000201(spd2 RXTO)
+[  6504155]   after: addr1=0 addr0=1
+[  7219191] == Q1 RESET_BUS, lines (SOF on); before: addr1=1 addr0=0
+[  7321245]   SIE_CTRL just after write=20008600, RESET_BUS cleared after 0.21 us (0 = never)
+[  7321322]   SIE_STATUS before=08000205(spd2 RXTO) after=08000205(spd2 RXTO)
+[  7321369]   INTR before=00844 after=00845
+[  7321425]   lines: longest SE0 50000.02 us, burst starting +0.24 us, len 49999.90 us
+[  7321477]   lines: 54 bursts
+[  7321524]   burst   0 at 0.24 d=0.00 len=49999.90 se0=50000.02
+[  7321591]   burst   1 at 51003.24 d=51003.00 len=2.57 se0=0.12
+[  7321657]   burst   2 at 52003.70 d=1000.45 len=2.20 se0=0.12
+[  7321723]   burst   3 at 53003.42 d=999.72 len=2.49 se0=0.12
+[  7341833]   after: addr1=0 addr0=1
+[  8056869] == Q1 RESET_BUS, lines (SOF off); before: addr1=1 addr0=0
+[  8158923]   SIE_CTRL just after write=20008000, RESET_BUS cleared after 0.21 us (0 = never)
+[  8159002]   SIE_STATUS before=08000205(spd2 RXTO) after=08000015(spd0 RXTO SUSP)
+[  8159052]   INTR before=00844 after=00845
+[  8159103]   lines: longest SE0 49999.88 us, burst starting +0.41 us, len 49999.75 us
+[  8159156]   lines: 1 bursts
+[  8159202]   burst   0 at 0.41 d=0.00 len=49999.75 se0=49999.88
+[  8339250]   after: addr1=0 addr0=0
+[  9052199] == Q1 RESET_BUS follow-up (SOF on)
+[  9062229]   first 10 ms: 1 changes in 10 ms
+[  9062268]   +0.39 us: phy=SE0 speed=0 conn_dis=1 suspended=0
+[  9062312]   CONN_DIS acknowledged during the reset: INTR=0081c
+[  9452229]   next 390 ms (times from the RESET_BUS write): 3077 changes in 400 ms
+[  9452288]   +10125.39 us: phy=SE0 speed=0 conn_dis=0 suspended=0
+[  9452341]   +50000.47 us: phy=J speed=0 conn_dis=0 suspended=0
+[  9452393]   +50003.18 us: phy=J speed=2 conn_dis=1 suspended=0
+[  9452445]   +51003.26 us: phy=K speed=2 conn_dis=1 suspended=0
+[  9452496]   +51004.07 us: phy=J speed=2 conn_dis=1 suspended=0
+[  9452548]   +51004.54 us: phy=K speed=2 conn_dis=1 suspended=0
+[  9452600]   +51005.02 us: phy=J speed=2 conn_dis=1 suspended=0
+[  9452652]   +51005.34 us: phy=K speed=2 conn_dis=1 suspended=0
+[  9452703]   +51005.66 us: phy=J speed=2 conn_dis=1 suspended=0
+[  9452755]   +51005.99 us: phy=SE0 speed=2 conn_dis=1 suspended=0
+[  9452808]   +51006.32 us: phy=J speed=2 conn_dis=1 suspended=0
+[  9452860]   +52003.86 us: phy=K speed=2 conn_dis=1 suspended=0
+[ 10214819]   500 ms of lines after RESET_BUS: 500 bursts, of which SE0 longer than 10 us: 1
+[ 10214876] == SOF_EN off and on (suspend)
+[ 10476809] SOF off for 2 ms
+[ 10478809]   off: 1 changes in 2 ms
+[ 10478844]   +22.96 us: phy=J speed=2 conn_dis=0 suspended=0
+[ 10538888]   on again: 523 changes in 60 ms
+[ 10538927]   +0.37 us: phy=J speed=2 conn_dis=0 suspended=0
+[ 10538976]   +38.58 us: phy=K speed=2 conn_dis=0 suspended=0
+[ 10539025]   +38.90 us: phy=SE1 speed=2 conn_dis=0 suspended=0
+[ 10539076]   +39.23 us: phy=K speed=2 conn_dis=0 suspended=0
+[ 10539125]   +39.71 us: phy=J speed=2 conn_dis=0 suspended=0
+[ 10539175]   +40.37 us: phy=K speed=2 conn_dis=0 suspended=0
+[ 10539224]   +40.70 us: phy=SE0 speed=2 conn_dis=0 suspended=0
+[ 10539275]   +41.02 us: phy=J speed=2 conn_dis=0 suspended=0
+[ 10539325]   +1038.05 us: phy=SE1 speed=2 conn_dis=0 suspended=0
+[ 10539377]   +1038.37 us: phy=K speed=2 conn_dis=0 suspended=0
+[ 10539428]   +1038.85 us: phy=J speed=2 conn_dis=0 suspended=0
+[ 10539479]   +1039.17 us: phy=K speed=2 conn_dis=0 suspended=0
+[ 10539524]   SOF_RD advanced by 61 in 60 ms
+[ 10539558]   before SETUP: line=J speed=2 CONN_DIS pending=0
+[ 10542614]   after SETUP: speed=2 CONN_DIS pending=0
+[ 10542669]   SETUP to addr1: ok; lines: 7 bursts, longest 2.72 us; then 40040205(spd2 ACK TRANS)
+[ 10550743]   second SETUP: ok; SOF_RD advanced by 5 in 5 ms; speed=2
+[ 11263709] SOF off for 5 ms
+[ 11268709]   off: 3 changes in 5 ms
+[ 11268743]   +22.96 us: phy=J speed=2 conn_dis=0 suspended=0
+[ 11268793]   +3001.69 us: phy=J speed=2 conn_dis=0 suspended=1
+[ 11268844]   +3002.02 us: phy=J speed=0 conn_dis=1 suspended=1
+[ 11328890]   on again: 349 changes in 60 ms
+[ 11328928]   +0.37 us: phy=K speed=0 conn_dis=0 suspended=0
+[ 11328978]   +20000.46 us: phy=SE0 speed=0 conn_dis=0 suspended=0
+[ 11329031]   +20001.80 us: phy=J speed=0 conn_dis=0 suspended=0
+[ 11329083]   +20002.28 us: phy=J speed=2 conn_dis=1 suspended=0
+[ 11329134]   +21003.04 us: phy=K speed=2 conn_dis=1 suspended=0
+[ 11329186]   +21003.51 us: phy=J speed=2 conn_dis=1 suspended=0
+[ 11329238]   +21003.83 us: phy=K speed=2 conn_dis=1 suspended=0
+[ 11329289]   +21004.16 us: phy=J speed=2 conn_dis=1 suspended=0
+[ 11329341]   +21004.82 us: phy=K speed=2 conn_dis=1 suspended=0
+[ 11329393]   +21005.15 us: phy=SE0 speed=2 conn_dis=1 suspended=0
+[ 11329445]   +21005.48 us: phy=J speed=2 conn_dis=1 suspended=0
+[ 11329497]   +22003.02 us: phy=K speed=2 conn_dis=1 suspended=0
+[ 11329542]   SOF_RD advanced by 40 in 60 ms
+[ 11329575]   before SETUP: line=J speed=2 CONN_DIS pending=1
+[ 11332631]   after SETUP: speed=2 CONN_DIS pending=0
+[ 11332686]   SETUP to addr1: ok; lines: 7 bursts, longest 2.72 us; then 40040205(spd2 ACK TRANS)
+[ 11340759]   second SETUP: ok; SOF_RD advanced by 5 in 5 ms; speed=2
+[ 11760914] SOF off for 20 ms
+[ 11780914]   off: 3 changes in 20 ms
+[ 11780949]   +23.54 us: phy=J speed=2 conn_dis=0 suspended=0
+[ 11780999]   +3001.65 us: phy=J speed=2 conn_dis=0 suspended=1
+[ 11781051]   +3001.97 us: phy=J speed=0 conn_dis=1 suspended=1
+[ 11841096]   on again: 340 changes in 60 ms
+[ 11841135]   +0.37 us: phy=K speed=0 conn_dis=0 suspended=0
+[ 11841185]   +20000.44 us: phy=SE0 speed=0 conn_dis=0 suspended=0
+[ 11841238]   +20001.78 us: phy=J speed=0 conn_dis=0 suspended=0
+[ 11841289]   +20002.44 us: phy=J speed=2 conn_dis=1 suspended=0
+[ 11841341]   +21003.05 us: phy=K speed=2 conn_dis=1 suspended=0
+[ 11841393]   +21003.53 us: phy=J speed=2 conn_dis=1 suspended=0
+[ 11841445]   +21004.53 us: phy=K speed=2 conn_dis=1 suspended=0
+[ 11841497]   +21004.86 us: phy=J speed=2 conn_dis=1 suspended=0
+[ 11841549]   +21005.18 us: phy=SE0 speed=2 conn_dis=1 suspended=0
+[ 11841602]   +21005.51 us: phy=J speed=2 conn_dis=1 suspended=0
+[ 11841653]   +22003.06 us: phy=K speed=2 conn_dis=1 suspended=0
+[ 11841705]   +22003.54 us: phy=J speed=2 conn_dis=1 suspended=0
+[ 11841751]   SOF_RD advanced by 40 in 60 ms
+[ 11841784]   before SETUP: line=J speed=2 CONN_DIS pending=1
+[ 11844840]   after SETUP: speed=2 CONN_DIS pending=0
+[ 11844895]   SETUP to addr1: ok; lines: 9 bursts, longest 2.72 us; then 40040205(spd2 ACK TRANS)
+[ 11852969]   second SETUP: ok; SOF_RD advanced by 5 in 5 ms; speed=2
+[ 12272472] SOF off for 500 ms
+[ 12772472]   off: 2 changes in 500 ms
+[ 12772507]   +24.16 us: phy=J speed=2 conn_dis=0 suspended=0
+[ 12772558]   +3001.68 us: phy=J speed=0 conn_dis=1 suspended=1
+[ 12832603]   on again: 339 changes in 60 ms
+[ 12832641]   +0.37 us: phy=K speed=0 conn_dis=0 suspended=0
+[ 12832691]   +20000.34 us: phy=SE0 speed=0 conn_dis=0 suspended=0
+[ 12832744]   +20001.83 us: phy=J speed=0 conn_dis=0 suspended=0
+[ 12832796]   +20002.30 us: phy=J speed=2 conn_dis=1 suspended=0
+[ 12832848]   +21003.06 us: phy=K speed=2 conn_dis=1 suspended=0
+[ 12832900]   +21003.54 us: phy=J speed=2 conn_dis=1 suspended=0
+[ 12832952]   +21004.54 us: phy=K speed=2 conn_dis=1 suspended=0
+[ 12833004]   +21004.86 us: phy=J speed=2 conn_dis=1 suspended=0
+[ 12833055]   +21005.19 us: phy=SE0 speed=2 conn_dis=1 suspended=0
+[ 12833108]   +21005.52 us: phy=J speed=2 conn_dis=1 suspended=0
+[ 12833160]   +22003.06 us: phy=K speed=2 conn_dis=1 suspended=0
+[ 12833212]   +22003.54 us: phy=J speed=2 conn_dis=1 suspended=0
+[ 12833258]   SOF_RD advanced by 40 in 60 ms
+[ 12833291]   before SETUP: line=J speed=2 CONN_DIS pending=1
+[ 12836347]   after SETUP: speed=2 CONN_DIS pending=0
+[ 12836401]   SETUP to addr1: ok; lines: 7 bursts, longest 5.33 us; then 40040205(spd2 ACK TRANS)
+[ 12844476]   second SETUP: ok; SOF_RD advanced by 5 in 5 ms; speed=2
+[ 13264781] == SOF_RD
+[ 15464801]   wrap 2047 -> 0
+[ 15464898]   2199 steps: spacing min 999.97 max 1000.04 us (core poll), steps other than +1 mod 2048: 0
+[ 15464970]   total for 2199 steps: 2198999.98 us
+[ 15475506]   lines: 10 bursts
+[ 15475551]   burst   0 at 537.28 d=0.00 len=2.12 se0=0.12
+[ 15475614]   burst   1 at 1536.61 d=999.33 len=2.82 se0=0.25
+[ 15475679]   burst   2 at 2536.60 d=999.99 len=2.82 se0=0.25
+[ 15475744]   burst   3 at 3536.64 d=1000.03 len=2.75 se0=0.12
+[ 15475810]   burst   4 at 4537.28 d=1000.64 len=2.11 se0=0.12
+[ 15475875]   burst   5 at 5537.28 d=1000.00 len=1.98 se0=0.00
+[ 15488919]   SOF_EN off: SOF_RD 432 -> 432 after 5 ms -> 432 after 10 ms; on: 432 -> 432 after 3 ms
+[ 15945007]   SOF_WR=1000 with SOFs running, following SOF_RD changes:
+[ 15945055]     +0.22 us: 1000
+[ 15945085]     +110.16 us: 1001
+[ 15945117]     +1110.13 us: 1002
+[ 15945149]     +2110.10 us: 1003
+[ 15945181]     +3110.17 us: 1004
+END_OF_TEST

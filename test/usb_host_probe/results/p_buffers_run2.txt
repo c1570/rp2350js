@@ -1,0 +1,412 @@
+[   411289] == Q4 short IN packet, no LAST
+[   861186] -- 18-byte descriptor, single, 64 armed, no LAST [registers, SOF on]
+[   864251]   end state: SIE_STATUS=10041205(spd2 NAK TRANS SHORT) INTR=10081d BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[   864349]   end state: epx=[b1 --D0--:0 | b0 F-D1--:18] i1=--D0--:0
+[   864468]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008602 epx=[b1 --D0--:0 | b0 FLD1--:13] i1=--D0--:0 i2=--D0--:0
+[   864577]   reg -0.24: epx=[b1 --D0--:0 | b0 --D1-A:64]
+[   864626]   reg +0.26: ctrl=20008608
+[   864674]   reg +5.09: sie=10000201(spd2 NAK)
+[   864767]   reg +299.72: sie=10041201(spd2 NAK TRANS SHORT) intr=100819 buff=1 epx=[b1 --D0--:0 | b0 F-D1--:18]
+[  1315867] -- 18-byte descriptor, single, 64 armed, no LAST [lines, SOF off]
+[  1318923]   lines: 0 bursts before time 0, 18 after, last at +249.86
+[  1318991]   burst   0 at +0.98 d=0.00 len=4.14 se0=0.12
+[  1319054]   burst   1 at +22.96 d=21.98 len=2.12 se0=0.12
+[  1319117]   burst   2 at +26.27 d=3.31 len=0.80 se0=0.12
+[  1319179]   burst   3 at +44.38 d=18.11 len=2.69 se0=0.12
+[  1319243]   burst   4 at +48.27 d=3.88 len=0.80 se0=0.12
+[  1319305]   burst   5 at +114.22 d=65.95 len=4.46 se0=0.12
+[  1614305] -- 18-byte descriptor, double, 64+64, no LAST [registers, SOF on]
+[  1617369]   end state: SIE_STATUS=10041205(spd2 NAK TRANS SHORT) INTR=10081d BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[  1617468]   end state: epx=[b1 --D0-A:64 | b0 F-D1--:18] i1=--D0--:0
+[  1617588]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008602 epx=[b1 --D0--:0 | b0 FLD1--:13] i1=--D0--:0 i2=--D0--:0
+[  1617698]   reg -0.24: epx=[b1 --D0-A:64 | b0 --D1-A:64]
+[  1617748]   reg +0.26: ctrl=20008608
+[  1617796]   reg +5.48: sie=10000201(spd2 NAK)
+[  1617890]   reg +277.30: sie=10041201(spd2 NAK TRANS SHORT) intr=100819 buff=1 epx=[b1 --D0-A:64 | b0 F-D1--:18]
+[  2019802] -- 18-byte descriptor, double, 64+64, no LAST [lines, SOF off]
+[  2022857]   lines: 0 bursts before time 0, 22 after, last at +306.15
+[  2022925]   burst   0 at +0.98 d=0.00 len=0.24 se0=0.00
+[  2022987]   burst   1 at +2.64 d=1.66 len=2.56 se0=0.24
+[  2023049]   burst   2 at +22.34 d=19.70 len=0.81 se0=0.00
+[  2023112]   burst   3 at +24.57 d=2.23 len=0.44 se0=0.12
+[  2023175]   burst   4 at +26.20 d=1.63 len=0.93 se0=0.24
+[  2023237]   burst   5 at +44.28 d=18.07 len=0.79 se0=0.00
+[  2376737] -- 18-byte descriptor, double, interrupt per pair [registers, SOF on]
+[  2379803]   end state: SIE_STATUS=10041205(spd2 NAK TRANS SHORT) INTR=10081d BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[  2379902]   end state: epx=[b1 --D0-A:64 | b0 F-D1--:18] i1=--D0--:0
+[  2380022]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008602 epx=[b1 --D0--:0 | b0 FLD1--:13] i1=--D0--:0 i2=--D0--:0
+[  2380132]   reg -0.24: epx=[b1 --D0-A:64 | b0 --D1-A:64]
+[  2380182]   reg +0.26: ctrl=20008608
+[  2380230]   reg +5.48: sie=10000201(spd2 NAK)
+[  2380324]   reg +261.18: sie=10041201(spd2 NAK TRANS SHORT) intr=100819 buff=1 epx=[b1 --D0-A:64 | b0 F-D1--:18]
+[  2781847] -- 18-byte descriptor, double, interrupt per pair [lines, SOF off]
+[  2784904]   lines: 0 bursts before time 0, 18 after, last at +245.33
+[  2784972]   burst   0 at +0.80 d=0.00 len=4.30 se0=0.12
+[  2785034]   burst   1 at +22.24 d=21.44 len=2.72 se0=0.12
+[  2785098]   burst   2 at +26.16 d=3.92 len=0.80 se0=0.12
+[  2785160]   burst   3 at +44.80 d=18.63 len=4.14 se0=0.12
+[  2785223]   burst   4 at +66.08 d=21.28 len=2.72 se0=0.12
+[  2785286]   burst   5 at +70.00 d=3.92 len=0.80 se0=0.12
+[  3085823] -- 13-byte CSW, double, 64+64, no LAST [registers, SOF on]
+[  3088882]   end state: SIE_STATUS=00041205(spd2 TRANS SHORT) INTR=10081d BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[  3088978]   end state: epx=[b1 --D1-A:64 | b0 F-D0--:13] i1=--D0--:0
+[  3089098]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008604 epx=[b1 --D0--:0 | b0 -LD0--:31] i1=--D0--:0 i2=--D0--:0
+[  3089208]   reg -0.24: epx=[b1 --D1-A:64 | b0 --D0-A:64]
+[  3089257]   reg +0.26: ctrl=20008608
+[  3089343]   reg +15.71: sie=00041201(spd2 TRANS SHORT) intr=100819 buff=1 epx=[b1 --D1-A:64 | b0 F-D0--:13]
+[  3447859] -- 13-byte CSW, double, 64+64, no LAST [lines, SOF off]
+[  3450910]   lines: 0 bursts before time 0, 3 after, last at +16.30
+[  3450976]   burst   0 at +0.98 d=0.00 len=0.24 se0=0.00
+[  3451038]   burst   1 at +2.46 d=1.48 len=12.64 se0=0.12
+[  3451101]   burst   2 at +16.30 d=13.84 len=0.79 se0=0.12
+[  3718257] -- 13-byte CSW, interrupt endpoint, no LAST
+[  3721303]   end state: SIE_STATUS=00000205(spd2) INTR=00815 BUFF_STATUS=4 CPU_SHOULD_HANDLE=0
+[  3721392]   end state: epx=[b1 --D0--:0 | b0 -LD0--:31] i1=FLD0--:13
+[  3721512]   reg -2.11: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008604 epx=[b1 --D0--:0 | b0 -LD0--:31] i1=--D0--:0 i2=--D0--:0
+[  3721605]   reg -0.04: i1=--D0-A:64
+[  3721648]   reg +64.24: i1=FLD0--:13
+[  3721690]   reg +64.76: intr=00811 buff=4
+[  4023566] -- zero-length status, armed len 0, no LAST [registers, SOF on]
+[  4026625]   end state: SIE_STATUS=00040205(spd2 TRANS) INTR=0081d BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[  4026717]   end state: epx=[b1 --D0--:0 | b0 F-D1--:0] i1=--D0--:0
+[  4026836]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008602 epx=[b1 --D0--:0 | b0 FLD1--:13] i1=--D0--:0 i2=--D0--:0
+[  4026944]   reg -0.24: epx=[b1 --D0--:0 | b0 --D1-A:0]
+[  4026992]   reg +0.26: ctrl=20008608
+[  4027073]   reg +7.06: sie=00040201(spd2 TRANS) intr=00819 buff=1 epx=[b1 --D0--:0 | b0 F-D1--:0]
+[  4719111] -- zero-length status, armed len 0, no LAST [lines, SOF off]
+[  4722165]   lines: 0 bursts before time 0, 2 after, last at +7.59
+[  4722231]   burst   0 at +0.98 d=0.00 len=5.42 se0=0.12
+[  4722293]   burst   1 at +7.59 d=6.61 len=0.79 se0=0.12
+[  5307966] -- zero-length status, double, len 0+0, no LAST [registers, SOF on]
+[  5311027]   end state: SIE_STATUS=00040205(spd2 TRANS) INTR=0081d BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[  5311119]   end state: epx=[b1 --D0-A:0 | b0 F-D1--:0] i1=--D0--:0
+[  5311238]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008602 epx=[b1 --D0--:0 | b0 FLD1--:13] i1=--D0--:0 i2=--D0--:0
+[  5311346]   reg -0.24: epx=[b1 --D0-A:0 | b0 --D1-A:0]
+[  5311394]   reg +0.26: ctrl=20008608
+[  5311475]   reg +7.06: sie=00040201(spd2 TRANS) intr=00819 buff=1 epx=[b1 --D0-A:0 | b0 F-D1--:0]
+[  6003948] -- zero-length status, double, len 0+0, no LAST [lines, SOF off]
+[  6007003]   lines: 0 bursts before time 0, 4 after, last at +7.63
+[  6007069]   burst   0 at +0.98 d=0.00 len=0.24 se0=0.00
+[  6007131]   burst   1 at +2.64 d=1.66 len=1.80 se0=0.24
+[  6007192]   burst   2 at +6.38 d=3.74 len=0.00 se0=0.18
+[  6007254]   burst   3 at +7.63 d=1.25 len=0.79 se0=0.12
+[  6544688] -- zero-length status, armed len 64, no LAST [registers, SOF on]
+[  6547750]   end state: SIE_STATUS=00041205(spd2 TRANS SHORT) INTR=10081d BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[  6547846]   end state: epx=[b1 --D0--:0 | b0 F-D1--:0] i1=--D0--:0
+[  6547964]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008602 epx=[b1 --D0--:0 | b0 FLD1--:13] i1=--D0--:0 i2=--D0--:0
+[  6548073]   reg -0.24: epx=[b1 --D0--:0 | b0 --D1-A:64]
+[  6548122]   reg +0.26: ctrl=20008608
+[  6548207]   reg +7.06: sie=00041201(spd2 TRANS SHORT) intr=100819 buff=1 epx=[b1 --D0--:0 | b0 F-D1--:0]
+[  7240336] -- zero-length status, armed len 64, no LAST [lines, SOF off]
+[  7243390]   lines: 0 bursts before time 0, 2 after, last at +2.64
+[  7243456]   burst   0 at +0.98 d=0.00 len=0.24 se0=0.00
+[  7243518]   burst   1 at +2.64 d=1.66 len=5.76 se0=0.12
+[  7829491] -- zero-length status, armed len 0, LAST [registers, SOF on]
+[  7832549]   end state: SIE_STATUS=00040205(spd2 TRANS) INTR=0081d BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[  7832641]   end state: epx=[b1 --D0--:0 | b0 FLD1--:0] i1=--D0--:0
+[  7832760]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008602 epx=[b1 --D0--:0 | b0 FLD1--:13] i1=--D0--:0 i2=--D0--:0
+[  7832868]   reg -0.24: epx=[b1 --D0--:0 | b0 -LD1-A:0]
+[  7832916]   reg +0.26: ctrl=20008608
+[  7832997]   reg +7.06: sie=00040201(spd2 TRANS) intr=00819 buff=1 epx=[b1 --D0--:0 | b0 FLD1--:0]
+[  8477080] -- zero-length status, armed len 0, LAST [lines, SOF off]
+[  8480132]   lines: 0 bursts before time 0, 2 after, last at +7.64
+[  8480198]   burst   0 at +0.46 d=0.00 len=5.99 se0=0.12
+[  8480260]   burst   1 at +7.64 d=7.18 len=0.79 se0=0.12
+[  8480301] == Q5 no interrupt-enable bits in the endpoint control word
+[  9017387] -- short IN, LAST [registers, SOF on]
+[  9020437]   end state: SIE_STATUS=10041205(spd2 NAK TRANS SHORT) INTR=10080d BUFF_STATUS=0 CPU_SHOULD_HANDLE=0
+[  9020536]   end state: epx=[b1 --D0--:0 | b0 FLD1--:18] i1=--D0--:0
+[  9020655]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008602 epx=[b1 --D0--:0 | b0 FLD1--:13] i1=--D0--:0 i2=--D0--:0
+[  9020764]   reg -0.24: epx=[b1 --D0--:0 | b0 -LD1-A:64]
+[  9020813]   reg +0.26: ctrl=20008608
+[  9020861]   reg +5.48: sie=10000201(spd2 NAK)
+[  9020951]   reg +293.04: sie=10041201(spd2 NAK TRANS SHORT) intr=100809 epx=[b1 --D0--:0 | b0 FLD1--:18]
+[  9665058] -- short IN, LAST [lines, SOF off]
+[  9668099]   lines: 0 bursts before time 0, 24 after, last at +291.36
+[  9668167]   burst   0 at +0.98 d=0.00 len=2.14 se0=0.12
+[  9668229]   burst   1 at +4.31 d=3.33 len=0.81 se0=0.12
+[  9668291]   burst   2 at +22.96 d=18.64 len=0.24 se0=0.00
+[  9668354]   burst   3 at +24.62 d=1.66 len=2.44 se0=0.12
+[  9668417]   burst   4 at +44.42 d=19.80 len=2.68 se0=0.12
+[  9668480]   burst   5 at +48.30 d=3.88 len=0.81 se0=0.12
+[ 10157758] -- short IN, no LAST [registers, SOF on]
+[ 10160809]   end state: SIE_STATUS=10041205(spd2 NAK TRANS SHORT) INTR=10080d BUFF_STATUS=0 CPU_SHOULD_HANDLE=0
+[ 10160908]   end state: epx=[b1 --D0--:0 | b0 F-D1--:18] i1=--D0--:0
+[ 10161027]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008602 epx=[b1 --D0--:0 | b0 FLD1--:13] i1=--D0--:0 i2=--D0--:0
+[ 10161136]   reg -0.24: epx=[b1 --D0--:0 | b0 --D1-A:64]
+[ 10161186]   reg +0.26: ctrl=20008608
+[ 10161234]   reg +5.48: sie=10000201(spd2 NAK)
+[ 10161324]   reg +283.20: sie=10041201(spd2 NAK TRANS SHORT) intr=100809 epx=[b1 --D0--:0 | b0 F-D1--:18]
+[ 10853300] -- short IN, no LAST [lines, SOF off]
+[ 10856342]   lines: 0 bursts before time 0, 17 after, last at +274.57
+[ 10856410]   burst   0 at +0.46 d=0.00 len=2.69 se0=0.12
+[ 10856472]   burst   1 at +4.34 d=3.88 len=0.80 se0=0.12
+[ 10856535]   burst   2 at +22.63 d=18.28 len=4.48 se0=0.12
+[ 10856598]   burst   3 at +44.25 d=21.62 len=0.81 se0=0.00
+[ 10856661]   burst   4 at +46.48 d=2.23 len=2.56 se0=0.24
+[ 10856724]   burst   5 at +66.18 d=19.70 len=2.71 se0=0.12
+[ 11398871] -- full 64-byte IN, LAST [registers, SOF on]
+[ 11401921]   end state: SIE_STATUS=00040205(spd2 TRANS) INTR=0080d BUFF_STATUS=0 CPU_SHOULD_HANDLE=0
+[ 11402014]   end state: epx=[b1 --D0--:0 | b0 FLD0--:64] i1=--D0--:0
+[ 11402133]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008604 epx=[b1 --D0--:0 | b0 -LD0--:31] i1=--D0--:0 i2=--D0--:0
+[ 11402242]   reg -0.24: epx=[b1 --D0--:0 | b0 -LD0-A:64]
+[ 11402291]   reg +0.26: ctrl=20008608
+[ 11402370]   reg +105.39: sie=00040201(spd2 TRANS) intr=00809 epx=[b1 --D0--:0 | b0 FLD0--:64]
+[ 12045989] -- full 64-byte IN, LAST [lines, SOF off]
+[ 12049033]   lines: 0 bursts before time 0, 2 after, last at +48.90
+[ 12049100]   burst   0 at +0.98 d=0.00 len=46.33 se0=0.12
+[ 12049163]   burst   1 at +48.90 d=47.92 len=2.15 se0=0.12
+[ 12693022] -- full 64-byte IN, no LAST [registers, SOF on]
+[ 12696072]   end state: SIE_STATUS=00000205(spd2) INTR=00805 BUFF_STATUS=0 CPU_SHOULD_HANDLE=0
+[ 12696161]   end state: epx=[b1 --D0--:0 | b0 F-D0--:64] i1=--D0--:0
+[ 12696280]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008604 epx=[b1 --D0--:0 | b0 -LD0--:31] i1=--D0--:0 i2=--D0--:0
+[ 12696389]   reg -0.24: epx=[b1 --D0--:0 | b0 --D0-A:64]
+[ 12696438]   reg +0.26: ctrl=20008608
+[ 12696498]   reg +49.54: epx=[b1 --D0--:0 | b0 F-D0--:64]
+[ 13291989] -- full 64-byte IN, no LAST [lines, SOF off]
+[ 13295035]   lines: 0 bursts before time 0, 1 after, last at +0.80
+[ 13295101]   burst   0 at +0.80 d=0.00 len=50.28 se0=0.12
+[ 13938639] -- double, 2 full INs, LAST on buffer 1 [registers, SOF on]
+[ 13941696]   end state: SIE_STATUS=00040205(spd2 TRANS) INTR=0080d BUFF_STATUS=0 CPU_SHOULD_HANDLE=0
+[ 13941789]   end state: epx=[b1 FLD1--:64 | b0 F-D0--:64] i1=--D0--:0
+[ 13941909]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008604 epx=[b1 --D0--:0 | b0 -LD0--:31] i1=--D0--:0 i2=--D0--:0
+[ 13942018]   reg -0.24: epx=[b1 -LD1-A:64 | b0 --D0-A:64]
+[ 13942068]   reg +0.26: ctrl=20008608
+[ 13942128]   reg +49.54: epx=[b1 -LD1-A:64 | b0 F-D0--:64]
+[ 13942200]   reg +100.77: epx=[b1 FLD1--:64 | b0 F-D0--:64]
+[ 13942265]   reg +101.26: sie=00040201(spd2 TRANS) intr=00809
+[ 14586366] -- double, 2 full INs, LAST on buffer 1 [lines, SOF off]
+[ 14589418]   lines: 0 bursts before time 0, 5 after, last at +133.40
+[ 14589486]   burst   0 at +0.46 d=0.00 len=2.72 se0=0.12
+[ 14589548]   burst   1 at +4.38 d=3.92 len=46.90 se0=0.12
+[ 14589611]   burst   2 at +91.12 d=86.74 len=14.57 se0=0.12
+[ 14589676]   burst   3 at +107.12 d=15.99 len=25.03 se0=0.12
+[ 14589741]   burst   4 at +133.40 d=26.28 len=7.80 se0=0.12
+[ 15185213] -- double, 2 full INs, no LAST [registers, SOF on]
+[ 15188264]   end state: SIE_STATUS=00000205(spd2) INTR=00805 BUFF_STATUS=0 CPU_SHOULD_HANDLE=0
+[ 15188353]   end state: epx=[b1 F-D1--:64 | b0 F-D0--:64] i1=--D0--:0
+[ 15188473]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008604 epx=[b1 --D0--:0 | b0 -LD0--:31] i1=--D0--:0 i2=--D0--:0
+[ 15188583]   reg -0.24: epx=[b1 --D1-A:64 | b0 --D0-A:64]
+[ 15188633]   reg +0.26: ctrl=20008608
+[ 15188694]   reg +49.93: epx=[b1 --D1-A:64 | b0 F-D0--:64]
+[ 15188765]   reg +101.16: epx=[b1 F-D1--:64 | b0 F-D0--:64]
+[ 15783689] -- double, 2 full INs, no LAST [lines, SOF off]
+[ 15786736]   lines: 0 bursts before time 0, 7 after, last at +101.60
+[ 15786804]   burst   0 at +0.98 d=0.00 len=46.35 se0=0.12
+[ 15786867]   burst   1 at +48.92 d=47.94 len=2.25 se0=0.24
+[ 15786930]   burst   2 at +52.54 d=3.62 len=13.03 se0=0.00
+[ 15786994]   burst   3 at +67.00 d=14.45 len=10.58 se0=0.00
+[ 15787058]   burst   4 at +79.00 d=12.00 len=10.58 se0=0.00
+[ 15787121]   burst   5 at +91.00 d=12.00 len=9.41 se0=0.12
+[ 16382589] -- interrupt endpoint, full IN, LAST
+[ 16385632]   end state: SIE_STATUS=00000205(spd2) INTR=00805 BUFF_STATUS=0 CPU_SHOULD_HANDLE=0
+[ 16385722]   end state: epx=[b1 --D0--:0 | b0 -LD0--:31] i1=FLD0--:64
+[ 16385841]   reg -2.11: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008604 epx=[b1 --D0--:0 | b0 -LD0--:31] i1=--D0--:0 i2=--D0--:0
+[ 16385934]   reg -0.04: i1=-LD0-A:64
+[ 16385978]   reg +789.94: i1=FLD0--:64
+[ 16933256] -- interrupt endpoint, full IN, no LAST
+[ 16936300]   end state: SIE_STATUS=00000205(spd2) INTR=00805 BUFF_STATUS=0 CPU_SHOULD_HANDLE=0
+[ 16936390]   end state: epx=[b1 --D0--:0 | b0 -LD0--:31] i1=FLD0--:64
+[ 16936509]   reg -2.11: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008604 epx=[b1 --D0--:0 | b0 -LD0--:31] i1=--D0--:0 i2=--D0--:0
+[ 16936602]   reg -0.04: i1=--D0-A:64
+[ 16936646]   reg +965.36: i1=FLD0--:64
+[ 16936675] == Q5 for comparison, with enables
+[ 17628502] -- per buffer: 2 full INs, no LAST [registers, SOF on]
+[ 17631555]   end state: SIE_STATUS=00000205(spd2) INTR=00815 BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[ 17631644]   end state: epx=[b1 F-D1--:64 | b0 F-D0--:64] i1=--D0--:0
+[ 17631765]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008604 epx=[b1 --D0--:0 | b0 -LD0--:31] i1=--D0--:0 i2=--D0--:0
+[ 17631875]   reg -0.24: epx=[b1 --D1-A:64 | b0 --D0-A:64]
+[ 17631924]   reg +0.26: ctrl=20008608
+[ 17631993]   reg +49.93: intr=00811 buff=1 epx=[b1 --D1-A:64 | b0 F-D0--:64]
+[ 17632073]   reg +101.10: epx=[b1 F-D1--:64 | b0 F-D0--:64]
+[ 18275542] -- per buffer: 2 full INs, no LAST [lines, SOF off]
+[ 18278592]   lines: 0 bursts before time 0, 6 after, last at +101.65
+[ 18278660]   burst   0 at +0.98 d=0.00 len=46.38 se0=0.12
+[ 18278723]   burst   1 at +48.61 d=47.63 len=15.68 se0=0.24
+[ 18278787]   burst   2 at +65.72 d=17.10 len=10.58 se0=0.00
+[ 18278851]   burst   3 at +77.72 d=12.00 len=10.58 se0=0.00
+[ 18278916]   burst   4 at +89.72 d=12.00 len=10.74 se0=0.12
+[ 18278980]   burst   5 at +101.65 d=11.93 len=0.81 se0=0.12
+[ 18922496] -- per pair: 2 full INs, no LAST [registers, SOF on]
+[ 18925548]   end state: SIE_STATUS=00000205(spd2) INTR=00815 BUFF_STATUS=1 CPU_SHOULD_HANDLE=1
+[ 18925637]   end state: epx=[b1 F-D1--:64 | b0 F-D0--:64] i1=--D0--:0
+[ 18925758]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008604 epx=[b1 --D0--:0 | b0 -LD0--:31] i1=--D0--:0 i2=--D0--:0
+[ 18925867]   reg -0.24: epx=[b1 --D1-A:64 | b0 --D0-A:64]
+[ 18925917]   reg +0.26: ctrl=20008608
+[ 18925978]   reg +49.54: epx=[b1 --D1-A:64 | b0 F-D0--:64]
+[ 18926057]   reg +101.16: intr=00811 buff=1 epx=[b1 F-D1--:64 | b0 F-D0--:64]
+[ 19570099] -- per pair: 2 full INs, no LAST [lines, SOF off]
+[ 19573148]   lines: 0 bursts before time 0, 6 after, last at +90.94
+[ 19573215]   burst   0 at +0.98 d=0.00 len=0.62 se0=0.00
+[ 19573277]   burst   1 at +2.84 d=1.86 len=0.24 se0=0.12
+[ 19573339]   burst   2 at +4.27 d=1.43 len=61.24 se0=0.12
+[ 19573403]   burst   3 at +66.94 d=62.66 len=10.58 se0=0.00
+[ 19573467]   burst   4 at +78.94 d=12.00 len=10.58 se0=0.00
+[ 19573531]   burst   5 at +90.94 d=12.00 len=11.43 se0=0.12
+[ 20169003] -- per pair: only buffer 0 armed, no LAST [registers, SOF on]
+[ 20172060]   end state: SIE_STATUS=00000205(spd2) INTR=00805 BUFF_STATUS=0 CPU_SHOULD_HANDLE=0
+[ 20172149]   end state: epx=[b1 --D1--:0 | b0 F-D0--:64] i1=--D0--:0
+[ 20172268]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008604 epx=[b1 --D0--:0 | b0 -LD0--:31] i1=--D0--:0 i2=--D0--:0
+[ 20172377]   reg -0.24: epx=[b1 --D1--:0 | b0 --D0-A:64]
+[ 20172427]   reg +0.26: ctrl=20008608
+[ 20172486]   reg +49.93: epx=[b1 --D1--:0 | b0 F-D0--:64]
+[ 20815999] -- per pair: only buffer 0 armed, no LAST [lines, SOF off]
+[ 20819052]   lines: 0 bursts before time 0, 1 after, last at +0.46
+[ 20819119]   burst   0 at +0.46 d=0.00 len=50.78 se0=0.12
+[ 21463022] -- per pair: only buffer 0 armed, LAST [registers, SOF on]
+[ 21466079]   end state: SIE_STATUS=00040205(spd2 TRANS) INTR=0081d BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[ 21466171]   end state: epx=[b1 --D1--:0 | b0 FLD0--:64] i1=--D0--:0
+[ 21466291]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008604 epx=[b1 --D0--:0 | b0 -LD0--:31] i1=--D0--:0 i2=--D0--:0
+[ 21466400]   reg -0.24: epx=[b1 --D1--:0 | b0 -LD0-A:64]
+[ 21466449]   reg +0.26: ctrl=20008608
+[ 21466531]   reg +49.93: sie=00040201(spd2 TRANS) intr=00819 buff=1 epx=[b1 --D1--:0 | b0 FLD0--:64]
+[ 22062131] -- per pair: only buffer 0 armed, LAST [lines, SOF off]
+[ 22065181]   lines: 0 bursts before time 0, 3 after, last at +4.27
+[ 22065248]   burst   0 at +0.98 d=0.00 len=0.62 se0=0.00
+[ 22065310]   burst   1 at +2.84 d=1.86 len=0.24 se0=0.12
+[ 22065372]   burst   2 at +4.27 d=1.43 len=46.88 se0=0.12
+[ 22655485] -- OUT 31, LAST, no enables
+[ 22658527]   end state: SIE_STATUS=40040205(spd2 ACK TRANS) INTR=0080d BUFF_STATUS=0 CPU_SHOULD_HANDLE=0
+[ 22658622]   end state: epx=[b1 --D0--:0 | b0 -LD0--:31] i1=--D0--:0
+[ 22658741]   reg -2.38: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008608 epx=[b1 --D0--:0 | b0 FLD1--:13] i1=--D0--:0 i2=--D0--:0
+[ 22658851]   reg -0.33: epx=[b1 --D0--:0 | b0 FLD0--:31]
+[ 22658926]   reg +0.20: ctrl=20008604 epx=[b1 --D0--:0 | b0 FLD0-A:31]
+[ 22659024]   reg +29.40: sie=40040201(spd2 ACK TRANS) intr=00809 epx=[b1 --D0--:0 | b0 -LD0--:31]
+[ 23200655] -- OUT 31, no LAST, no enables
+[ 23203697]   end state: SIE_STATUS=40000205(spd2 ACK) INTR=00805 BUFF_STATUS=0 CPU_SHOULD_HANDLE=0
+[ 23203789]   end state: epx=[b1 --D0--:0 | b0 --D0--:31] i1=--D0--:0
+[ 23203908]   reg -2.38: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008608 epx=[b1 --D0--:0 | b0 FLD1--:13] i1=--D0--:0 i2=--D0--:0
+[ 23204017]   reg -0.33: epx=[b1 --D0--:0 | b0 F-D0--:31]
+[ 23204092]   reg +0.20: ctrl=20008604 epx=[b1 --D0--:0 | b0 F-D0-A:31]
+[ 23204183]   reg +29.40: sie=40000201(spd2 ACK) epx=[b1 --D0--:0 | b0 --D0--:31]
+[ 23842303] -- OUT 31, no LAST, per buffer
+[ 23845345]   end state: SIE_STATUS=40000205(spd2 ACK) INTR=00815 BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[ 23845436]   end state: epx=[b1 --D0--:0 | b0 --D0--:31] i1=--D0--:0
+[ 23845556]   reg -2.38: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008608 epx=[b1 --D0--:0 | b0 FLD1--:13] i1=--D0--:0 i2=--D0--:0
+[ 23845664]   reg -0.33: epx=[b1 --D0--:0 | b0 F-D0--:31]
+[ 23845739]   reg +0.20: ctrl=20008604 epx=[b1 --D0--:0 | b0 F-D0-A:31]
+[ 23845838]   reg +29.40: sie=40000201(spd2 ACK) intr=00811 buff=1 epx=[b1 --D0--:0 | b0 --D0--:31]
+[ 23845898] == Q8 buffer addresses past 4 KiB
+[ 24435854] -- IN, EPX buffer address 0x1200: ok, len 18
+[ 24435974]     found at DPRAM 0x200
+[ 25031923] -- IN, EPX buffer address 0x2200: ok, len 18
+[ 25032042]     found at DPRAM 0x200
+[ 25628479] -- IN, EPX buffer address 0x4200: ok, len 18
+[ 25628598]     found at DPRAM 0x200
+[ 26176569] -- IN, EPX buffer address 0x8200: ok, len 18
+[ 26176688]     found at DPRAM 0x200
+[ 26772638] -- IN, EPX buffer address 0xff80: ok, len 18
+[ 26773287]     found at DPRAM 0xf80
+[ 27368989] -- OUT, EPX buffer address 0x1200 with a CBW at DPRAM 0x200: ok; CSW good: the device got the CBW (0)
+[ 27916327] -- OUT, EPX buffer address 0x2200 with a CBW at DPRAM 0x200: ok; CSW good: the device got the CBW (0)
+[ 28463206] -- OUT, EPX buffer address 0x4200 with a CBW at DPRAM 0x200: ok; CSW good: the device got the CBW (0)
+[ 29010666] -- OUT, EPX buffer address 0x8200 with a CBW at DPRAM 0x200: ok; CSW good: the device got the CBW (0)
+[ 29514842] -- double IN, EPX buffer address 0x0fc0 (buffer 1 would be at 0x1000): ok
+[ 29514894]   packet 0:
+[ 29515509]     found at DPRAM 0xfc0
+[ 29515536]   packet 1:
+[ 29515559]     found at DPRAM 0x000
+[ 29516313]   DPRAM 0x000..0x007: 31 31 31 31 31 31 31 31
+[ 30211557] -- interrupt endpoint IN, buffer address 0x1200: buffer control FLD0--:64
+[ 30211687]     found at DPRAM 0x200
+[ 30212366] == Q9 SETUP with a data phase in one START_TRANS
+[ 30850542] -- GET_DESCRIPTOR 18 + RECEIVE_DATA [registers, SOF on]
+[ 30853604]   end state: SIE_STATUS=50041205(spd2 ACK NAK TRANS SHORT) INTR=10081d BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[ 30853705]   end state: epx=[b1 --D0--:0 | b0 FLD1--:18] i1=--D0--:0
+[ 30853823]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008608 epx=[b1 --D0--:0 | b0 --D0--:0] i1=--D0--:0 i2=--D0--:0
+[ 30853932]   reg -0.25: epx=[b1 --D0--:0 | b0 -LD1--:64]
+[ 30854007]   reg +0.25: ctrl=2000860a epx=[b1 --D0--:0 | b0 -LD1-A:64]
+[ 30854073]   reg +31.04: sie=40000201(spd2 ACK)
+[ 30854129]   reg +36.18: sie=50000201(spd2 ACK NAK)
+[ 30854227]   reg +356.78: sie=50041201(spd2 ACK NAK TRANS SHORT) intr=100819 buff=1 epx=[b1 --D0--:0 | b0 FLD1--:18]
+[ 31498761] -- GET_DESCRIPTOR 18 + RECEIVE_DATA [lines, SOF off]
+[ 31501811]   lines: 0 bursts before time 0, 31 after, last at +340.25
+[ 31501879]   burst   0 at +0.85 d=0.00 len=7.28 se0=0.12
+[ 31501941]   burst   1 at +9.73 d=8.88 len=0.24 se0=0.00
+[ 31502003]   burst   2 at +11.22 d=1.48 len=7.70 se0=0.12
+[ 31502066]   burst   3 at +36.23 d=25.01 len=4.59 se0=0.12
+[ 31502130]   burst   4 at +58.31 d=22.08 len=4.46 se0=0.12
+[ 32097787] -- same, buffer armed 200 us later [registers, SOF on]
+[ 32101048]   end state: SIE_STATUS=50041205(spd2 ACK NAK TRANS SHORT) INTR=10081d BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[ 32101149]   end state: epx=[b1 --D0--:0 | b0 FLD1--:18] i1=--D0--:0
+[ 32101268]   reg -2.16: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008608 epx=[b1 --D0--:0 | b0 --D0--:0] i1=--D0--:0 i2=--D0--:0
+[ 32101357]   reg -0.11: ctrl=2000860a
+[ 32101405]   reg +13.99: sie=40000201(spd2 ACK)
+[ 32101471]   reg +199.99: epx=[b1 --D0--:0 | b0 -LD1-A:64]
+[ 32101533]   reg +204.81: sie=50000201(spd2 ACK NAK)
+[ 32101631]   reg +328.74: sie=50041201(spd2 ACK NAK TRANS SHORT) intr=100819 buff=1 epx=[b1 --D0--:0 | b0 FLD1--:18]
+[ 32745141] -- same, buffer armed 200 us later [lines, SOF off]
+[ 32748390]   lines: 0 bursts before time 0, 14 after, last at +313.92
+[ 32748458]   burst   0 at +0.46 d=0.00 len=2.62 se0=0.12
+[ 32748520]   burst   1 at +4.30 d=3.84 len=9.29 se0=0.12
+[ 32748583]   burst   2 at +199.94 d=195.63 len=2.28 se0=0.00
+[ 32748648]   burst   3 at +203.98 d=4.04 len=0.79 se0=0.12
+[ 32748712]   burst   4 at +222.44 d=18.45 len=2.28 se0=0.12
+[ 33286195] -- SET_CONFIGURATION + RECEIVE_DATA (status) [registers, SOF on]
+[ 33289258]   end state: SIE_STATUS=40040205(spd2 ACK TRANS) INTR=0081d BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[ 33289352]   end state: epx=[b1 --D0--:0 | b0 FLD1--:0] i1=--D0--:0
+[ 33289470]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008608 epx=[b1 --D0--:0 | b0 --D0--:0] i1=--D0--:0 i2=--D0--:0
+[ 33289578]   reg -0.25: epx=[b1 --D0--:0 | b0 -LD1--:0]
+[ 33289652]   reg +0.25: ctrl=2000860a epx=[b1 --D0--:0 | b0 -LD1-A:0]
+[ 33289717]   reg +14.13: sie=40000201(spd2 ACK)
+[ 33289806]   reg +20.84: sie=40040201(spd2 ACK TRANS) intr=00819 buff=1 epx=[b1 --D0--:0 | b0 FLD1--:0]
+[ 33885418] -- SET_CONFIGURATION + RECEIVE_DATA (status) [lines, SOF off]
+[ 33888473]   lines: 0 bursts before time 0, 2 after, last at +14.79
+[ 33888540]   burst   0 at +0.33 d=0.00 len=13.26 se0=0.12
+[ 33888603]   burst   1 at +14.79 d=14.46 len=7.48 se0=0.12
+[ 34377262] -- SET_DESCRIPTOR 8 + SEND_DATA [registers, SOF on]
+[ 34380318]   end state: SIE_STATUS=60000205(spd2 ACK STALL) INTR=00c05 BUFF_STATUS=0 CPU_SHOULD_HANDLE=0
+[ 34380413]   end state: epx=[b1 --D0--:0 | b0 -LD1--:8] i1=--D0--:0
+[ 34380531]   reg -2.29: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008608 epx=[b1 --D0--:0 | b0 --D0--:0] i1=--D0--:0 i2=--D0--:0
+[ 34380639]   reg -0.25: epx=[b1 --D0--:0 | b0 FLD1--:8]
+[ 34380713]   reg +0.25: ctrl=20008606 epx=[b1 --D0--:0 | b0 FLD1-A:8]
+[ 34380778]   reg +14.13: sie=40000201(spd2 ACK)
+[ 34380864]   reg +27.92: sie=60000201(spd2 ACK STALL) intr=00c01 epx=[b1 --D0--:0 | b0 -LD1--:8]
+[ 34976560] -- SET_DESCRIPTOR 8 + SEND_DATA [lines, SOF off]
+[ 34979608]   lines: 0 bursts before time 0, 5 after, last at +25.58
+[ 34979675]   burst   0 at +0.33 d=0.00 len=9.72 se0=0.12
+[ 34979738]   burst   1 at +11.30 d=10.96 len=2.36 se0=0.24
+[ 34979801]   burst   2 at +14.86 d=3.56 len=2.21 se0=0.24
+[ 34979864]   burst   3 at +18.26 d=3.40 len=5.90 se0=0.00
+[ 34979926]   burst   4 at +25.58 d=7.32 len=2.06 se0=0.18
+[ 34979968] == Q10 double buffering, interrupt per buffer (data byte = 0x30 + packet)
+[ 35425494] -- both armed; each finished half re-armed at once
+[ 35425591]   step: buffer 0 done (F-D0--:64), its data 30; BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[ 35425662]   step: buffer 1 done (F-D1--:64), its data 31; BUFF_STATUS=1 CPU_SHOULD_HANDLE=1
+[ 35425733]   step: buffer 0 done (F-D0--:64), its data 32; BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[ 35425804]   step: buffer 1 done (F-D1--:64), its data 33; BUFF_STATUS=1 CPU_SHOULD_HANDLE=1
+[ 35425875]   step: buffer 0 done (F-D0--:64), its data 34; BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[ 35425946]   step: buffer 1 done (F-D1--:64), its data 35; BUFF_STATUS=1 CPU_SHOULD_HANDLE=1
+[ 35426017]   step: buffer 0 done (F-D0--:64), its data 36; BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[ 35426087]   step: buffer 1 done (FLD1--:64), its data 37; BUFF_STATUS=1 CPU_SHOULD_HANDLE=1
+[ 35426160]   SIE_STATUS=00040205(spd2 TRANS)
+[ 36069753] -- only buffer 0 armed, twice; then the SEL bit
+[ 36069848]   first: buffer 0 done (F-D0--:64), its data 30; BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[ 36071932]   buffer 0 again: nothing completes within 2 ms; epx=[b1 --D0--:0 | b0 --D1-A:64]
+[ 36074008]   buffer 0 with SEL: nothing completes within 2 ms; epx=[b1 --D0--:0 | b0 --D1-A:64]
+[ 36076086]   buffer 0 with SEL, 32-bit write: nothing completes within 2 ms; epx=[b1 --D0--:0 | b0 --D1-A:64]
+[ 36076259]   after arming buffer 1 too: buffer 1 done (F-D0--:64), its data 32; BUFF_STATUS=1 CPU_SHOULD_HANDLE=1
+[ 36076341]   and then: buffer 0 done (F-D1--:64), its data 33; BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[ 36671491] -- only buffer 1 armed at first
+[ 36673541]   buffer 1 alone: nothing completes within 2 ms; epx=[b1 --D0-A:64 | b0 --D0--:0]
+[ 36673715]   after arming buffer 0 too: buffer 0 done (F-D1--:64), its data 31; BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[ 36673796]   and then: buffer 1 done (F-D0--:64), its data 32; BUFF_STATUS=1 CPU_SHOULD_HANDLE=1
+[ 37269009] -- one buffer, then a new START with both armed
+[ 37269117]   first transfer: buffer 0 done (FLD0--:64), its data 30; BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[ 37269195]   first transfer: 00040205(spd2 TRANS)
+[ 37269758]   second transfer after 500 us: epx=[b1 F-D0--:64 | b0 F-D1--:64] data b0=31 b1=32 CPU_SHOULD_HANDLE=0 00000205(spd2)
+[ 37865487] -- one buffer, then a new START with both armed and SEL
+[ 37865587]   first transfer: buffer 0 done (FLD0--:64), its data 30; BUFF_STATUS=1 CPU_SHOULD_HANDLE=0
+[ 37865665]   first transfer: 00040205(spd2 TRANS)
+[ 37866227]   second transfer after 500 us: epx=[b1 F-D0--:64 | b0 F-D1--:64] data b0=31 b1=32 CPU_SHOULD_HANDLE=0 00000205(spd2)
+[ 38413562] -- buffer expects the wrong data toggle
+[ 38416632]   after 3 ms: epx=[b1 --D0--:0 | b0 FLD1--:64] data 31 SIE_STATUS=80840205(spd2 DSEQ EPERR TRANS) INTR=20083d
+[ 38416782]   reg -1.96: sie=00000201(spd2) intr=00801 buff=0 ctrl=20008604 epx=[b1 --D0--:0 | b0 -LD1-A:64] i1=--D0--:0 i2=--D0--:0
+[ 38416871]   reg +0.06: ctrl=20008608
+[ 38416928]   reg +5.68: sie=80800201(spd2 DSEQ EPERR) intr=200821
+[ 38417031]   reg +101.29: sie=80840201(spd2 DSEQ EPERR TRANS) intr=200839 buff=1 epx=[b1 --D0--:0 | b0 FLD1--:64]
+[ 39012334] -- both complete before BUFF_STATUS is cleared
+[ 39013392]   read 0: BUFF_STATUS=1 CPU_SHOULD_HANDLE=0 epx=[b1 F-D1--:64 | b0 F-D0--:64]
+[ 39013476]   read 1: BUFF_STATUS=1 CPU_SHOULD_HANDLE=1 epx=[b1 F-D1--:64 | b0 F-D0--:64]
+[ 39013559]   read 2: BUFF_STATUS=0 CPU_SHOULD_HANDLE=1 epx=[b1 F-D1--:64 | b0 F-D0--:64]
+END_OF_TEST

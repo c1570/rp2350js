@@ -1,0 +1,42 @@
+[   427721] == single transactions, START_TRANS to TRANS_COMPLETE (us)
+[   577350]   SETUP                        no NAK  n=150 min 13.84 median 13.92 max 14.04
+[   907801]   IN 8 (data after 2 ms)       no NAK  n=110 min 12.26 median 12.34 max 12.42
+[  1237682]   IN 18 (data after 2 ms)      no NAK  n=110 min 18.98 median 19.06 max 19.14
+[  1347541]   IN 8 (straight after SETUP)  no NAK  n=110 min 12.34 median 12.34 max 12.42
+[  1457421]   IN 18 (straight after SETUP) no NAK  n=110 min 18.98 median 19.06 max 19.14
+[  1697315]   OUT 31 (CBW)                 no NAK  n=120 min 29.31 median 29.40 max 29.56
+[  1697430]   IN 13 (CSW)                  no NAK  n=120 min 15.62 median 15.70 max 15.78
+[  1841276]   IN 64, all zeros             no NAK  n=144 min 49.70 median 49.78 max 49.86
+[  1985818]   IN 64, all ones              no NAK  n=144 min 56.82 median 56.90 max 56.98
+[  2129770]   OUT 64, all zeros            no NAK  n=144 min 51.39 median 51.48 max 51.56
+[  2273711]   OUT 64, all ones             no NAK  n=144 min 58.49 median 58.59 max 58.68
+[  2273768] == double-buffered transfers of 144 packets: time between buffer completions (us)
+[  2287323]   IN, all zeros                no NAK  n=143 min 51.25 median 51.33 max 98.50
+[  2287407]   IN, all zeros                7 whole frames, packets per frame (count:frames): 19:7; 7610.23 us for 144 packets
+[  2302755]   IN, all ones                 no NAK  n=143 min 58.34 median 58.44 max 123.80
+[  2302839]   IN, all ones                 8 whole frames, packets per frame (count:frames): 16:8; 8989.98 us for 144 packets
+[  2311402]   OUT, all zeros               no NAK  n=143 min 51.25 median 51.34 max 76.04
+[  2311486]   OUT, all zeros               7 whole frames, packets per frame (count:frames): 19:7; 7589.35 us for 144 packets
+[  2321837]   OUT, all ones                no NAK  n=143 min 58.34 median 58.50 max 123.73
+[  2321921]   OUT, all ones                8 whole frames, packets per frame (count:frames): 16:8; 8976.10 us for 144 packets
+[  2321996] == stick latency, 1-block READ10/WRITE10, from one transaction's end to the next's (us)
+[  3287318]   CBW sent -> first data in            n=120 min 423.00 median 654.36 max 783.24
+[  3287436]   data read -> CSW in                  n=120 min 17.20 median 17.28 max 80.56
+[  3287659]   data written -> CSW in               n=120 min 324.26 median 386.20 max 128590.85
+[  3287718] == NAK retry spacing
+[  3883000] -- NAK_POLL reads 00104010 before any write
+[  3883037] -- bulk IN with no command outstanding on EPX, SOF off, 8 ms window
+[  3891771]   DELAY_FS 1                   spacing n=320 min 4.49 median 7.00 max 69.09
+[  3902392]   DELAY_FS 4                   spacing n=320 min 9.32 median 10.00 max 70.00
+[  3912965]   DELAY_FS 16                  spacing n=320 min 20.05 median 22.00 max 80.26
+[  3923352]   DELAY_FS 64                  spacing n=108 min 69.32 median 69.98 max 139.94
+[  3933660]   DELAY_FS 255                 spacing n= 27 min 260.36 median 260.96 max 521.99
+[  3943945]   DELAY_FS 1023                spacing n=  5 min 1028.40 median 1029.54 max 2057.96
+[  3946004] -- the same on an interrupt endpoint (interval 0), SOF off, 8 ms window
+[  3954079]   DELAY_FS 1                   spacing n=  6 min 997.62 median 1000.06 max 1999.92
+[  3964164]   DELAY_FS 4                   spacing n=  6 min 997.62 median 1000.04 max 1999.93
+[  3974250]   DELAY_FS 16                  spacing n=  6 min 999.93 median 1000.07 max 1999.38
+[  3984335]   DELAY_FS 64                  spacing n=  5 min 999.96 median 1000.04 max 2000.00
+[  3994421]   DELAY_FS 255                 spacing n=  6 min 999.42 median 1000.01 max 1999.96
+[  4004508]   DELAY_FS 1023                spacing n=  6 min 999.93 median 1000.04 max 1999.97
+END_OF_TEST

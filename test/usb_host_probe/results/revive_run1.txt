@@ -1,0 +1,14 @@
+[  2259370] revive: enumeration step 1: rx-timeout, 08000209(spd2 RXTO)
+[  2264727] revive: 0 addresses answer a SETUP
+[  2266867] revive: holding SE0 for 500 ms, lines DP/DM=0
+[  5018111] revive: enumeration step 1: rx-timeout, 08000209(spd2 RXTO)
+[  5020264] revive: holding SE0 for 3000 ms, lines DP/DM=0
+[ 10271508] revive: enumeration step 1: rx-timeout, 08000205(spd2 RXTO)
+[ 10273661] revive: holding SE0 for 15000 ms, lines DP/DM=0
+[ 27524906] revive: enumeration step 1: rx-timeout, 08000209(spd2 RXTO)
+[ 27526059] revive: bus idle for 10000 ms
+[ 39777294] revive: enumeration step 1: rx-timeout, 08000205(spd2 RXTO)
+[ 39778447] revive: bus idle for 60000 ms
+[102029682] revive: enumeration step 1: rx-timeout, 08000209(spd2 RXTO)
+[102029727] revive: the device does not come back FAIL
+END_OF_TEST

@@ -1,0 +1,72 @@
+[   458341] == Q12 (times in us after START_TRANS)
+[   458373] -- SETUP, SOFs running throughout
+[   863165]   pause 0 us                         n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..13.89
+[   867434]   pause 100 us                       n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..66.16
+[   889673]   pause 1000 us                      n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..49.22
+[   931915]   pause 2000 us                      n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..52.29
+[   992078]   pause 2900 us                      n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..13.89
+[  1056265]   pause 3100 us                      n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..33.22
+[  1138570]   pause 4000 us                      n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..52.29
+[  1240809]   pause 5000 us                      n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..51.22
+[  1443050]   pause 10000 us                     n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..13.89
+[  2445326]   pause 50000 us                     n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..79.22
+[ 12447605]   pause 500000 us                    n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..50.29
+[ 12447690] -- SETUP, SOFs off during the pause
+[ 12751888]   pause 0 us                         n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..51.36
+[ 12796163]   pause 100 us                       n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..65.36
+[ 12858403]   pause 1000 us                      n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..54.29
+[ 12940645]   pause 2000 us                      n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..48.42
+[ 13040942]   pause 2900 us                      n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..79.36
+[ 13705211]   pause 3100 us                      n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 18.42..18.69
+[ 14387474]   pause 4000 us                      n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 18.56..18.69
+[ 15089738]   pause 5000 us                      n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 18.56..18.69
+[ 15892006]   pause 10000 us                     n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 18.42..18.69
+[ 17494278]   pause 50000 us                     n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 18.56..18.69
+[ 17494362] -- SETUP, SOFs off throughout (> 3 ms is a suspend)
+[ 17758599]   pause 0 us                         n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..45.62
+[ 17762836]   pause 100 us                       n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..29.09
+[ 17785082]   pause 1000 us                      n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..60.02
+[ 17827326]   pause 2000 us                      n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..44.96
+[ 17887618]   pause 2900 us                      n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..44.96
+[ 17986372]   pause 3100 us                      n=20 ack= 0 nak= 0 rxto= 0 rxto-then-ack=0 none=20 2nd-bad=20 ack at 0.00..0.00
+[ 18103711]   pause 4000 us                      n=20 ack= 0 nak= 0 rxto= 0 rxto-then-ack=0 none=20 2nd-bad=20 ack at 0.00..0.00
+[ 18241050]   pause 5000 us                      n=20 ack= 0 nak= 0 rxto= 0 rxto-then-ack=0 none=20 2nd-bad=20 ack at 0.00..0.00
+[ 18478389]   pause 10000 us                     n=20 ack= 0 nak= 0 rxto= 0 rxto-then-ack=0 none=20 2nd-bad=20 ack at 0.00..0.00
+[ 18478474] -- bulk IN (NAK expected), SOFs running
+[ 18759128]   pause 0 us                         n=10 ack= 0 nak=10 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 0.00..0.00
+[ 18778845]   pause 100 us                       n=10 ack= 0 nak=10 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 0.00..0.00
+[ 18807564]   pause 1000 us                      n=10 ack= 0 nak=10 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 0.00..0.00
+[ 18846282]   pause 2000 us                      n=10 ack= 0 nak=10 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 0.00..0.00
+[ 18894000]   pause 2900 us                      n=10 ack= 0 nak=10 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 0.00..0.00
+[ 18943720]   pause 3100 us                      n=10 ack= 0 nak=10 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 0.00..0.00
+[ 19002438]   pause 4000 us                      n=10 ack= 0 nak=10 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 0.00..0.00
+[ 19071157]   pause 5000 us                      n=10 ack= 0 nak=10 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 0.00..0.00
+[ 19189876]   pause 10000 us                     n=10 ack= 0 nak=10 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 0.00..0.00
+[ 19708595]   pause 50000 us                     n=10 ack= 0 nak=10 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 0.00..0.00
+[ 24727314]   pause 500000 us                    n=10 ack= 0 nak=10 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 0.00..0.00
+[ 24727398] -- bulk OUT (CBW), SOFs running
+[ 27176637] host: recover attempt 0: enumeration step 3: no completion (-3), 10000205(spd2 NAK)
+[ 29727841] host: recover attempt 1: enumeration step 1: no completion (-3), 10000205(spd2 NAK)
+[ 32579043] host: recover attempt 2: enumeration step 1: no completion (-3), 10000205(spd2 NAK)
+[ 35730246] host: recover attempt 3: enumeration step 1: no completion (-3), 10000205(spd2 NAK)
+[ 39181450] host: recover attempt 4: enumeration step 1: no completion (-3), 10000205(spd2 NAK)
+[ 40949141]   pause 0 us                         n=10 ack=10 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 29.22..29.36
+[ 40952547]   pause 100 us                       n=10 ack=10 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 29.22..29.36
+[ 40964818]   pause 1000 us                      n=10 ack=10 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 29.22..29.49
+[ 40987070]   pause 2000 us                      n=10 ack=10 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 29.22..29.36
+[ 41018538]   pause 2900 us                      n=10 ack=10 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 29.22..61.09
+[ 41052055]   pause 3100 us                      n=10 ack=10 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 29.22..29.36
+[ 41094343]   pause 4000 us                      n=10 ack=10 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 29.22..29.36
+[ 41146660]   pause 5000 us                      n=10 ack=10 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 29.22..29.36
+[ 41248934]   pause 10000 us                     n=10 ack=10 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 29.22..29.36
+[ 41751341]   pause 50000 us                     n=10 ack=10 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 29.22..29.36
+[ 46753818]   pause 500000 us                    n=10 ack=10 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 29.22..29.36
+[ 46753902] -- SETUP right after a SETUP to unused address 9
+[ 47217517]   after STOP_TRANS, SOF on           n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..74.29
+[ 47493025]   left retrying, SOF on              n=20 ack= 0 nak= 0 rxto= 0 rxto-then-ack=20 none=0 2nd-bad=0 ack at 0.00..0.00
+[ 47768962]   after STOP_TRANS, SOF off          n=20 ack=20 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 13.76..13.89
+[ 48044468]   left retrying, SOF off             n=20 ack= 0 nak= 0 rxto= 0 rxto-then-ack=20 none=0 2nd-bad=0 ack at 0.00..0.00
+[ 48044553] -- SETUP to address 0 at a delay after SPEED appears (controller reset each time)
+[ 49072067]   delay 20000 us                     n= 6 ack= 6 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 16.82..16.96
+[ 50579610]   delay 100000 us                    n= 6 ack= 6 nak= 0 rxto= 0 rxto-then-ack=0 none=0 2nd-bad=0 ack at 16.82..16.96
+END_OF_TEST

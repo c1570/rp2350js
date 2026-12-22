@@ -1,0 +1,170 @@
+[   460404] == Q7 data on one interrupt endpoint
+[   932685] -- IN, interval field 0, SOF on
+[   932733]   int EP1 IN: 16 completions, spacing min 999.84 mean 999.99 max 1000.16 us
+[   932789]   BUFF_STATUS bits seen: 4
+[   932832]     -1.67 us  frame phase 0.68 us  len 2.18 (sof/token)
+[   932892]     +997.79 us  frame phase 0.15 us  len 50.20 (data)
+[   932952]     +1049.58 us  frame phase 51.94 us  len 2.04 (sof/token)
+[   933015]     +1998.37 us  frame phase 0.73 us  len 5.36 (handshake)
+[   933077]     +2004.92 us  frame phase 7.28 us  len 3.33 (sof/token)
+[   933140]     +2009.46 us  frame phase 11.82 us  len 2.78 (sof/token)
+[  1367436] -- IN, interval field 1
+[  1367481]   int EP1 IN: 16 completions, spacing min 1999.79 mean 1999.98 max 2000.16 us
+[  1367537]   BUFF_STATUS bits seen: 4
+[  1367581]     -1.67 us  frame phase 0.68 us  len 2.08 (sof/token)
+[  1367641]     +997.70 us  frame phase 0.06 us  len 2.77 (sof/token)
+[  1367704]     +1998.31 us  frame phase 0.67 us  len 0.76 (sof/token)
+[  1367766]     +2000.28 us  frame phase 2.64 us  len 2.02 (sof/token)
+[  1367828]     +2003.51 us  frame phase 5.87 us  len 44.60 (data)
+[  1367889]     +2049.32 us  frame phase 51.68 us  len 2.60 (sof/token)
+[  2124186] -- IN, interval field 3
+[  2124231]   int EP1 IN: 16 completions, spacing min 3999.90 mean 4000.00 max 4000.12 us
+[  2124287]   BUFF_STATUS bits seen: 4
+[  2124331]     -1.98 us  frame phase 0.33 us  len 2.58 (sof/token)
+[  2124391]     +997.85 us  frame phase 0.17 us  len 2.74 (sof/token)
+[  2124453]     +1998.43 us  frame phase 0.75 us  len 2.25 (sof/token)
+[  2124515]     +2997.79 us  frame phase 0.11 us  len 2.74 (sof/token)
+[  2124578]     +3997.84 us  frame phase 0.16 us  len 5.91 (handshake)
+[  2124641]     +4004.93 us  frame phase 7.25 us  len 43.15 (data)
+[  2928935] -- IN, interval field 9
+[  2928980]   int EP1 IN: 16 completions, spacing min 9999.88 mean 10000.00 max 10000.12 us
+[  2929037]   BUFF_STATUS bits seen: 4
+[  2929081]     -1.67 us  frame phase 0.66 us  len 2.20 (sof/token)
+[  2929142]     +998.34 us  frame phase 0.68 us  len 2.04 (sof/token)
+[  2929204]     +1998.39 us  frame phase 0.73 us  len 2.06 (sof/token)
+[  2929266]     +2997.75 us  frame phase 0.09 us  len 2.77 (sof/token)
+[  2929328]     +3998.36 us  frame phase 0.70 us  len 2.07 (sof/token)
+[  2929391]     +4997.74 us  frame phase 0.08 us  len 1.30 (sof/token)
+[  3588684] -- IN, interval field 0, SOF_EN off
+[  3588735]   int EP1 IN: 16 completions, spacing min 999.91 mean 1000.00 max 1000.10 us
+[  3588791]   BUFF_STATUS bits seen: 4
+[  3588835]     +946.64 us  frame phase 752.45 us  len 2.43 (sof/token)
+[  3588898]     +950.24 us  frame phase 756.04 us  len 44.84 (data)
+[  3588960]     +996.22 us  frame phase 802.03 us  len 0.77 (sof/token)
+[  3589023]     +1946.96 us  frame phase 752.77 us  len 0.60 (sof/token)
+[  3589087]     +1948.77 us  frame phase 754.58 us  len 4.58 (handshake)
+[  3589151]     +1954.56 us  frame phase 760.37 us  len 3.00 (sof/token)
+[  4249465] -- IN, interval field 0, EPX busy with control transfers
+[  4249526]   int EP1 IN: 16 completions, spacing min 999.83 mean 1000.00 max 1000.14 us
+[  4249583]   BUFF_STATUS bits seen: 4
+[  4249611]   SETUP stages ACKed on EPX meanwhile: 991
+[  4249663]     -1.67 us  frame phase 0.68 us  len 15.93 (data)
+[  4249722]     +15.94 us  frame phase 18.30 us  len 2.22 (sof/token)
+[  4249783]     +19.33 us  frame phase 21.69 us  len 3.74 (handshake)
+[  4249845]     +25.35 us  frame phase 27.71 us  len 3.34 (sof/token)
+[  4249906]     +30.38 us  frame phase 32.74 us  len 0.78 (sof/token)
+[  4249968]     +32.55 us  frame phase 34.91 us  len 0.00 (sof/token)
+[  4250030]     +33.76 us  frame phase 36.12 us  len 7.32 (handshake)
+[  4250091]     +42.28 us  frame phase 44.64 us  len 0.90 (sof/token)
+[  4250153]     +44.88 us  frame phase 47.24 us  len 0.78 (sof/token)
+[  4250214]     +47.05 us  frame phase 49.41 us  len 0.00 (sof/token)
+[  4250276]     +48.26 us  frame phase 50.62 us  len 7.32 (handshake)
+[  4250337]     +56.78 us  frame phase 59.14 us  len 0.90 (sof/token)
+[  4250399]     +59.38 us  frame phase 61.74 us  len 0.78 (sof/token)
+[  4250460]     +61.55 us  frame phase 63.91 us  len 0.00 (sof/token)
+[  4521758] -- OUT on interrupt endpoint 1
+[  4521805]   int OUT: 8 completions, spacing min 999.90 mean 1000.00 max 1000.11 us
+[  4521859]   BUFF_STATUS bits seen for endpoint 1: 4 (its IN bit is 4, its OUT bit 8)
+[  4522066]   CSW status 0
+[  4522103]     -2.03 us  frame phase 0.30 us  len 2.42 (sof/token)
+[  4522164]     +998.37 us  frame phase 0.71 us  len 51.32 (data)
+[  4522224]     +1050.86 us  frame phase 53.20 us  len 0.88 (sof/token)
+[  4522287]     +1998.23 us  frame phase 0.57 us  len 51.48 (data)
+[  5126583] -- OUT on interrupt endpoint 2
+[  5126630]   int OUT: 8 completions, spacing min 999.92 mean 999.98 max 1000.03 us
+[  5126683]   BUFF_STATUS bits seen for endpoint 2: 10 (its IN bit is 10, its OUT bit 20)
+[  5126891]   CSW status 0
+[  5126928]     -2.03 us  frame phase 0.30 us  len 2.25 (sof/token)
+[  5126989]     +998.37 us  frame phase 0.71 us  len 51.33 (data)
+[  5127049]     +1050.86 us  frame phase 53.20 us  len 0.88 (sof/token)
+[  5127112]     +1997.89 us  frame phase 0.23 us  len 4.43 (handshake)
+[  5779410] -- OUT on interrupt endpoint 1, CSW read NAKed on EPX
+[  5779469]   int OUT: 8 completions, spacing min 999.94 mean 999.99 max 1000.07 us
+[  5779522]   BUFF_STATUS bits seen for endpoint 1: 4 (its IN bit is 4, its OUT bit 8)
+[  5979587]   the pending CSW read: FLD0--:13, signature USBS
+[  5979643]     -2.02 us  frame phase 0.30 us  len 4.30 (handshake)
+[  5979703]     +3.44 us  frame phase 5.78 us  len 0.34 (sof/token)
+[  5979763]     +4.94 us  frame phase 7.28 us  len 0.90 (sof/token)
+[  5979823]     +23.60 us  frame phase 25.93 us  len 2.18 (sof/token)
+[  6632121] -- OUT on interrupt endpoint 1, CSW read NAKed on endpoint 2
+[  6632184]   int OUT: 8 completions, spacing min 999.92 mean 1000.00 max 1000.06 us
+[  6632238]   BUFF_STATUS bits seen for endpoint 1: 4 (its IN bit is 4, its OUT bit 8)
+[  6832302]   the pending CSW read: FLD0--:13, signature USBS
+[  6832358]     -1.71 us  frame phase 0.64 us  len 2.18 (sof/token)
+[  6832419]     +997.72 us  frame phase 0.08 us  len 53.92 (data)
+[  6832479]     +1052.81 us  frame phase 55.17 us  len 4.15 (handshake)
+[  6832542]     +1997.72 us  frame phase 0.08 us  len 1.46 (sof/token)
+[  6832588] == Q7 NAKed endpoints
+[  7448814] -- one int endpoint, interval 0: 20 ms: 10 short bursts, 19 token+handshake, 0 longer
+[  7448893]     -1.68 us  frame phase 0.65 us  len 1.85 (sof/token)
+[  7448953]     +998.30 us  frame phase 0.64 us  len 5.44 (handshake)
+[  7449015]     +1004.92 us  frame phase 7.26 us  len 0.86 (sof/token)
+[  7449077]     +1998.30 us  frame phase 0.64 us  len 7.54 (handshake)
+[  7449139]     +2998.35 us  frame phase 0.69 us  len 7.41 (handshake)
+[  7449202]     +3998.28 us  frame phase 0.62 us  len 7.52 (handshake)
+[  7449264]     +4998.32 us  frame phase 0.66 us  len 0.61 (sof/token)
+[  7449326]     +5000.16 us  frame phase 2.50 us  len 0.35 (sof/token)
+[  7449388]     +5001.86 us  frame phase 4.20 us  len 3.90 (handshake)
+[  7449450]     +5998.28 us  frame phase 0.62 us  len 7.40 (handshake)
+[  7449512]     +6997.70 us  frame phase 0.04 us  len 8.03 (handshake)
+[  7449574]     +7997.74 us  frame phase 0.08 us  len 8.01 (handshake)
+[  7449636]     +8997.77 us  frame phase 0.11 us  len 7.98 (handshake)
+[  7449699]     +9998.28 us  frame phase 0.62 us  len 7.52 (handshake)
+[  7449761]     +10998.32 us  frame phase 0.66 us  len 0.79 (sof/token)
+[  7449824]     +11000.34 us  frame phase 2.68 us  len 5.42 (handshake)
+[  8065580] -- one int endpoint, interval 0, SOF_EN off: 20 ms: 17 short bursts, 12 token+handshake, 0 longer
+[  8065649]   lines: 29 bursts
+[  8065694]   burst   0 at 491.20 d=0.00 len=2.12 se0=0.12
+[  8065756]   burst   1 at 494.50 d=3.30 len=0.93 se0=0.25
+[  8065820]   burst   2 at 1490.62 d=996.12 len=2.46 se0=0.00
+[  8065885]   burst   3 at 1494.32 d=3.70 len=0.98 se0=0.12
+[  8065948]   burst   4 at 2490.66 d=996.34 len=0.79 se0=0.00
+[  8066013]   burst   5 at 2492.69 d=2.02 len=2.72 se0=0.25
+[  8066076]   burst   6 at 3491.26 d=998.57 len=4.14 se0=0.12
+[  8066141]   burst   7 at 4491.26 d=999.99 len=4.15 se0=0.12
+[  8633388] -- two int endpoints, intervals 0 and 0: 20 ms: 6 short bursts, 25 token+handshake, 6 longer
+[  8633470]     -1.68 us  frame phase 0.66 us  len 2.22 (sof/token)
+[  8633531]     +997.72 us  frame phase 0.06 us  len 8.06 (handshake)
+[  8633593]     +1006.96 us  frame phase 9.30 us  len 4.23 (handshake)
+[  8633655]     +1998.37 us  frame phase 0.72 us  len 12.74 (data)
+[  8633716]     +2998.30 us  frame phase 0.64 us  len 12.81 (data)
+[  8633777]     +3997.79 us  frame phase 0.14 us  len 13.30 (data)
+[  8633838]     +4997.78 us  frame phase 0.12 us  len 13.34 (data)
+[  8633898]     +5998.31 us  frame phase 0.66 us  len 12.80 (data)
+[  8633959]     +6998.31 us  frame phase 0.66 us  len 2.22 (sof/token)
+[  8634021]     +7001.89 us  frame phase 4.24 us  len 9.22 (handshake)
+[  8634084]     +7998.30 us  frame phase 0.64 us  len 5.38 (handshake)
+[  8634146]     +8004.86 us  frame phase 7.21 us  len 6.25 (handshake)
+[  8634209]     +8998.30 us  frame phase 0.64 us  len 5.38 (handshake)
+[  8634271]     +9004.86 us  frame phase 7.21 us  len 6.07 (handshake)
+[  8634334]     +9998.34 us  frame phase 0.68 us  len 7.42 (handshake)
+[  8634397]     +10006.94 us  frame phase 9.29 us  len 4.18 (handshake)
+[  9298647] -- two int endpoints, intervals 0 and 3: 20 ms: 14 short bursts, 19 token+handshake, 1 longer
+[  9298729]     -2.01 us  frame phase 0.32 us  len 2.58 (sof/token)
+[  9298790]     +997.74 us  frame phase 0.08 us  len 8.07 (handshake)
+[  9298852]     +1998.33 us  frame phase 0.66 us  len 5.38 (handshake)
+[  9298914]     +2004.89 us  frame phase 7.22 us  len 0.80 (sof/token)
+[  9298977]     +2998.38 us  frame phase 0.71 us  len 7.41 (handshake)
+[  9299039]     +3997.80 us  frame phase 0.14 us  len 1.18 (sof/token)
+[  9299102]     +4000.22 us  frame phase 2.55 us  len 3.56 (sof/token)
+[  9299164]     +4004.96 us  frame phase 7.30 us  len 0.86 (sof/token)
+[  9299227]     +4007.01 us  frame phase 9.34 us  len 4.10 (handshake)
+[  9299289]     +4998.34 us  frame phase 0.68 us  len 0.61 (sof/token)
+[  9299352]     +5000.19 us  frame phase 2.52 us  len 5.59 (handshake)
+[  9299414]     +5997.80 us  frame phase 0.13 us  len 2.76 (sof/token)
+[  9299477]     +6001.91 us  frame phase 4.24 us  len 3.90 (handshake)
+[  9299539]     +6998.33 us  frame phase 0.66 us  len 7.47 (handshake)
+[  9299602]     +7997.82 us  frame phase 0.15 us  len 5.97 (handshake)
+[  9299664]     +8004.97 us  frame phase 7.30 us  len 6.19 (handshake)
+[  9299710] == Q7 double-buffered interrupt endpoint
+[  9899871] -- DOUBLE_BUFFERED, interrupt per buffer
+[  9904926]   step 0: i1=[b1 --D1-A:64 | b0 FLD0--:64] BUFF_STATUS=4 CPU_SHOULD_HANDLE=0 data b0 30, b0+64 ee
+[  9910019]   step 1: i1=[b1 --D1-A:64 | b0 FLD1--:64] BUFF_STATUS=4 CPU_SHOULD_HANDLE=0 data b0 31, b0+64 ee
+[  9915111]   step 2: i1=[b1 --D1-A:64 | b0 FLD0--:64] BUFF_STATUS=4 CPU_SHOULD_HANDLE=0 data b0 32, b0+64 ee
+[  9920204]   step 3: i1=[b1 --D1-A:64 | b0 FLD1--:64] BUFF_STATUS=4 CPU_SHOULD_HANDLE=0 data b0 33, b0+64 ee
+[ 10515293] -- DOUBLE_BUFFERED, interrupt per pair
+[ 10520346]   step 0: i1=[b1 --D1-A:64 | b0 FLD0--:64] BUFF_STATUS=0 CPU_SHOULD_HANDLE=0 data b0 30, b0+64 ee
+[ 10525439]   step 1: i1=[b1 --D1-A:64 | b0 FLD1--:64] BUFF_STATUS=0 CPU_SHOULD_HANDLE=0 data b0 31, b0+64 ee
+[ 10530532]   step 2: i1=[b1 --D1-A:64 | b0 FLD0--:64] BUFF_STATUS=0 CPU_SHOULD_HANDLE=0 data b0 32, b0+64 ee
+[ 10535625]   step 3: i1=[b1 --D1-A:64 | b0 FLD1--:64] BUFF_STATUS=0 CPU_SHOULD_HANDLE=0 data b0 33, b0+64 ee
+END_OF_TEST

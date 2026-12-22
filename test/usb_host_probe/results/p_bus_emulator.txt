@@ -1,0 +1,3 @@
+[   113605] == Q13 connect detection
+
+emu: time limit, 5.96 s simulated
