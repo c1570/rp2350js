@@ -1,70 +1,70 @@
-[   113920] == Q7 data on one interrupt endpoint
-[   232700] -- IN, interval field 0, SOF on
-[   232743]   int EP1 IN: 16 completions, spacing min 0.16 mean 0.16 max 0.16 us
-[   232792]   BUFF_STATUS bits seen: 4
-[   232832]     -2.00 us  frame phase 0.00 us  len 4.66 (handshake)
-[   351700] -- IN, interval field 1
-[   351740]   int EP1 IN: 16 completions, spacing min 0.16 mean 0.16 max 0.16 us
-[   351788]   BUFF_STATUS bits seen: 4
-[   351829]     -2.00 us  frame phase 0.00 us  len 4.66 (handshake)
-[   470700] -- IN, interval field 3
-[   470740]   int EP1 IN: 16 completions, spacing min 0.16 mean 0.16 max 0.16 us
-[   470788]   BUFF_STATUS bits seen: 4
-[   470829]     -2.00 us  frame phase 0.00 us  len 4.66 (handshake)
-[   589700] -- IN, interval field 9
-[   589740]   int EP1 IN: 16 completions, spacing min 0.16 mean 0.16 max 0.16 us
-[   589788]   BUFF_STATUS bits seen: 4
-[   589829]     -2.00 us  frame phase 0.00 us  len 4.66 (handshake)
-[   708055] -- IN, interval field 0, SOF_EN off
-[   708100]   int EP1 IN: 16 completions, spacing min 0.16 mean 0.16 max 0.16 us
-[   708149]   BUFF_STATUS bits seen: 4
-[   708190]     -2.00 us  frame phase 789.03 us  len 4.66 (handshake)
-[   826701] -- IN, interval field 0, EPX busy with control transfers
-[   826756]   int EP1 IN: 16 completions, spacing min 0.16 mean 0.16 max 0.16 us
-[   826804]   BUFF_STATUS bits seen: 4
-[   826830]   SETUP stages ACKed on EPX meanwhile: 16
-[   826878]     -2.00 us  frame phase 0.00 us  len 4.66 (handshake)
-[   940501] -- OUT on interrupt endpoint 1
-[   940543]   int OUT: 8 completions, spacing min 0.16 mean 0.16 max 0.16 us
-[   940589]   BUFF_STATUS bits seen for endpoint 1: 8 (its IN bit is 4, its OUT bit 8)
-[   940669]   CSW status 0
-[   940704]     -2.00 us  frame phase 0.00 us  len 3.33 (sof/token)
-[  1054501] -- OUT on interrupt endpoint 2
-[  1054543]   int OUT: 8 completions, spacing min 0.16 mean 0.16 max 0.16 us
-[  1054590]   BUFF_STATUS bits seen for endpoint 2: 20 (its IN bit is 10, its OUT bit 20)
-[  1054671]   CSW status 0
-[  1054706]     -2.00 us  frame phase 0.00 us  len 3.33 (sof/token)
-[  1168501] -- OUT on interrupt endpoint 1, CSW read NAKed on EPX
-[  1168554]   int OUT: 8 completions, spacing min 0.16 mean 0.16 max 0.16 us
-[  1168601]   BUFF_STATUS bits seen for endpoint 1: 8 (its IN bit is 4, its OUT bit 8)
-[  1368661]   the pending CSW read: FLD0--:13, signature USBS
-[  1368714]     -2.00 us  frame phase 0.00 us  len 3.33 (sof/token)
-[  1482501] -- OUT on interrupt endpoint 1, CSW read NAKed on endpoint 2
-[  1482557]   int OUT: 8 completions, spacing min 0.16 mean 0.16 max 0.16 us
-[  1482604]   BUFF_STATUS bits seen for endpoint 1: 8 (its IN bit is 4, its OUT bit 8)
-[  1682664]   the pending CSW read: F-D0--:13, signature USBS
-[  1682717]     -2.00 us  frame phase 0.00 us  len 3.33 (sof/token)
-[  1682758] == Q7 NAKed endpoints
-[  1816300] -- one int endpoint, interval 0: 20 ms: 0 short bursts, 0 token+handshake, 1 longer
-[  1816373]     -2.00 us  frame phase 0.00 us  len 135.33 (data)
-[  1949174] -- one int endpoint, interval 0, SOF_EN off: 20 ms: 0 short bursts, 0 token+handshake, 1 longer
-[  1949237]   lines: 1 bursts
-[  1949279]   burst   0 at -1.99 d=0.00 len=135.32 se0=0.00
-[  2082300] -- two int endpoints, intervals 0 and 0: 20 ms: 0 short bursts, 0 token+handshake, 1 longer
-[  2082376]     -2.00 us  frame phase 0.00 us  len 135.33 (data)
-[  2215300] -- two int endpoints, intervals 0 and 3: 20 ms: 0 short bursts, 0 token+handshake, 1 longer
-[  2215376]     -2.00 us  frame phase 0.00 us  len 135.33 (data)
-[  2215417] == Q7 double-buffered interrupt endpoint
-[  2332936] -- DOUBLE_BUFFERED, interrupt per buffer
-[  2337987]   step 0: i1=[b1 --D1-A:64 | b0 F-D0--:64] BUFF_STATUS=4 CPU_SHOULD_HANDLE=0 data b0 30, b0+64 ee
-[  2343074]   step 1: i1=[b1 --D1-A:64 | b0 F-D1--:64] BUFF_STATUS=4 CPU_SHOULD_HANDLE=0 data b0 31, b0+64 ee
-[  2348161]   step 2: i1=[b1 --D1-A:64 | b0 F-D0--:64] BUFF_STATUS=4 CPU_SHOULD_HANDLE=0 data b0 32, b0+64 ee
-[  2353248]   step 3: i1=[b1 --D1-A:64 | b0 F-D1--:64] BUFF_STATUS=4 CPU_SHOULD_HANDLE=0 data b0 33, b0+64 ee
-[  2470804] -- DOUBLE_BUFFERED, interrupt per pair
-[  2475854]   step 0: i1=[b1 --D1-A:64 | b0 F-D0--:64] BUFF_STATUS=4 CPU_SHOULD_HANDLE=0 data b0 30, b0+64 ee
-[  2480941]   step 1: i1=[b1 --D1-A:64 | b0 F-D1--:64] BUFF_STATUS=4 CPU_SHOULD_HANDLE=0 data b0 31, b0+64 ee
-[  2486028]   step 2: i1=[b1 --D1-A:64 | b0 F-D0--:64] BUFF_STATUS=4 CPU_SHOULD_HANDLE=0 data b0 32, b0+64 ee
-[  2491115]   step 3: i1=[b1 --D1-A:64 | b0 F-D1--:64] BUFF_STATUS=4 CPU_SHOULD_HANDLE=0 data b0 33, b0+64 ee
+[   264063] == Q7 data on one interrupt endpoint
+[   547258] -- IN, interval field 0, SOF on
+[   547303]   int EP1 IN: 16 completions, spacing min 999.94 mean 1000.00 max 1000.04 us
+[   547355]   BUFF_STATUS bits seen: 4
+[   547397]     -2.00 us  frame phase 0.26 us  len 16052.68 (data)
+[   845603] -- IN, interval field 1
+[   845644]   int EP1 IN: 16 completions, spacing min 1999.94 mean 2000.00 max 2000.04 us
+[   845697]   BUFF_STATUS bits seen: 4
+[   845739]     -1.98 us  frame phase 0.28 us  len 31052.66 (data)
+[  1173945] -- IN, interval field 3
+[  1173986]   int EP1 IN: 16 completions, spacing min 3999.94 mean 4000.00 max 4000.04 us
+[  1174040]   BUFF_STATUS bits seen: 4
+[  1174081]     -1.98 us  frame phase 0.28 us  len 61052.63 (data)
+[  1592288] -- IN, interval field 9
+[  1592330]   int EP1 IN: 16 completions, spacing min 9999.94 mean 10000.00 max 10000.04 us
+[  1592384]   BUFF_STATUS bits seen: 4
+[  1592426]     -1.98 us  frame phase 0.25 us  len 151052.71 (data)
+[  1874633] -- IN, interval field 0, SOF_EN off
+[  1874680]   int EP1 IN: 16 completions, spacing min 999.94 mean 1000.00 max 1000.04 us
+[  1874733]   BUFF_STATUS bits seen: 4
+[  1874775]     -1.98 us  frame phase 603.47 us  len 15794.62 (data)
+[  2157990] -- IN, interval field 0, EPX busy with control transfers
+[  2158047]   int EP1 IN: 16 completions, spacing min 1000.00 mean 1000.00 max 1000.00 us
+[  2158100]   BUFF_STATUS bits seen: 4
+[  2158126]   SETUP stages ACKed on EPX meanwhile: 1044
+[  2158176]     -1.98 us  frame phase 0.25 us  len 16060.49 (data)
+[  2428385] -- OUT on interrupt endpoint 1
+[  2428429]   int OUT: 8 completions, spacing min 1000.00 mean 1000.00 max 1000.00 us
+[  2428480]   BUFF_STATUS bits seen for endpoint 1: 4 (its IN bit is 4, its OUT bit 8)
+[  2428793]   CSW status 0
+[  2428829]     -1.98 us  frame phase 0.25 us  len 8054.49 (data)
+[  2699037] -- OUT on interrupt endpoint 2
+[  2699081]   int OUT: 8 completions, spacing min 1000.00 mean 1000.00 max 1000.00 us
+[  2699132]   BUFF_STATUS bits seen for endpoint 2: 10 (its IN bit is 10, its OUT bit 20)
+[  2699447]   CSW status 0
+[  2699482]     -1.99 us  frame phase 0.24 us  len 8054.50 (data)
+[  2969690] -- OUT on interrupt endpoint 1, CSW read NAKed on EPX
+[  2969745]   int OUT: 8 completions, spacing min 1000.00 mean 1000.00 max 1000.00 us
+[  2969796]   BUFF_STATUS bits seen for endpoint 1: 4 (its IN bit is 4, its OUT bit 8)
+[  3169856]   the pending CSW read: FLD0--:13, signature USBS
+[  3169909]     -1.99 us  frame phase 0.24 us  len 8054.34 (data)
+[  3440117] -- OUT on interrupt endpoint 1, CSW read NAKed on endpoint 2
+[  3440176]   int OUT: 8 completions, spacing min 1000.00 mean 1000.00 max 1000.00 us
+[  3440227]   BUFF_STATUS bits seen for endpoint 1: 4 (its IN bit is 4, its OUT bit 8)
+[  3640287]   the pending CSW read: FLD0--:13, signature USBS
+[  3640341]     -1.98 us  frame phase 0.25 us  len 8054.34 (data)
+[  3640381] == Q7 NAKed endpoints
+[  3922517] -- one int endpoint, interval 0: 20 ms: 0 short bursts, 0 token+handshake, 1 longer
+[  3922590]     -1.98 us  frame phase 0.28 us  len 20001.62 (data)
+[  4203973] -- one int endpoint, interval 0, SOF_EN off: 20 ms: 0 short bursts, 0 token+handshake, 1 longer
+[  4204036]   lines: 1 bursts
+[  4204078]   burst   0 at -1.97 d=0.00 len=20001.93 se0=0.00
+[  4486233] -- two int endpoints, intervals 0 and 0: 20 ms: 0 short bursts, 0 token+handshake, 1 longer
+[  4486310]     -1.97 us  frame phase 0.25 us  len 20001.62 (data)
+[  4768466] -- two int endpoints, intervals 0 and 3: 20 ms: 0 short bursts, 0 token+handshake, 1 longer
+[  4768543]     -1.97 us  frame phase 0.25 us  len 20001.62 (data)
+[  4768584] == Q7 double-buffered interrupt endpoint
+[  5034989] -- DOUBLE_BUFFERED, interrupt per buffer
+[  5040040]   step 0: i1=[b1 --D1-A:64 | b0 FLD0--:64] BUFF_STATUS=4 CPU_SHOULD_HANDLE=0 data b0 30, b0+64 ee
+[  5045127]   step 1: i1=[b1 --D1-A:64 | b0 FLD1--:64] BUFF_STATUS=4 CPU_SHOULD_HANDLE=0 data b0 31, b0+64 ee
+[  5050214]   step 2: i1=[b1 --D1-A:64 | b0 FLD0--:64] BUFF_STATUS=4 CPU_SHOULD_HANDLE=0 data b0 32, b0+64 ee
+[  5055301]   step 3: i1=[b1 --D1-A:64 | b0 FLD1--:64] BUFF_STATUS=4 CPU_SHOULD_HANDLE=0 data b0 33, b0+64 ee
+[  5321742] -- DOUBLE_BUFFERED, interrupt per pair
+[  5326792]   step 0: i1=[b1 --D1-A:64 | b0 FLD0--:64] BUFF_STATUS=0 CPU_SHOULD_HANDLE=0 data b0 30, b0+64 ee
+[  5331879]   step 1: i1=[b1 --D1-A:64 | b0 FLD1--:64] BUFF_STATUS=0 CPU_SHOULD_HANDLE=0 data b0 31, b0+64 ee
+[  5336966]   step 2: i1=[b1 --D1-A:64 | b0 FLD0--:64] BUFF_STATUS=0 CPU_SHOULD_HANDLE=0 data b0 32, b0+64 ee
+[  5342053]   step 3: i1=[b1 --D1-A:64 | b0 FLD1--:64] BUFF_STATUS=0 CPU_SHOULD_HANDLE=0 data b0 33, b0+64 ee
 END_OF_TEST
 
-emu: done, 2.60 s simulated
+emu: done, 5.60 s simulated

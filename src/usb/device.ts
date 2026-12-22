@@ -1,3 +1,5 @@
+import { Float64 } from '../utils/types';
+
 /** Response codes for the packet handlers of a device attached to the host port.
  * Handlers return one of these, or (for IN packets) the number of bytes produced. */
 export const USB_ACK = 0;
@@ -12,9 +14,10 @@ export const USB_SPEED_FULL = 2;
  * addresses it by the device address the firmware programmed; the device decides
  * whether it answers.
  *
- * The device is reset when the firmware sees it connect, and packets reach it only while
- * SIE_STATUS shows that connection. Replacing or replugging a connected device shows the
- * firmware a disconnect first, then the connect in a later bus pass.
+ * The controller resets the device with each bus reset, which comes before the firmware
+ * sees it connect, and packets reach it only while SIE_STATUS shows that connection.
+ * Replacing or replugging a connected device shows the firmware a disconnect first, then
+ * the debounce, bus reset and connect of a new device.
  *
  * The device is outside the chip's save state. After unserialize(), a connection in the
  * restored state ends with a disconnect, and whatever is attached then connects anew, so
@@ -32,13 +35,17 @@ export interface IUSBDevice {
    * (a disk image) stays. */
   reset(): void;
 
-  /** An 8-byte SETUP packet on endpoint 0. Returns USB_ACK or USB_STALL. */
+  /** An 8-byte SETUP packet on endpoint 0. Returns USB_ACK, also for a request the device
+   * rejects: like a real device, it then answers the data or status stage with USB_STALL
+   * until the next SETUP. (USB_STALL is accepted here too, but no real device sends it.) */
   handleSetup(setup: Uint8Array): number;
 
-  /** An OUT data packet. Returns USB_ACK, USB_NAK or USB_STALL. */
-  handleOut(endpoint: number, data: Uint8Array, length: number): number;
+  /** An OUT data packet. Returns USB_ACK, USB_NAK or USB_STALL. `nanos` is the simulated
+   * time at which the packet ends, for devices that take time to answer (by NAKing). */
+  handleOut(endpoint: number, data: Uint8Array, length: number, nanos: Float64): number;
 
   /** An IN token: writes at most `maxLength` bytes into `buffer` and returns the
-   * count, or USB_NAK / USB_STALL. */
-  handleIn(endpoint: number, buffer: Uint8Array, maxLength: number): number;
+   * count, or USB_NAK / USB_STALL. `nanos` is the simulated time at which a packet of
+   * `maxLength` bytes would end. */
+  handleIn(endpoint: number, buffer: Uint8Array, maxLength: number, nanos: Float64): number;
 }

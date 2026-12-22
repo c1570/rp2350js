@@ -926,13 +926,13 @@ static int32_t stub_speed(void* self) { (void)self; return 2; }
 static int32_t stub_address(void* self) { (void)self; return 0; }
 static void stub_reset(void* self) { (void)self; }
 static int32_t stub_setup(void* self, uint8_t* setup) { (void)self; (void)setup; return 0; }
-static int32_t stub_out(void* self, int32_t endpoint, uint8_t* data, int32_t length) {
-  (void)self; (void)endpoint; (void)data;
+static int32_t stub_out(void* self, int32_t endpoint, uint8_t* data, int32_t length, double nanos) {
+  (void)self; (void)endpoint; (void)data; (void)nanos;
   stub_device_outs += length;
   return 0;
 }
-static int32_t stub_in(void* self, int32_t endpoint, uint8_t* buffer, int32_t maxLength) {
-  (void)self; (void)endpoint;
+static int32_t stub_in(void* self, int32_t endpoint, uint8_t* buffer, int32_t maxLength, double nanos) {
+  (void)self; (void)endpoint; (void)nanos;
   for (int i = 0; i < maxLength; i++) buffer[i] = 0xaa;
   return maxLength;
 }
@@ -945,18 +945,18 @@ static const IUSBDeviceVTable stub_device_vtable = {
     W(chip, 0x50110040u, 3); /* MAIN_CTRL: host, enabled */                                 \
     W(chip, 0x5011004cu, (int32_t)base);                                                    \
     RPUSBController_HOST_ATTACH                                                             \
-    SimulationClock_tick((chip)->clock, 2000000.0);                                         \
+    SimulationClock_tick((chip)->clock, 200000000.0);                                                                                \
     W(chip, 0x50100100u, (int32_t)((1u << 31) | (1u << 29) | 0xffc0u)); /* EPX control */   \
     W(chip, 0x50100080u, 512 | (1 << 14) | (1 << 10)); /* IN buffer */                      \
     W(chip, 0x5011004cu, (int32_t)(base | 8u));                                             \
     W(chip, 0x5011004cu, (int32_t)(base | 9u));                                             \
-    SimulationClock_tick((chip)->clock, 200000.0);                                          \
+    SimulationClock_tick((chip)->clock, 3000000.0);                                          \
     checkU32("host IN past DPRAM completes", R(chip, 0x50110058u) & 1u, 1);                 \
     W(chip, 0x50100080u, 512 | (1 << 15) | (1 << 14) | (1 << 10)); /* OUT buffer */         \
     stub_device_outs = 0;                                                                   \
     W(chip, 0x5011004cu, (int32_t)(base | 4u));                                             \
     W(chip, 0x5011004cu, (int32_t)(base | 5u));                                             \
-    SimulationClock_tick((chip)->clock, 200000.0);                                          \
+    SimulationClock_tick((chip)->clock, 3000000.0);                                          \
     checkI32("host OUT past DPRAM sends the whole packet", stub_device_outs, 512);          \
   } while (0)
 

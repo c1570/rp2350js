@@ -63,10 +63,23 @@ function cbw(tag: number, length: number, deviceToHost: boolean, cdb: number[]) 
 
 function configured() {
   const dev = new USBMSCDevice(makeDisk(16));
+  dev.readLatencyMicroseconds = 0;
+  dev.writeLatencyMicroseconds = 0;
   controlNoData(dev, setDeviceAddressPacket(3));
   expect(dev.getAddress()).toBe(3);
   controlNoData(dev, setDeviceConfigurationPacket(1));
   return dev;
+}
+
+/** The device ACKs the SETUP, STALLs both directions of endpoint 0 from then on, and
+ * recovers with the next SETUP. */
+function expectRejected(dev: USBMSCDevice, setup: Uint8Array) {
+  expect(dev.handleSetup(setup)).toBe(USB_ACK);
+  for (let i = 0; i < 2; i++) {
+    expect(dev.handleIn(0, new Uint8Array(64), 64)).toBe(USB_STALL);
+    expect(dev.handleOut(0, new Uint8Array(0), 0)).toBe(USB_STALL);
+  }
+  expect(controlIn(dev, getDescriptorPacket(DescriptorType.Device, 18)).length).toBe(18);
 }
 
 /** Runs one BOT command, collecting IN data and the CSW. */
@@ -137,8 +150,8 @@ describe('USBMSCDevice control', () => {
     expect(Array.from(lang)).toEqual([4, 3, 9, 4]);
     const product = controlIn(dev, getStringPacket(2));
     expect(product[0]).toBe(product.length);
-    expect(dev.handleSetup(getStringPacket(9))).toBe(USB_STALL);
-    expect(dev.handleSetup(getDescriptorPacket(6, 10))).toBe(USB_STALL);
+    expectRejected(dev, getStringPacket(9));
+    expectRejected(dev, getDescriptorPacket(6, 10));
   });
 
   it('answers GET_MAX_LUN and stalls unsupported requests', () => {
@@ -156,19 +169,20 @@ describe('USBMSCDevice control', () => {
       })
     );
     expect(Array.from(maxLun)).toEqual([0]);
-    expect(
-      dev.handleSetup(
-        createSetupPacket({
-          dataDirection: DataDirection.HostToDevice,
-          type: SetupType.Vendor,
-          recipient: SetupRecipient.Device,
-          bRequest: 1,
-          wValue: 0,
-          wIndex: 0,
-          wLength: 0,
-        })
-      )
-    ).toBe(USB_STALL);
+    expectRejected(
+      dev,
+      createSetupPacket({
+        dataDirection: DataDirection.HostToDevice,
+        type: SetupType.Vendor,
+        recipient: SetupRecipient.Device,
+        bRequest: 1,
+        wValue: 0,
+        wIndex: 0,
+        wLength: 0,
+      })
+    );
+    expectRejected(dev, setDeviceConfigurationPacket(2));
+    expect(dev.getConfiguration()).toBe(1);
   });
 
   it('requires configuration before bulk traffic', () => {
@@ -277,5 +291,55 @@ describe('USBMSCDevice bulk-only transport', () => {
   it('NAKs IN while waiting for a command', () => {
     const dev = configured();
     expect(dev.handleIn(1, new Uint8Array(64), 64)).toBe(USB_NAK);
+  });
+});
+
+describe('USBMSCDevice latency', () => {
+  const READ = [0x28, 0, 0, 0, 0, 2, 0, 0, 1, 0];
+  const WRITE = [0x2a, 0, 0, 0, 0, 2, 0, 0, 1, 0];
+
+  const slow = () => {
+    const dev = new USBMSCDevice(makeDisk(16));
+    controlNoData(dev, setDeviceAddressPacket(3));
+    controlNoData(dev, setDeviceConfigurationPacket(1));
+    return dev;
+  };
+  const buf = new Uint8Array(64);
+
+  it('NAKs the first data of a READ(10) for 640 us', () => {
+    const dev = slow();
+    expect(dev.handleOut(1, cbw(1, 512, true, READ), 31, 1_000_000)).toBe(USB_ACK);
+    expect(dev.handleIn(1, buf, 64, 1_639_999)).toBe(USB_NAK);
+    expect(dev.handleIn(1, buf, 64, 1_640_000)).toBe(64);
+  });
+
+  it('NAKs the status of a WRITE(10) for 390 us after the last data', () => {
+    const dev = slow();
+    dev.handleOut(1, cbw(1, 512, false, WRITE), 31, 0);
+    for (let i = 0; i < 8; i++) {
+      expect(dev.handleOut(1, new Uint8Array(64), 64, 1000 * i)).toBe(USB_ACK);
+    }
+    expect(dev.handleIn(1, buf, 64, 396_999)).toBe(USB_NAK);
+    expect(dev.handleIn(1, buf, 64, 397_000)).toBe(13);
+  });
+
+  it('answers other commands and the status of a read at once', () => {
+    const dev = slow();
+    dev.handleOut(1, cbw(1, 36, true, [0x12, 0, 0, 0, 36, 0]), 31, 0);
+    expect(dev.handleIn(1, buf, 64, 0)).toBe(36);
+    expect(dev.handleIn(1, buf, 64, 0)).toBe(13);
+    dev.handleOut(1, cbw(2, 64, true, READ), 31, 0);
+    expect(dev.handleIn(1, buf, 64, 640_000)).toBe(64);
+    expect(dev.handleIn(1, buf, 64, 640_000)).toBe(13);
+  });
+
+  it('can be switched off, and a reset ends the wait', () => {
+    const dev = slow();
+    dev.handleOut(1, cbw(1, 512, true, READ), 31, 0);
+    dev.reset();
+    controlNoData(dev, setDeviceConfigurationPacket(1));
+    dev.readLatencyMicroseconds = 0;
+    dev.handleOut(1, cbw(2, 512, true, READ), 31, 0);
+    expect(dev.handleIn(1, buf, 64, 0)).toBe(64);
   });
 });

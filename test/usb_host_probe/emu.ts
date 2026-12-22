@@ -20,8 +20,8 @@ const msc = new USBMSCDevice(new Uint8Array(8192 * 512));
 const stick = new Proxy(msc, {
   get(target: any, key) {
     if (key === 'handleOut')
-      return (ep: number, data: Uint8Array, len: number) =>
-        target.handleOut(ep === 2 ? 1 : ep, data, len);
+      return (ep: number, data: Uint8Array, len: number, nanos: number) =>
+        target.handleOut(ep === 2 ? 1 : ep, data, len, nanos);
     if (key === 'handleSetup')
       return (p: Uint8Array) => {
         const q = p.slice(0, 8);
@@ -61,4 +61,6 @@ while (!done && Date.now() - start < limit) {
   for (let i = 0; i < 100000; i++) chip.step();
   drain();
 }
-console.log(`\nemu: ${done ? 'done' : 'time limit'}, ${(chip.clock.nanos / 1e9).toFixed(2)} s simulated`);
+console.log(
+  `\nemu: ${done ? 'done' : 'time limit'}, ${(chip.clock.nanos / 1e9).toFixed(2)} s simulated`
+);

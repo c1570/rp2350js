@@ -37,11 +37,14 @@ const HOST_EPX_BUF_CTRL = 0x80;
 const HOST_INT_EP_BUF_CTRL = 0x88;
 const HOST_EPX_CTRL = 0x100;
 const HOST_INT_EP_COUNT = 15;
+const HOST_DPRAM_MASK = DPRAM_SIZE - 1;
 
 // Endpoint control bits
 const USB_CTRL_ENABLE = 1 << 31;
 const USB_CTRL_INTERRUPT_PER_DOUBLE_BUFFER = 1 << 28;
 const USB_CTRL_BUFFER_ADDRESS_MASK = 0xffc0;
+const USB_CTRL_HOST_INTERVAL_SHIFT = 16;
+const USB_CTRL_HOST_INTERVAL_MASK = 0x3ff;
 
 // USB Peripheral Register
 const ADDR_ENDP = 0x00;
@@ -62,6 +65,8 @@ const INTR = 0x8c;
 const INTE = 0x90;
 const INTF = 0x94;
 const INTS = 0x98;
+const EP_TX_ERROR = 0x10c; // RP2350
+const EP_RX_ERROR = 0x110; // RP2350
 
 // MAIN_CTRL bits
 const SIM_TIMING = 1 << 31;
@@ -72,6 +77,7 @@ const CONTROLLER_EN = 1 << 0;
 const SIE_CTRL_PULLDOWN_EN = 1 << 15;
 const SIE_CTRL_RESET_BUS = 1 << 13;
 const SIE_CTRL_RESUME = 1 << 12;
+const SIE_CTRL_KEEP_ALIVE_EN = 1 << 10;
 const SIE_CTRL_SOF_EN = 1 << 9;
 const SIE_CTRL_STOP_TRANS = 1 << 4;
 const SIE_CTRL_RECEIVE_DATA = 1 << 3;
@@ -89,7 +95,7 @@ const NAK_POLL_RESET = 0x00100010;
 // Host-mode features that are not modelled
 const NAK_POLL_STOP_EPX_ON_NAK = 1 << 26; // RP2350
 const INTE_HOST_SOF = 1 << 2;
-const INTE_RP2350_ONLY = 0x00f00000;
+const INTE_RP2350_UNMODELLED = 0x00c00000;
 
 // Bits of warnedOnce
 const WARNED_STOP_EPX_ON_NAK = 1 << 0;
@@ -106,10 +112,12 @@ const SIE_RX_TIMEOUT = 1 << 27;
 const SIE_RX_OVERFLOW = 1 << 26;
 const SIE_BIT_STUFF_ERROR = 1 << 25;
 const SIE_CRC_ERROR = 1 << 24;
+const SIE_ENDPOINT_ERROR = 1 << 23; // RP2350
 const SIE_BUS_RESET = 1 << 19;
 const SIE_TRANS_COMPLETE = 1 << 18;
 const SIE_SETUP_REC = 1 << 17;
 const SIE_CONNECTED = 1 << 16;
+const SIE_SHORT_PACKET = 1 << 12; // RP2350
 const SIE_RESUME = 1 << 11;
 const SIE_VBUS_OVER_CURR = 1 << 10;
 const SIE_SPEED_SHIFT = 8;
@@ -129,6 +137,8 @@ const TO_PHY = 1 << 0;
 const INTR_HOST_CONN_DIS = 1 << 0;
 const INTR_TRANS_COMPLETE = 1 << 3;
 const INTR_BUFF_STATUS = 1 << 4;
+const INTR_SHORT_PACKET = 1 << 20; // RP2350
+const INTR_ENDPOINT_ERROR = 1 << 21; // RP2350
 
 // Responses of an attached device's packet handlers (see usb/device.ts), plus the
 // controller's own result for a device that does not answer.
@@ -137,12 +147,63 @@ const HOST_NAK = -1;
 const HOST_STALL = -2;
 const HOST_TIMEOUT = -3;
 
-// What a pass over the host's pending work found.
-const HOST_PROGRESS = 1;
-const HOST_NAKED = 2;
+// Host-mode timing in nanoseconds, measured on an RP2350 with a full-speed stick
+// (test/usb_host_probe). The RP2040 is assumed to behave the same.
+//
+// Bus: a device is reset once CONTROLLER_EN and PULLDOWN_EN have been set for the
+// debounce time; SPEED appears shortly after the reset's SE0.
+const HOST_DEBOUNCE_NANOS = 100_000_000;
+const HOST_RESET_NANOS = 50_002_700;
+const HOST_RESUME_NANOS = 20_002_400;
+const HOST_SUSPEND_NANOS = 3_000_000;
+// Unplugging was not measured.
+const HOST_DETACH_NANOS = 1_000_000;
 
-// Time from enabling the port (or plugging in) to the speed change being visible.
-const HOST_CONNECT_DELAY_NANOS = 1_000_000;
+// Frames: a transaction goes out after the SOF packet, and one that would start too late
+// in a frame waits for the next one.
+const HOST_FRAME_NANOS = 1_000_000;
+const HOST_SOF_NANOS = 2_900;
+const HOST_LATEST_START_NANOS = 937_000;
+
+// Transaction durations: a constant per token type plus the data bits (stuffed bits
+// included) at 12 Mbit/s. The constants are fitted to the measured START_TRANS to
+// TRANS_COMPLETE times for IN of 0 to 64 bytes, OUT of 31 and 64 bytes and SETUP, and
+// reproduce the medians within 0.2 us. A packet that follows another one of the same
+// transfer takes the same time in both directions.
+const HOST_IN_NANOS = 7_060;
+const HOST_OUT_NANOS = 8_750;
+const HOST_SETUP_NANOS = 8_600;
+const HOST_NEXT_PACKET_NANOS = 8_700;
+const HOST_NEXT_IN_LEAD_NANOS = HOST_NEXT_PACKET_NANOS - HOST_IN_NANOS;
+const HOST_IN_NAK_NANOS = 5_300;
+const HOST_IN_STALL_NANOS = 5_500;
+const HOST_IN_TIMEOUT_NANOS = 4_800;
+const HOST_SETUP_TIMEOUT_NANOS = 13_300;
+// An unanswered OUT is given up this much before its handshake would have ended.
+const HOST_OUT_TIMEOUT_EARLY_NANOS = 500;
+// A NAKed EPX transaction is repeated NAK_POLL.DELAY_FS + 6 us after it started.
+const HOST_NAK_OVERHEAD_MICROS = 6;
+// The hardware repeats an unanswered transaction at once. While that changes no status
+// bit, the emulator repeats it at this interval (and on register writes) instead.
+const HOST_IDLE_RETRY_NANOS = 1_000_000;
+
+// State of the host port's bus.
+const enum HostLink {
+  Down, // no device, or the port is off
+  Debounce,
+  Reset,
+  Up,
+  Suspended,
+  Resuming,
+}
+
+// State of the EPX transaction.
+const enum HostEpx {
+  Idle,
+  Waiting, // for a buffer, or for the bus
+  Scheduled, // the alarm starts the next packet
+  Flight, // the alarm ends the packet
+}
 
 // SIE Line states
 enum SIELineState {
@@ -154,6 +215,8 @@ enum SIELineState {
 
 const SIE_WRITECLEAR_MASK =
   SIE_DATA_SEQ_ERROR |
+  SIE_ENDPOINT_ERROR |
+  SIE_SHORT_PACKET |
   SIE_ACK_REC |
   SIE_STALL_REC |
   SIE_NAK_REC |
@@ -279,15 +342,33 @@ class USBEndpointAlarm implements AlarmCallback {
   }
 }
 
-// Runs the controller's host-mode work (connection changes, EPX and interrupt-endpoint
-// packets) when its time comes.
+const enum HostAlarmKind {
+  Link,
+  Suspend,
+  Epx,
+  IntEp,
+}
+
+// Each of the controller's host-mode activities has an alarm of its own.
 class USBHostAlarm implements AlarmCallback {
   clockAlarm!: IAlarm;
 
-  constructor(private readonly usb: RPUSBController) {}
+  constructor(private readonly usb: RPUSBController, private readonly kind: number) {}
 
   fire() {
-    this.usb.hostPass();
+    switch (this.kind) {
+      case HostAlarmKind.Link:
+        this.usb.hostLinkFired();
+        break;
+      case HostAlarmKind.Suspend:
+        this.usb.hostSuspendFired();
+        break;
+      case HostAlarmKind.Epx:
+        this.usb.hostEpxFired();
+        break;
+      default:
+        this.usb.hostIntEpFired();
+    }
   }
 }
 
@@ -305,7 +386,10 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
   private readonly endpointReadAlarms = new Array<USBEndpointAlarm>(ENDPOINT_COUNT);
   private readonly endpointWriteAlarms = new Array<USBEndpointAlarm>(ENDPOINT_COUNT);
   private readonly resetAlarm: IAlarm;
-  private readonly hostAlarm: USBHostAlarm;
+  private readonly linkAlarm: USBHostAlarm;
+  private readonly suspendAlarm: USBHostAlarm;
+  private readonly epxAlarm: USBHostAlarm;
+  private readonly intEpAlarm: USBHostAlarm;
 
   // Host mode
   private sieCtrl = 0;
@@ -315,16 +399,59 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
   private intEpCtrl = 0;
   private addrEndp = 0;
   private readonly addrEndpInt = new Int32Array(HOST_INT_EP_COUNT);
-  private epxActive = false;
-  private hostPassQueued = false;
-  private hostConnDirty = false;
+  private epRxError = 0;
+  private hostLink = HostLink.Down;
   // A connection shown in SIE_STATUS has ended, even if a device is attached again.
   private hostReplugPending = false;
+  // Frame counter. SOFs are spaced from sofAnchorNanos; SOF_RD is the number of frames
+  // since then plus sofOffset while they run, else sofFrozen.
+  private sofRunning = false;
+  private sofAnchorNanos: Float64 = 0;
+  private sofOffset = 0;
+  private sofFrozen = 0;
+  private lastPacketNanos: Float64 = 0;
+  // A second completion of a BUFF_STATUS bit that is still set, and which buffer each
+  // completion used.
+  private buffSecond = 0;
+  private buffSecondHalf = 0;
+  private buffCpuShouldHandle = 0;
+
+  // EPX transaction
+  private epxState = HostEpx.Idle;
   // The SETUP of the running EPX transaction is done and its data phase follows.
   private epxDataPhase = false;
+  private epxNextSlot = 0;
+  private epxTimedOut = false;
+  // A new transaction replaced an unanswered one, whose last attempt still reports.
+  private epxStaleTimeout = false;
+  private epxStopped = false;
+  private epxFollows = false;
+  // The packet on the bus
+  private epxResult = 0;
+  private epxIsSetup = false;
+  private epxIsOut = false;
+  private epxSlot = 0;
+  private epxLength = 0;
+  private epxBufferOffset = 0;
+  private epxRetryNanos: Float64 = 0;
+  private readonly epxData = new Uint8Array(MAX_BUFFER_SIZE);
+
+  // Interrupt endpoints: those still to be served in this frame, the packet on the bus,
+  // and the frame each endpoint was last served in.
+  private intEpScheduled = false;
+  private intEpFlight = false;
+  private intEpDue = 0;
+  private intEpNumber = 0;
+  private intEpResult = 0;
+  private intEpIsOut = false;
+  private intEpLength = 0;
+  private intEpBufferOffset = 0;
+  private readonly intEpPolledFrame = new Int32Array(HOST_INT_EP_COUNT + 1);
+  private readonly intEpData = new Uint8Array(MAX_BUFFER_SIZE);
+
   private warnedOnce = 0;
   private readonly isRP2350: boolean;
-  // Scratch for packet payloads between DPRAM and the attached device.
+  // Scratch for the payload of SETUP and OUT packets.
   private readonly hostBuf = new Uint8Array(MAX_BUFFER_SIZE);
   // The device plugged into the host port. Host-side, so not part of a save state;
   // `device` is only meaningful while `deviceAttached` (an interface value cannot be
@@ -341,11 +468,6 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
 
   readDelayMicroseconds = 10;
   writeDelayMicroseconds = 10; // Determined empirically
-
-  // Host mode: time per bus pass (one packet per active endpoint), and how long a
-  // NAKed endpoint waits before the next attempt.
-  hostPacketDelayMicroseconds = 25;
-  hostNakRetryMicroseconds = 100;
 
   get intStatus() {
     return (this.intRaw & this.intEnable) | this.intForce;
@@ -366,8 +488,14 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
       this.endpointWriteAlarms[i] = writeAlarm;
     }
     this.resetAlarm = clock.createAlarm(this);
-    this.hostAlarm = new USBHostAlarm(this);
-    this.hostAlarm.clockAlarm = clock.createAlarm(this.hostAlarm);
+    this.linkAlarm = new USBHostAlarm(this, HostAlarmKind.Link);
+    this.linkAlarm.clockAlarm = clock.createAlarm(this.linkAlarm);
+    this.suspendAlarm = new USBHostAlarm(this, HostAlarmKind.Suspend);
+    this.suspendAlarm.clockAlarm = clock.createAlarm(this.suspendAlarm);
+    this.epxAlarm = new USBHostAlarm(this, HostAlarmKind.Epx);
+    this.epxAlarm.clockAlarm = clock.createAlarm(this.epxAlarm);
+    this.intEpAlarm = new USBHostAlarm(this, HostAlarmKind.IntEp);
+    this.intEpAlarm.clockAlarm = clock.createAlarm(this.intEpAlarm);
   }
 
   private resetRegisters() {
@@ -396,12 +524,22 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
       this.endpointWriteAlarms[i].flush();
     }
     this.resetAlarm.cancel();
-    this.hostAlarm.clockAlarm.cancel();
-    this.epxActive = false;
-    this.epxDataPhase = false;
-    this.hostPassQueued = false;
-    this.hostConnDirty = false;
-    this.hostReplugPending = false;
+    if (this.deviceAttached && this.hostLink !== HostLink.Down) {
+      this.device.reset();
+    }
+    this.hostStop();
+    this.sofRunning = false;
+    this.sofAnchorNanos = 0;
+    this.sofOffset = 0;
+    this.sofFrozen = 0;
+    this.lastPacketNanos = 0;
+    this.buffSecond = 0;
+    this.buffSecondHalf = 0;
+    this.buffCpuShouldHandle = 0;
+    this.epRxError = 0;
+    for (let i = 0; i <= HOST_INT_EP_COUNT; i++) {
+      this.intEpPolledFrame[i] = 0;
+    }
     this.resetRegisters();
     this.checkInterrupts();
   }
@@ -441,6 +579,16 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
         return this.sofWr;
       case SOF_RD:
         return this.hostFrameNumber();
+      case EP_TX_ERROR:
+        if (this.hostHasRP2350Errors()) {
+          return 0;
+        }
+        break;
+      case EP_RX_ERROR:
+        if (this.hostHasRP2350Errors()) {
+          return this.epRxError;
+        }
+        break;
       case SIE_STATUS:
         return this.sieStatus;
       case INT_EP_CTRL:
@@ -454,7 +602,7 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
       case BUFF_STATUS:
         return this.buffStatus;
       case BUFF_CPU_SHOULD_HANDLE:
-        return 0;
+        return this.buffCpuShouldHandle;
       case INTR:
         return this.intRaw;
       case INTE:
@@ -477,18 +625,25 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
         if (value & CONTROLLER_EN && !(value & HOST_NDEVICE)) {
           this.onUSBEnabled?.();
         }
-        this.hostConnectionChanged();
+        this.hostPortChanged();
         break;
-      case SIE_CTRL:
+      case SIE_CTRL: {
+        const previous = this.sieCtrl;
         this.sieCtrl = value & ~SIE_CTRL_SELF_CLEARING;
-        this.hostSieCtrlWritten(value);
+        this.hostSieCtrlWritten(previous, value);
         break;
+      }
       case SOF_WR:
         this.sofWr = value & 0x7ff;
+        if (this.sofRunning) {
+          this.sofOffset = this.sofWr - this.hostFrameIndex();
+        } else if (this.mainCtrl & HOST_NDEVICE) {
+          this.sofFrozen = this.sofWr;
+        }
         break;
       case INT_EP_CTRL:
         this.intEpCtrl = value & 0xfffe;
-        this.scheduleHostPass(this.hostPacketDelayMicroseconds * 1000.0);
+        this.hostScheduleIntEp();
         break;
       case NAK_POLL:
         this.nakPoll = value;
@@ -501,10 +656,30 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
         break;
       case ADDR_ENDP:
         this.addrEndp = value & 0x000f007f;
+        this.hostRetryEpxNow();
         break;
-      case BUFF_STATUS:
+      case BUFF_STATUS: {
         this.buffStatus &= ~this.rawWriteValue;
+        // A bit with a second completion stays set, now for that one.
+        const again = this.buffSecond & this.rawWriteValue;
+        this.buffSecond &= ~again;
+        this.buffStatus |= again;
+        this.buffCpuShouldHandle =
+          (this.buffCpuShouldHandle & ~again) | (this.buffSecondHalf & again);
         this.buffStatusUpdated();
+        break;
+      }
+      case EP_RX_ERROR:
+        if (this.hostHasRP2350Errors()) {
+          this.epRxError &= ~this.rawWriteValue;
+          if (!this.epRxError) {
+            this.sieStatus &= ~SIE_ENDPOINT_ERROR;
+          }
+          this.sieStatusUpdated();
+          this.hostRetryEpxNow();
+        } else {
+          super.writeUint32(offset, value);
+        }
         break;
       case USB_MUXING:
         // Workaround for busy wait in hw_enumeration_fix_force_ls_j() / hw_enumeration_fix_finish():
@@ -524,25 +699,29 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
           // acknowledges the connect/disconnect interrupt.
           this.intRaw &= ~INTR_HOST_CONN_DIS;
         }
+        if (this.rawWriteValue & SIE_ENDPOINT_ERROR) {
+          this.epRxError = 0;
+        }
         this.sieStatusUpdated();
+        this.hostRetryEpxNow();
         break;
       case INTE:
         if (this.mainCtrl & HOST_NDEVICE) {
           if (value & INTE_HOST_SOF) {
             this.warnOnce(WARNED_HOST_SOF, 'The HOST_SOF interrupt is not modelled');
           }
-          if (this.isRP2350 && value & INTE_RP2350_ONLY) {
+          if (this.isRP2350 && value & INTE_RP2350_UNMODELLED) {
             this.warnOnce(
               WARNED_RP2350_INTE,
-              'Interrupts enabled by INTE bits 20-23 are not modelled'
+              'Interrupts enabled by INTE bits 22-23 are not modelled'
             );
           }
         }
-        this.intEnable = value & 0xfffff;
+        this.intEnable = value & this.interruptMask();
         this.checkInterrupts();
         break;
       case INTF:
-        this.intForce = value & 0xfffff;
+        this.intForce = value & this.interruptMask();
         this.checkInterrupts();
         break;
 
@@ -553,6 +732,11 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
           super.writeUint32(offset, value);
         }
     }
+  }
+
+  // The host-mode interrupts of the RP2350 extend into bits 20-23.
+  private interruptMask() {
+    return this.isRP2350 && this.mainCtrl & HOST_NDEVICE ? 0xffffff : 0xfffff;
   }
 
   private readEndpointControlReg(endpoint: number, out: boolean) {
@@ -710,7 +894,9 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
     this.mirrorSieBit(SIE_TRANS_COMPLETE, INTR_TRANS_COMPLETE);
     this.mirrorSieBit(SIE_SETUP_REC, 1 << 16);
     this.mirrorSieBit(SIE_RESUME, 1 << 15);
-    this.mirrorSieBit(SIE_SUSPENDED, 1 << 14);
+    if (!(this.mainCtrl & HOST_NDEVICE)) {
+      this.mirrorSieBit(SIE_SUSPENDED, 1 << 14);
+    }
     this.mirrorSieBit(SIE_CONNECTED, 1 << 13);
     this.mirrorSieBit(SIE_BUS_RESET, 1 << 12);
     this.mirrorSieBit(SIE_VBUS_DETECTED, 1 << 11);
@@ -720,232 +906,365 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
     this.mirrorSieBit(SIE_RX_OVERFLOW, 1 << 7);
     this.mirrorSieBit(SIE_RX_TIMEOUT, 1 << 6);
     this.mirrorSieBit(SIE_DATA_SEQ_ERROR, 1 << 5);
+    this.mirrorSieBit(SIE_SHORT_PACKET, INTR_SHORT_PACKET);
+    this.mirrorSieBit(SIE_ENDPOINT_ERROR, INTR_ENDPOINT_ERROR);
     this.checkInterrupts();
   }
 
   // ---- Host mode ----------------------------------------------------------
-  // The controller is the bus master: it polls the endpoints the firmware armed and
-  // runs each packet against the attached device after a short delay.
+  // The controller is the bus master: it runs each packet of the endpoints the firmware
+  // armed against the attached device. The device sees a packet when it starts; DPRAM and
+  // the status registers show the outcome when it ends.
 
-  /** Plugs a device into the host port. The firmware sees it once it has enabled the
-   * port and its pull-downs, as a speed change with a HOST_CONN_DIS interrupt. */
+  /** Plugs a device into the host port. With the port and its pull-downs enabled, the
+   * firmware sees it after the debounce time and a bus reset, as a speed change with a
+   * HOST_CONN_DIS interrupt. */
   attachDevice(device: IUSBDevice) {
     this.hostUnplugging();
-    device.reset();
     this.device = device;
     this.deviceAttached = true;
-    this.hostConnectionChanged();
+    this.hostPortChanged();
   }
 
   detachDevice() {
     this.hostUnplugging();
     this.deviceAttached = false;
-    this.hostConnectionChanged();
+    this.hostPortChanged();
   }
 
   /** To be called after a save state was loaded. The device on the port is not part of
    * it: a connection the state shows ends, and the attached device connects anew. */
   hostStateRestored() {
-    if (this.sieStatus & SIE_SPEED_MASK) {
-      this.hostReplugPending = true;
+    if (this.hostShowsConnection()) {
+      this.hostUnplug();
     }
-    this.hostConnectionChanged();
+    this.hostPortChanged();
+  }
+
+  // The firmware has a device that it has not been told to have lost.
+  private hostShowsConnection(): boolean {
+    return (
+      this.hostLink === HostLink.Up ||
+      this.hostLink === HostLink.Suspended ||
+      this.hostLink === HostLink.Resuming
+    );
   }
 
   // The attached device is about to go away. If the firmware has seen it, it also has
-  // to see the disconnect, whatever is attached by the next bus pass.
+  // to see the disconnect, whatever is attached by then.
   private hostUnplugging() {
-    if (this.deviceAttached && this.sieStatus & SIE_SPEED_MASK) {
-      this.hostReplugPending = true;
+    if (this.deviceAttached && this.hostShowsConnection()) {
+      this.hostUnplug();
     }
   }
+
+  private hostUnplug() {
+    this.hostReplugPending = true;
+    this.suspendAlarm.clockAlarm.cancel();
+    this.linkAlarm.clockAlarm.schedule(HOST_DETACH_NANOS);
+  }
+
+  // Follows changes of the port's enables and of the attached device.
+  private hostPortChanged() {
+    const enabled = (this.mainCtrl & HOST_NDEVICE) !== 0 && (this.mainCtrl & CONTROLLER_EN) !== 0;
+    if (!enabled) {
+      if (this.hostLink !== HostLink.Down) {
+        // Disabling the controller drops the connection without an interrupt.
+        if (this.deviceAttached) {
+          this.device.reset();
+        }
+        this.hostStop();
+        this.sieStatus &= ~(SIE_SPEED_MASK | SIE_SUSPENDED);
+        this.hostSetLineState(SIELineState.SE0);
+        this.sieStatusUpdated();
+      }
+      this.hostUpdateFrames();
+      return;
+    }
+    if (!this.hostReplugPending) {
+      const debounced = this.deviceAttached && (this.sieCtrl & SIE_CTRL_PULLDOWN_EN) !== 0;
+      if (this.hostLink === HostLink.Down && debounced) {
+        this.hostLink = HostLink.Debounce;
+        this.hostSetLineState(this.hostIdleState());
+        this.linkAlarm.clockAlarm.schedule(HOST_DEBOUNCE_NANOS);
+      } else if (
+        (this.hostLink === HostLink.Debounce && !debounced) ||
+        (this.hostLink === HostLink.Reset && !this.deviceAttached)
+      ) {
+        this.hostLink = HostLink.Down;
+        this.hostSetLineState(SIELineState.SE0);
+        this.linkAlarm.clockAlarm.cancel();
+      }
+    }
+    this.hostUpdateFrames();
+    this.hostScheduleIntEp();
+  }
+
+  // Cancels all bus activity.
+  private hostStop() {
+    this.linkAlarm.clockAlarm.cancel();
+    this.suspendAlarm.clockAlarm.cancel();
+    this.hostEndEpx();
+    this.intEpAlarm.clockAlarm.cancel();
+    this.intEpScheduled = false;
+    this.intEpFlight = false;
+    this.intEpDue = 0;
+    this.hostLink = HostLink.Down;
+    this.hostReplugPending = false;
+  }
+
+  private hostEndEpx() {
+    this.epxAlarm.clockAlarm.cancel();
+    this.epxState = HostEpx.Idle;
+    this.epxDataPhase = false;
+    this.epxTimedOut = false;
+    this.epxStaleTimeout = false;
+    this.epxStopped = false;
+    this.epxFollows = false;
+  }
+
+  private hostSetLineState(state: number) {
+    this.sieStatus &= ~(SIE_LINE_STATE_MASK << SIE_LINE_STATE_SHIFT);
+    this.sieStatus |= state << SIE_LINE_STATE_SHIFT;
+  }
+
+  private hostIdleState(): number {
+    return this.device.getSpeed() === 1 ? SIELineState.K : SIELineState.J;
+  }
+
+  private hostConnectionInterrupt() {
+    this.intRaw |= INTR_HOST_CONN_DIS;
+    this.sieStatusUpdated();
+  }
+
+  hostLinkFired() {
+    if (this.hostReplugPending) {
+      this.hostReplugPending = false;
+      this.hostLink = HostLink.Down;
+      this.sieStatus &= ~(SIE_SPEED_MASK | SIE_SUSPENDED);
+      this.hostSetLineState(SIELineState.SE0);
+      if (this.epxState !== HostEpx.Idle) {
+        this.hostEndEpx();
+        this.sieStatus |= SIE_RX_TIMEOUT;
+      }
+      this.hostConnectionInterrupt();
+      this.hostPortChanged();
+      return;
+    }
+    switch (this.hostLink) {
+      case HostLink.Debounce:
+        this.hostBusReset();
+        break;
+      case HostLink.Reset:
+        this.device.reset();
+        this.hostConnect();
+        break;
+      case HostLink.Resuming:
+        this.hostConnect();
+        break;
+    }
+  }
+
+  private hostBusReset() {
+    this.hostLink = HostLink.Reset;
+    this.hostSetLineState(SIELineState.SE0);
+    this.suspendAlarm.clockAlarm.cancel();
+    this.linkAlarm.clockAlarm.schedule(HOST_RESET_NANOS);
+    this.hostUpdateFrames();
+  }
+
+  private hostConnect() {
+    this.hostLink = HostLink.Up;
+    this.sieStatus &= ~SIE_SPEED_MASK;
+    this.sieStatus |= this.device.getSpeed() << SIE_SPEED_SHIFT;
+    this.hostSetLineState(this.hostIdleState());
+    // The first SOF follows a frame later.
+    this.sofRunning = this.hostFreezeFrames();
+    this.sofAnchorNanos = this.rpchip.clock.getNanos();
+    this.hostUpdateFrames();
+    this.hostArmSuspend();
+    this.hostConnectionInterrupt();
+    this.hostKickEpx();
+    this.hostScheduleIntEp();
+  }
+
+  private hostSieCtrlWritten(previous: number, value: number) {
+    if (!(this.mainCtrl & HOST_NDEVICE)) {
+      return;
+    }
+    this.hostPortChanged();
+    const sofBits = SIE_CTRL_SOF_EN | SIE_CTRL_KEEP_ALIVE_EN;
+    if (!(this.sieCtrl & sofBits)) {
+      if (previous & sofBits) {
+        this.hostArmSuspend();
+      }
+    } else {
+      this.suspendAlarm.clockAlarm.cancel();
+      if (this.hostLink === HostLink.Suspended && !this.hostReplugPending) {
+        this.hostResume();
+      }
+    }
+    if (
+      value & SIE_CTRL_RESET_BUS &&
+      this.mainCtrl & CONTROLLER_EN &&
+      this.hostShowsConnection() &&
+      !this.hostReplugPending
+    ) {
+      this.sieStatus &= ~(SIE_SPEED_MASK | SIE_SUSPENDED);
+      this.hostBusReset();
+      this.hostConnectionInterrupt();
+    }
+    if (value & SIE_CTRL_STOP_TRANS) {
+      // A packet on the bus still completes and reports the device's answer. (The board
+      // shows this for NAK; the other answers are assumed to behave the same.)
+      if (this.epxState === HostEpx.Flight && this.epxResult !== HOST_TIMEOUT) {
+        this.epxStopped = true;
+      } else {
+        this.hostEndEpx();
+      }
+    }
+    if (value & SIE_CTRL_START_TRANS) {
+      const unanswered = this.epxState !== HostEpx.Idle && this.epxTimedOut;
+      this.hostEndEpx();
+      this.epxStaleTimeout = unanswered;
+      this.epxNextSlot = 0;
+      this.hostScheduleEpx(0);
+    }
+  }
+
+  // ---- Suspend ------------------------------------------------------------
+
+  // Without SOFs or keep-alives, a bus that carries no packets gets suspended.
+  private hostArmSuspend() {
+    if (
+      this.hostLink === HostLink.Up &&
+      !(this.sieCtrl & (SIE_CTRL_SOF_EN | SIE_CTRL_KEEP_ALIVE_EN))
+    ) {
+      this.lastPacketNanos = this.rpchip.clock.getNanos();
+      this.suspendAlarm.clockAlarm.schedule(HOST_SUSPEND_NANOS);
+    }
+  }
+
+  hostSuspendFired() {
+    if (this.hostLink !== HostLink.Up) {
+      return;
+    }
+    const idle: Float64 = this.rpchip.clock.getNanos() - this.lastPacketNanos;
+    if (
+      this.epxState === HostEpx.Scheduled ||
+      this.epxState === HostEpx.Flight ||
+      this.hostArmedIntEps()
+    ) {
+      this.suspendAlarm.clockAlarm.schedule(HOST_SUSPEND_NANOS);
+    } else if (idle < HOST_SUSPEND_NANOS - 1) {
+      this.suspendAlarm.clockAlarm.schedule(HOST_SUSPEND_NANOS - idle);
+    } else {
+      this.hostLink = HostLink.Suspended;
+      this.sieStatus &= ~SIE_SPEED_MASK;
+      this.sieStatus |= SIE_SUSPENDED;
+      this.hostUpdateFrames();
+      this.hostConnectionInterrupt();
+    }
+  }
+
+  private hostResume() {
+    this.hostLink = HostLink.Resuming;
+    this.sieStatus &= ~SIE_SUSPENDED;
+    this.hostSetLineState(this.hostIdleState() ^ (SIELineState.J | SIELineState.K));
+    this.linkAlarm.clockAlarm.schedule(HOST_RESUME_NANOS);
+    this.sieStatusUpdated();
+  }
+
+  // ---- Frames -------------------------------------------------------------
+
+  private hostFrameIndex(): number {
+    return Math.floor((this.rpchip.clock.getNanos() - this.sofAnchorNanos) / HOST_FRAME_NANOS);
+  }
+
+  // Time since the current frame began.
+  private hostFrameOffset(): Float64 {
+    const elapsed: Float64 = this.rpchip.clock.getNanos() - this.sofAnchorNanos;
+    return elapsed - Math.floor(elapsed / HOST_FRAME_NANOS) * HOST_FRAME_NANOS;
+  }
+
+  private hostFrameNumber() {
+    if (!(this.mainCtrl & HOST_NDEVICE)) {
+      return 0;
+    }
+    return this.sofRunning ? (this.hostFrameIndex() + this.sofOffset) & 0x7ff : this.sofFrozen;
+  }
+
+  // Stops the frame counter at its current value; returns false for sofRunning.
+  private hostFreezeFrames(): boolean {
+    if (this.sofRunning) {
+      this.sofFrozen = (this.hostFrameIndex() + this.sofOffset) & 0x7ff;
+    }
+    return false;
+  }
+
+  private hostUpdateFrames() {
+    const run =
+      (this.mainCtrl & HOST_NDEVICE) !== 0 &&
+      (this.mainCtrl & CONTROLLER_EN) !== 0 &&
+      (this.sieCtrl & SIE_CTRL_SOF_EN) !== 0 &&
+      this.hostLink !== HostLink.Reset &&
+      this.hostLink !== HostLink.Suspended &&
+      this.hostLink !== HostLink.Resuming;
+    if (run && !this.sofRunning) {
+      this.sofOffset = this.sofFrozen - this.hostFrameIndex();
+      this.sofRunning = true;
+    } else if (!run && this.sofRunning) {
+      this.sofRunning = this.hostFreezeFrames();
+    }
+  }
+
+  // ---- Packets ------------------------------------------------------------
 
   // Packets reach the device only while SIE_STATUS shows its connection.
   private hostDeviceReachable(devAddr: number): boolean {
     return (
-      this.deviceAttached &&
+      this.hostLink === HostLink.Up &&
       !this.hostReplugPending &&
-      (this.sieStatus & SIE_SPEED_MASK) !== 0 &&
       this.device.getAddress() === devAddr
     );
   }
 
-  private hostFrameNumber() {
-    if (this.mainCtrl & HOST_NDEVICE && this.sieCtrl & SIE_CTRL_SOF_EN) {
-      // One SOF per millisecond.
-      return (this.rpchip.clock.getNanos() / 1000000) & 0x7ff;
-    }
-    return 0;
-  }
-
-  private scheduleHostPass(delayNanos: Float64) {
-    if (!this.hostPassQueued) {
-      this.hostPassQueued = true;
-      this.hostAlarm.clockAlarm.schedule(delayNanos);
-    }
-  }
-
-  private hostConnectionChanged() {
-    if (
-      this.hostReplugPending ||
-      this.hostSpeed() !== (this.sieStatus & SIE_SPEED_MASK) >> SIE_SPEED_SHIFT
-    ) {
-      this.hostConnDirty = true;
-      this.scheduleHostPass(HOST_CONNECT_DELAY_NANOS);
-    }
-  }
-
-  private hostSieCtrlWritten(value: number) {
-    if (!(this.mainCtrl & HOST_NDEVICE)) {
-      return;
-    }
-    this.hostConnectionChanged();
-    if (value & SIE_CTRL_RESET_BUS && this.deviceAttached) {
-      this.device.reset();
-    }
-    if (value & SIE_CTRL_STOP_TRANS) {
-      this.epxActive = false;
-    }
-    if (value & SIE_CTRL_START_TRANS) {
-      this.epxActive = true;
-      this.epxDataPhase = false;
-      this.scheduleHostPass(this.hostPacketDelayMicroseconds * 1000.0);
-    }
-  }
-
-  private hostDPRAMUpdated(offset: number, value: number) {
-    const available = (value | (value >>> USB_BUF1_SHIFT)) & USB_BUF_CTRL_AVAILABLE;
-    if (!available) {
-      return;
-    }
-    const intEp = offset - HOST_INT_EP_BUF_CTRL;
-    if (
-      offset === HOST_EPX_BUF_CTRL ||
-      (intEp >= 0 && intEp < 8 * HOST_INT_EP_COUNT && (intEp & 7) === 0)
-    ) {
-      this.scheduleHostPass(this.hostPacketDelayMicroseconds * 1000.0);
-    }
-  }
-
-  // The speed the firmware should see: that of the attached device while the port is
-  // enabled in host mode with its pull-downs on, else 0 (nothing connected).
-  private hostSpeed(): number {
-    if (
-      this.deviceAttached &&
-      this.mainCtrl & HOST_NDEVICE &&
-      this.mainCtrl & CONTROLLER_EN &&
-      this.sieCtrl & SIE_CTRL_PULLDOWN_EN
-    ) {
-      return this.device.getSpeed();
-    }
-    return 0;
-  }
-
-  // Makes SIE_STATUS's speed field follow the device and port state.
-  private applyHostConnection() {
-    const shown = (this.sieStatus & SIE_SPEED_MASK) >> SIE_SPEED_SHIFT;
-    let speed = this.hostSpeed();
-    if (this.hostReplugPending) {
-      this.hostReplugPending = false;
-      if (shown !== 0 && speed !== 0) {
-        // Show the disconnect now and the new connection in a later pass.
-        speed = 0;
-        this.hostConnDirty = true;
-        this.scheduleHostPass(HOST_CONNECT_DELAY_NANOS);
-      }
-    }
-    if (speed !== shown) {
-      if (shown === 0) {
-        this.device.reset();
-      }
-      this.sieStatus = (this.sieStatus & ~SIE_SPEED_MASK) | (speed << SIE_SPEED_SHIFT);
-      this.sieStatus &= ~(SIE_LINE_STATE_MASK << SIE_LINE_STATE_SHIFT);
-      if (speed === 2) {
-        this.sieStatus |= SIELineState.J << SIE_LINE_STATE_SHIFT;
-      } else if (speed === 1) {
-        this.sieStatus |= SIELineState.K << SIE_LINE_STATE_SHIFT;
-      }
-      this.intRaw |= INTR_HOST_CONN_DIS;
-      this.sieStatusUpdated();
-    }
-  }
-
-  hostPass() {
-    this.hostPassQueued = false;
-    if (this.hostConnDirty) {
-      this.hostConnDirty = false;
-      this.applyHostConnection();
-    }
-    if (!(this.mainCtrl & HOST_NDEVICE) || !(this.mainCtrl & CONTROLLER_EN)) {
-      return;
-    }
-    let found = 0;
-    if (this.epxActive) {
-      found |= this.hostEpxStep();
-    }
-    found |= this.hostIntEpStep();
-    if (found & HOST_PROGRESS) {
-      this.scheduleHostPass(this.hostPacketDelayMicroseconds * 1000.0);
-    } else if (found & HOST_NAKED) {
-      this.scheduleHostPass(this.hostNakRetryMicroseconds * 1000.0);
-    }
-  }
-
-  // Runs one packet on the bus. OUT data comes from DPRAM at bufferOffset; IN data
-  // is left in hostBuf. Returns the device's response (IN: its byte count).
-  private hostPacket(
-    devAddr: number,
-    endpoint: number,
-    isOut: boolean,
-    bufferOffset: number,
-    length: number
-  ): number {
-    if (!this.hostDeviceReachable(devAddr)) {
-      return HOST_TIMEOUT;
-    }
-    const device = this.device;
-    if (isOut) {
-      const inside = this.dpramSpan(bufferOffset, length);
-      for (let i = 0; i < length; i++) {
-        if (i < inside) {
-          this.hostBuf[i] = this.rpchip.usbDPRAM[bufferOffset + i];
+  // Time the bits of a data field take, including the stuffed bit after six ones.
+  private hostDataNanos(data: Uint8Array, length: number): number {
+    let bits = 8 * length;
+    let ones = 0;
+    for (let i = 0; i < length; i++) {
+      const value = data[i];
+      for (let bit = 0; bit < 8; bit++) {
+        if ((value >> bit) & 1) {
+          ones++;
+          if (ones === 6) {
+            bits++;
+            ones = 0;
+          }
         } else {
-          this.hostBuf[i] = 0;
+          ones = 0;
         }
       }
-      return device.handleOut(endpoint, this.hostBuf, length);
     }
-    return device.handleIn(endpoint, this.hostBuf, length);
+    return (bits * 1000) / 12;
   }
 
-  // Records a transaction failure the way the SIE reports it.
-  private hostFailed(result: number) {
-    if (result === HOST_NAK) {
-      this.sieStatus |= SIE_NAK_REC;
-    } else if (result === HOST_STALL) {
-      this.sieStatus |= SIE_STALL_REC;
-    } else {
-      this.sieStatus |= SIE_RX_TIMEOUT;
+  // Buffer addresses wrap at the end of DPRAM.
+  private hostReadBuffer(bufferOffset: number, length: number) {
+    for (let i = 0; i < length; i++) {
+      this.hostBuf[i] = this.rpchip.usbDPRAM[(bufferOffset + i) & HOST_DPRAM_MASK];
     }
-    this.sieStatusUpdated();
   }
 
-  private hostClearAvailable(bufferControlOffset: number) {
-    const control = this.rpchip.usbDPRAMView.getUint32(bufferControlOffset, true);
-    this.rpchip.usbDPRAMView.setUint32(
-      bufferControlOffset,
-      control & ~(USB_BUF_CTRL_AVAILABLE | (USB_BUF_CTRL_AVAILABLE << USB_BUF1_SHIFT)),
-      true
-    );
-  }
-
-  // Finishes the buffer in `slot` (0 or 1): hands it back to software with the
-  // transferred length, and for IN copies the received bytes into DPRAM.
+  // Finishes the buffer in `slot` (0 or 1): hands it back to software, and for IN
+  // copies the received bytes into DPRAM.
   private hostCompleteBuffer(
     bufferControlOffset: number,
     slot: number,
     isOut: boolean,
     bufferOffset: number,
+    data: Uint8Array,
     bytes: number
   ) {
     const shift = slot * USB_BUF1_SHIFT;
@@ -957,9 +1276,8 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
     } else {
       half |= USB_BUF_CTRL_FULL;
       half = (half & ~USB_BUF_CTRL_LEN_MASK) | (bytes & USB_BUF_CTRL_LEN_MASK);
-      const inside = this.dpramSpan(bufferOffset, bytes);
-      for (let i = 0; i < inside; i++) {
-        this.rpchip.usbDPRAM[bufferOffset + i] = this.hostBuf[i];
+      for (let i = 0; i < bytes; i++) {
+        this.rpchip.usbDPRAM[(bufferOffset + i) & HOST_DPRAM_MASK] = data[i];
       }
     }
     control = (control & ~(0xffff << shift)) | (half << shift);
@@ -972,149 +1290,458 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
     return (half & USB_BUF_CTRL_AVAILABLE) !== 0 && ((half & USB_BUF_CTRL_FULL) !== 0) === isOut;
   }
 
-  private hostEpxStep(): number {
-    const sieCtrl = this.sieCtrl;
-    const devAddr = this.addrEndp & 0x7f;
-    const endpoint = (this.addrEndp >> 16) & 0xf;
+  private hostBufferDone(bit: number, slot: number, doubleBuffered: boolean) {
+    const mask = 1 << bit;
+    const half = slot ? mask : 0;
+    if (doubleBuffered && this.buffStatus & mask) {
+      this.buffSecond |= mask;
+      this.buffSecondHalf = (this.buffSecondHalf & ~mask) | half;
+    } else {
+      this.buffStatus |= mask;
+      this.buffCpuShouldHandle = (this.buffCpuShouldHandle & ~mask) | half;
+    }
+    this.buffStatusUpdated();
+  }
 
-    if (sieCtrl & SIE_CTRL_SEND_SETUP && !this.epxDataPhase) {
-      for (let i = 0; i < 8; i++) {
-        this.hostBuf[i] = this.rpchip.usbDPRAM[i];
+  private hostDPRAMUpdated(offset: number, value: number) {
+    const available = (value | (value >>> USB_BUF1_SHIFT)) & USB_BUF_CTRL_AVAILABLE;
+    if (offset === HOST_EPX_BUF_CTRL) {
+      if (available) {
+        this.hostKickEpx();
+        this.hostRetryEpxNow();
       }
-      let result = HOST_TIMEOUT;
-      if (this.hostDeviceReachable(devAddr)) {
+    } else if (
+      offset >= HOST_INT_EP_CTRL &&
+      offset < HOST_INT_EP_BUF_CTRL + 8 * HOST_INT_EP_COUNT
+    ) {
+      this.hostScheduleIntEp();
+    }
+  }
+
+  // ---- EPX ----------------------------------------------------------------
+
+  private hostScheduleEpx(delayNanos: Float64) {
+    this.epxState = HostEpx.Scheduled;
+    this.epxAlarm.clockAlarm.schedule(delayNanos);
+  }
+
+  private hostKickEpx() {
+    if (this.epxState === HostEpx.Waiting) {
+      this.hostScheduleEpx(0);
+    }
+  }
+
+  // Ends the pause between two attempts of an unanswered transaction.
+  private hostRetryEpxNow() {
+    if (this.epxState === HostEpx.Scheduled && this.epxTimedOut) {
+      this.hostScheduleEpx(0);
+    }
+  }
+
+  hostEpxFired() {
+    if (this.epxState === HostEpx.Scheduled) {
+      this.hostStartEpxPacket();
+    } else if (this.epxState === HostEpx.Flight) {
+      this.hostEndEpxPacket();
+    }
+  }
+
+  private hostStartEpxPacket() {
+    if (!(this.mainCtrl & CONTROLLER_EN) || this.hostLink === HostLink.Suspended) {
+      this.hostEndEpx();
+      return;
+    }
+    if (this.hostLink === HostLink.Reset || this.hostLink === HostLink.Resuming) {
+      this.epxState = HostEpx.Waiting;
+      return;
+    }
+    const sieCtrl = this.sieCtrl;
+    const isSetup = (sieCtrl & SIE_CTRL_SEND_SETUP) !== 0 && !this.epxDataPhase;
+    const isOut = (sieCtrl & SIE_CTRL_SEND_DATA) !== 0;
+    if (!isSetup && !isOut && !(sieCtrl & SIE_CTRL_RECEIVE_DATA)) {
+      this.hostEndEpx();
+      return;
+    }
+    let slot = 0;
+    let length = 8;
+    let bufferOffset = 0;
+    if (!isSetup) {
+      const epxCtrl = this.rpchip.usbDPRAMView.getUint32(HOST_EPX_CTRL, true);
+      const control = this.rpchip.usbDPRAMView.getUint32(HOST_EPX_BUF_CTRL, true);
+      slot = epxCtrl & USB_CTRL_DOUBLE_BUF ? this.epxNextSlot : 0;
+      const half = (control >>> (slot * USB_BUF1_SHIFT)) & 0xffff;
+      if (!this.hostBufferReady(half, isOut)) {
+        this.epxState = HostEpx.Waiting;
+        this.epxFollows = false;
+        return;
+      }
+      length = half & USB_BUF_CTRL_LEN_MASK;
+      bufferOffset = (epxCtrl & USB_CTRL_BUFFER_ADDRESS_MASK) + slot * USB_BUF1_OFFSET;
+    }
+    if (this.sofRunning) {
+      const offset: Float64 = this.hostFrameOffset();
+      // The token of a following IN packet goes out a little after the previous status.
+      const lead = this.epxFollows && !isOut ? HOST_NEXT_IN_LEAD_NANOS : 0;
+      const late = offset + lead > HOST_LATEST_START_NANOS;
+      if (offset < HOST_SOF_NANOS - 1 || late) {
+        const frame = late ? HOST_FRAME_NANOS : 0;
+        this.epxFollows = false;
+        this.hostScheduleEpx(frame + HOST_SOF_NANOS - offset);
+        return;
+      }
+    }
+
+    this.epxState = HostEpx.Flight;
+    this.epxIsSetup = isSetup;
+    this.epxIsOut = isOut || isSetup;
+    this.epxSlot = slot;
+    this.epxLength = length;
+    this.epxBufferOffset = bufferOffset;
+    if (this.epxStaleTimeout) {
+      this.epxResult = HOST_TIMEOUT;
+      this.epxAlarm.clockAlarm.schedule(HOST_IN_TIMEOUT_NANOS);
+      return;
+    }
+
+    const address = this.addrEndp;
+    const devAddr = address & 0x7f;
+    const endpoint = (address >> 16) & 0xf;
+    const reachable = this.hostDeviceReachable(devAddr);
+    const now: Float64 = this.rpchip.clock.getNanos();
+    let result = HOST_TIMEOUT;
+    let duration = 0;
+    if (this.epxIsOut) {
+      let base = this.epxFollows ? HOST_NEXT_PACKET_NANOS : HOST_OUT_NANOS;
+      if (isSetup) {
+        base = HOST_SETUP_NANOS;
+        for (let i = 0; i < 8; i++) {
+          this.hostBuf[i] = this.rpchip.usbDPRAM[i];
+        }
+      } else {
+        this.hostReadBuffer(bufferOffset, length);
+      }
+      duration = base + this.hostDataNanos(this.hostBuf, length);
+      if (!reachable) {
+        duration = isSetup ? HOST_SETUP_TIMEOUT_NANOS : duration - HOST_OUT_TIMEOUT_EARLY_NANOS;
+      } else if (isSetup) {
         result = this.device.handleSetup(this.hostBuf);
+      } else {
+        result = this.device.handleOut(endpoint, this.hostBuf, length, now + duration);
       }
-      if (result !== HOST_ACK) {
-        this.epxActive = false;
-        this.hostFailed(result);
-        return HOST_PROGRESS;
+    } else {
+      const base = this.epxFollows ? HOST_NEXT_PACKET_NANOS : HOST_IN_NANOS;
+      if (reachable) {
+        const end: Float64 = now + base + (length * 2000) / 3;
+        result = this.device.handleIn(endpoint, this.epxData, length, end);
       }
+      if (result >= 0) {
+        result = Math.min(result, length);
+        duration = base + this.hostDataNanos(this.epxData, result);
+      } else if (result === HOST_NAK) {
+        duration = HOST_IN_NAK_NANOS;
+      } else if (result === HOST_STALL) {
+        duration = HOST_IN_STALL_NANOS;
+      } else {
+        duration = HOST_IN_TIMEOUT_NANOS;
+      }
+    }
+    this.epxResult = result;
+    const delayFs = (this.nakPoll >>> 16) & 0x3ff;
+    const spacing = (delayFs + HOST_NAK_OVERHEAD_MICROS) * 1000;
+    this.epxRetryNanos = spacing > duration ? spacing - duration : 0;
+    this.epxAlarm.clockAlarm.schedule(duration);
+  }
+
+  private hostHasRP2350Errors(): boolean {
+    return this.isRP2350 && (this.mainCtrl & HOST_NDEVICE) !== 0;
+  }
+
+  // Reports an unanswered EPX packet. Returns whether that changed any status.
+  private hostEpxTimeout(): boolean {
+    let bits = SIE_RX_TIMEOUT;
+    if (!this.epxIsSetup && this.isRP2350) {
+      bits |= SIE_ENDPOINT_ERROR;
+      this.epRxError |= 1;
+    }
+    const changed = (this.sieStatus & bits) !== bits;
+    this.sieStatus |= bits;
+    this.sieStatusUpdated();
+    return changed;
+  }
+
+  private hostEndEpxPacket() {
+    this.lastPacketNanos = this.rpchip.clock.getNanos();
+    if (this.epxStaleTimeout) {
+      this.epxStaleTimeout = false;
+      this.hostEpxTimeout();
+      this.hostScheduleEpx(0);
+      return;
+    }
+    const result = this.epxResult;
+    this.epxTimedOut = result === HOST_TIMEOUT;
+    if (result === HOST_NAK) {
+      this.sieStatus |= SIE_NAK_REC;
+      this.sieStatusUpdated();
+      if (this.epxStopped) {
+        this.hostEndEpx();
+      } else {
+        this.hostScheduleEpx(this.epxRetryNanos);
+      }
+      return;
+    }
+    if (result === HOST_TIMEOUT) {
+      // Retried until STOP_TRANS; the buffer stays AVAILABLE.
+      this.hostScheduleEpx(this.hostEpxTimeout() ? 0 : HOST_IDLE_RETRY_NANOS);
+      return;
+    }
+    if (result === HOST_STALL) {
+      if (!this.epxIsSetup) {
+        // The buffer in use is handed back empty (IN) or unsent (OUT).
+        this.hostCompleteBuffer(
+          HOST_EPX_BUF_CTRL,
+          this.epxSlot,
+          this.epxIsOut,
+          this.epxBufferOffset,
+          this.epxData,
+          0
+        );
+      }
+      this.hostEndEpx();
+      this.sieStatus |= SIE_STALL_REC;
+      this.sieStatusUpdated();
+      return;
+    }
+
+    if (this.epxIsOut) {
       this.sieStatus |= SIE_ACK_REC;
-      if (sieCtrl & (SIE_CTRL_SEND_DATA | SIE_CTRL_RECEIVE_DATA)) {
+    }
+    if (this.epxIsSetup) {
+      if (this.sieCtrl & (SIE_CTRL_SEND_DATA | SIE_CTRL_RECEIVE_DATA) && !this.epxStopped) {
         // TRANS_COMPLETE comes at the end of the data phase.
         this.epxDataPhase = true;
+        this.sieStatusUpdated();
+        this.hostStartEpxPacket();
       } else {
-        this.epxActive = false;
+        this.hostEndEpx();
         this.sieStatus |= SIE_TRANS_COMPLETE;
+        this.sieStatusUpdated();
       }
-      this.sieStatusUpdated();
-      return HOST_PROGRESS;
+      return;
     }
 
-    const isOut = (sieCtrl & SIE_CTRL_SEND_DATA) !== 0;
-    if (!isOut && !(sieCtrl & SIE_CTRL_RECEIVE_DATA)) {
-      this.epxActive = false;
-      return 0;
-    }
+    const isOut = this.epxIsOut;
+    const slot = this.epxSlot;
+    const length = this.epxLength;
+    const bytes = isOut ? length : result;
+    const control = this.rpchip.usbDPRAMView.getUint32(HOST_EPX_BUF_CTRL, true);
+    const last = ((control >>> (slot * USB_BUF1_SHIFT)) & USB_BUF_CTRL_LAST) !== 0;
+    const short = !isOut && bytes < length;
+    const done = last || short || (!isOut && bytes === 0);
+    this.hostCompleteBuffer(
+      HOST_EPX_BUF_CTRL,
+      slot,
+      isOut,
+      this.epxBufferOffset,
+      this.epxData,
+      bytes
+    );
     const epxCtrl = this.rpchip.usbDPRAMView.getUint32(HOST_EPX_CTRL, true);
     const doubleBuffered = (epxCtrl & USB_CTRL_DOUBLE_BUF) !== 0;
-    let control = this.rpchip.usbDPRAMView.getUint32(HOST_EPX_BUF_CTRL, true);
-    let slot = 0;
-    if (!(control & USB_BUF_CTRL_AVAILABLE) && doubleBuffered) {
-      slot = 1;
+    if (doubleBuffered) {
+      this.epxNextSlot = slot ^ 1;
     }
-    const half = (control >>> (slot * USB_BUF1_SHIFT)) & 0xffff;
-    if (!this.hostBufferReady(half, isOut)) {
-      // Waiting for software to arm the buffer.
-      return 0;
-    }
-    const length = half & USB_BUF_CTRL_LEN_MASK;
-    const bufferOffset = (epxCtrl & USB_CTRL_BUFFER_ADDRESS_MASK) + slot * USB_BUF1_OFFSET;
-
-    const result = this.hostPacket(devAddr, endpoint, isOut, bufferOffset, length);
-    if (result === HOST_NAK) {
-      this.hostFailed(result);
-      return HOST_NAKED;
-    }
-    if (result < 0) {
-      this.epxActive = false;
-      this.hostClearAvailable(HOST_EPX_BUF_CTRL);
-      this.hostFailed(result);
-      return HOST_PROGRESS;
-    }
-
-    let bytes = length;
-    if (!isOut) {
-      bytes = Math.min(result, length);
-    } else {
-      this.sieStatus |= SIE_ACK_REC;
-    }
-    this.hostCompleteBuffer(HOST_EPX_BUF_CTRL, slot, isOut, bufferOffset, bytes);
-    const last = (half & USB_BUF_CTRL_LAST) !== 0;
-    const short = !isOut && (bytes < length || bytes === 0);
-    const done = last || short;
-    if (done) {
-      // The transfer ends here: a second armed buffer is not part of it.
-      this.hostClearAvailable(HOST_EPX_BUF_CTRL);
-      this.epxActive = false;
-    }
-    control = this.rpchip.usbDPRAMView.getUint32(HOST_EPX_BUF_CTRL, true);
-    const otherArmed = ((control >>> USB_BUF1_SHIFT) & USB_BUF_CTRL_AVAILABLE) !== 0;
     const perBuffer = (epxCtrl & USB_CTRL_INTERRUPT_PER_TRANSFER) !== 0;
     const perPair = (epxCtrl & USB_CTRL_INTERRUPT_PER_DOUBLE_BUFFER) !== 0;
-    if (done || perBuffer || (perPair && (slot === 1 || !otherArmed))) {
-      this.indicateBufferReady(0, false);
+    if (perBuffer || (perPair && (done || slot === 1))) {
+      this.hostBufferDone(0, slot, doubleBuffered);
+    }
+    if (short && this.isRP2350) {
+      this.sieStatus |= SIE_SHORT_PACKET;
     }
     if (done) {
       this.sieStatus |= SIE_TRANS_COMPLETE;
     }
     this.sieStatusUpdated();
-    return HOST_PROGRESS;
+    if (done || this.epxStopped) {
+      this.hostEndEpx();
+    } else {
+      this.epxFollows = true;
+      this.hostStartEpxPacket();
+    }
   }
 
-  // Interrupt ("async") endpoints are single-buffered and polled while enabled in
-  // INT_EP_CTRL with an available buffer. TinyUSB uses them for bulk as well. The
-  // endpoint's polling interval is not modelled; a NAKed endpoint is retried after
-  // hostNakRetryMicroseconds.
-  private hostIntEpStep(): number {
-    let found = 0;
-    if (!this.intEpCtrl) {
-      return 0;
-    }
-    for (let n = 1; n <= HOST_INT_EP_COUNT; n++) {
-      if (!(this.intEpCtrl & (1 << n))) {
-        continue;
-      }
-      const controlOffset = HOST_INT_EP_CTRL + 8 * (n - 1);
-      const bufferControlOffset = HOST_INT_EP_BUF_CTRL + 8 * (n - 1);
-      const endpointControl = this.rpchip.usbDPRAMView.getUint32(controlOffset, true);
-      const bufferControl = this.rpchip.usbDPRAMView.getUint32(bufferControlOffset, true);
-      const address = this.addrEndpInt[n - 1];
-      const devAddr = address & 0x7f;
-      const endpoint = (address >> 16) & 0xf;
-      const isOut = (address & (1 << 25)) !== 0;
-      if (
-        !(endpointControl & USB_CTRL_ENABLE) ||
-        !this.hostBufferReady(bufferControl & 0xffff, isOut)
-      ) {
-        continue;
-      }
-      const length = bufferControl & USB_BUF_CTRL_LEN_MASK;
-      const bufferOffset = endpointControl & USB_CTRL_BUFFER_ADDRESS_MASK;
+  // ---- Interrupt endpoints ------------------------------------------------
+  // Single-buffered, served once per frame while enabled in INT_EP_CTRL with an
+  // available buffer, one after the other following the SOF. TinyUSB uses them for bulk
+  // as well. Only a completed buffer is reported: no status for NAK, STALL or timeout.
 
-      const result = this.hostPacket(devAddr, endpoint, isOut, bufferOffset, length);
-      if (result === HOST_NAK) {
-        this.hostFailed(result);
-        found |= HOST_NAKED;
-        continue;
-      }
-      found |= HOST_PROGRESS;
-      if (result < 0) {
-        this.hostClearAvailable(bufferControlOffset);
-        this.hostFailed(result);
-        continue;
-      }
-      let bytes = length;
-      if (!isOut) {
-        bytes = Math.min(result, length);
-      } else {
-        this.sieStatus |= SIE_ACK_REC;
-      }
-      this.hostCompleteBuffer(bufferControlOffset, 0, isOut, bufferOffset, bytes);
-      this.indicateBufferReady(n, isOut);
+  private hostIntEpArmed(n: number): boolean {
+    if (!(this.intEpCtrl & (1 << n))) {
+      return false;
     }
-    return found;
+    const endpointControl = this.rpchip.usbDPRAMView.getUint32(
+      HOST_INT_EP_CTRL + 8 * (n - 1),
+      true
+    );
+    const bufferControl = this.rpchip.usbDPRAMView.getUint32(
+      HOST_INT_EP_BUF_CTRL + 8 * (n - 1),
+      true
+    );
+    const isOut = (this.addrEndpInt[n - 1] & (1 << 25)) !== 0;
+    return (
+      (endpointControl & USB_CTRL_ENABLE) !== 0 &&
+      this.hostBufferReady(bufferControl & 0xffff, isOut)
+    );
+  }
+
+  private hostArmedIntEps(): number {
+    let armed = 0;
+    if (this.intEpCtrl) {
+      for (let n = 1; n <= HOST_INT_EP_COUNT; n++) {
+        if (this.hostIntEpArmed(n)) {
+          armed |= 1 << n;
+        }
+      }
+    }
+    return armed;
+  }
+
+  // Wakes at the start of the next frame if there is an endpoint to serve then.
+  private hostScheduleIntEp() {
+    if (
+      this.intEpScheduled ||
+      this.intEpFlight ||
+      !(this.mainCtrl & CONTROLLER_EN) ||
+      !this.hostArmedIntEps()
+    ) {
+      return;
+    }
+    this.intEpScheduled = true;
+    this.intEpAlarm.clockAlarm.schedule(HOST_FRAME_NANOS - this.hostFrameOffset() + HOST_SOF_NANOS);
+  }
+
+  hostIntEpFired() {
+    if (this.intEpFlight) {
+      this.intEpFlight = false;
+      this.hostEndIntEpPacket();
+    } else {
+      this.intEpScheduled = false;
+      // Endpoints armed from now on wait for the next frame.
+      const frame = this.hostFrameIndex();
+      const armed = this.hostArmedIntEps();
+      this.intEpDue = 0;
+      for (let n = 1; n <= HOST_INT_EP_COUNT; n++) {
+        const endpointControl = this.rpchip.usbDPRAMView.getUint32(
+          HOST_INT_EP_CTRL + 8 * (n - 1),
+          true
+        );
+        const interval =
+          ((endpointControl >>> USB_CTRL_HOST_INTERVAL_SHIFT) & USB_CTRL_HOST_INTERVAL_MASK) + 1;
+        const since = frame - this.intEpPolledFrame[n];
+        if (armed & (1 << n) && (since >= interval || since < 0)) {
+          this.intEpDue |= 1 << n;
+          this.intEpPolledFrame[n] = frame;
+        }
+      }
+    }
+    for (let n = 1; n <= HOST_INT_EP_COUNT && this.intEpDue; n++) {
+      if (this.intEpDue & (1 << n)) {
+        this.intEpDue &= ~(1 << n);
+        if (this.hostStartIntEpPacket(n)) {
+          return;
+        }
+      }
+    }
+    this.hostScheduleIntEp();
+  }
+
+  private hostStartIntEpPacket(n: number): boolean {
+    const busy =
+      this.hostLink === HostLink.Reset ||
+      this.hostLink === HostLink.Suspended ||
+      this.hostLink === HostLink.Resuming;
+    if (busy || !this.hostIntEpArmed(n)) {
+      return false;
+    }
+    const endpointControl = this.rpchip.usbDPRAMView.getUint32(
+      HOST_INT_EP_CTRL + 8 * (n - 1),
+      true
+    );
+    const bufferControl = this.rpchip.usbDPRAMView.getUint32(
+      HOST_INT_EP_BUF_CTRL + 8 * (n - 1),
+      true
+    );
+    const address = this.addrEndpInt[n - 1];
+    const devAddr = address & 0x7f;
+    const endpoint = (address >> 16) & 0xf;
+    const isOut = (address & (1 << 25)) !== 0;
+    const length = bufferControl & USB_BUF_CTRL_LEN_MASK;
+    const bufferOffset = endpointControl & USB_CTRL_BUFFER_ADDRESS_MASK;
+    const reachable = this.hostDeviceReachable(devAddr);
+    const now: Float64 = this.rpchip.clock.getNanos();
+    let result = HOST_TIMEOUT;
+    let duration = 0;
+    if (isOut) {
+      this.hostReadBuffer(bufferOffset, length);
+      duration = HOST_OUT_NANOS + this.hostDataNanos(this.hostBuf, length);
+      if (reachable) {
+        result = this.device.handleOut(endpoint, this.hostBuf, length, now + duration);
+      }
+    } else {
+      duration = HOST_IN_TIMEOUT_NANOS;
+      if (reachable) {
+        const end: Float64 = now + HOST_IN_NANOS + (length * 2000) / 3;
+        result = this.device.handleIn(endpoint, this.intEpData, length, end);
+      }
+      if (result >= 0) {
+        result = Math.min(result, length);
+        duration = HOST_IN_NANOS + this.hostDataNanos(this.intEpData, result);
+      }
+    }
+    this.intEpFlight = true;
+    this.intEpNumber = n;
+    this.intEpResult = result;
+    this.intEpIsOut = isOut;
+    this.intEpLength = length;
+    this.intEpBufferOffset = bufferOffset;
+    this.intEpAlarm.clockAlarm.schedule(duration);
+    return true;
+  }
+
+  private hostEndIntEpPacket() {
+    this.lastPacketNanos = this.rpchip.clock.getNanos();
+    const result = this.intEpResult;
+    if (result < 0) {
+      return;
+    }
+    const n = this.intEpNumber;
+    const isOut = this.intEpIsOut;
+    if (isOut) {
+      this.sieStatus |= SIE_ACK_REC;
+      this.sieStatusUpdated();
+    }
+    this.hostCompleteBuffer(
+      HOST_INT_EP_BUF_CTRL + 8 * (n - 1),
+      0,
+      isOut,
+      this.intEpBufferOffset,
+      this.intEpData,
+      isOut ? this.intEpLength : result
+    );
+    if (!isOut) {
+      // A received buffer reads back with LAST set, whether or not it was armed so.
+      const offset = HOST_INT_EP_BUF_CTRL + 8 * (n - 1);
+      const control = this.rpchip.usbDPRAMView.getUint32(offset, true);
+      this.rpchip.usbDPRAMView.setUint32(offset, control | USB_BUF_CTRL_LAST, true);
+    }
+    const endpointControl = this.rpchip.usbDPRAMView.getUint32(
+      HOST_INT_EP_CTRL + 8 * (n - 1),
+      true
+    );
+    if (endpointControl & USB_CTRL_INTERRUPT_PER_TRANSFER) {
+      // Both directions report on the endpoint's IN bit.
+      this.hostBufferDone(2 * n, 0, false);
+    }
   }
 
   transferState(s: SaveStateStream) {
@@ -1126,8 +1753,6 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
     this.buffStatus = s.i32(this.buffStatus);
     this.readDelayMicroseconds = s.i32(this.readDelayMicroseconds);
     this.writeDelayMicroseconds = s.i32(this.writeDelayMicroseconds);
-    this.hostPacketDelayMicroseconds = s.i32(this.hostPacketDelayMicroseconds);
-    this.hostNakRetryMicroseconds = s.i32(this.hostNakRetryMicroseconds);
     this.sieCtrl = s.i32(this.sieCtrl);
     this.usbPwr = s.i32(this.usbPwr);
     this.nakPoll = s.i32(this.nakPoll);
@@ -1135,11 +1760,42 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
     this.intEpCtrl = s.i32(this.intEpCtrl);
     this.addrEndp = s.i32(this.addrEndp);
     s.i32array(this.addrEndpInt, HOST_INT_EP_COUNT);
-    this.epxActive = s.bool(this.epxActive);
-    this.hostPassQueued = s.bool(this.hostPassQueued);
-    this.hostConnDirty = s.bool(this.hostConnDirty);
+    this.epRxError = s.i32(this.epRxError);
+    this.hostLink = s.i32(this.hostLink);
     this.hostReplugPending = s.bool(this.hostReplugPending);
+    this.sofRunning = s.bool(this.sofRunning);
+    this.sofAnchorNanos = s.f64(this.sofAnchorNanos);
+    this.sofOffset = s.i32(this.sofOffset);
+    this.sofFrozen = s.i32(this.sofFrozen);
+    this.lastPacketNanos = s.f64(this.lastPacketNanos);
+    this.buffSecond = s.i32(this.buffSecond);
+    this.buffSecondHalf = s.i32(this.buffSecondHalf);
+    this.buffCpuShouldHandle = s.i32(this.buffCpuShouldHandle);
+    this.epxState = s.i32(this.epxState);
     this.epxDataPhase = s.bool(this.epxDataPhase);
+    this.epxNextSlot = s.i32(this.epxNextSlot);
+    this.epxTimedOut = s.bool(this.epxTimedOut);
+    this.epxStaleTimeout = s.bool(this.epxStaleTimeout);
+    this.epxStopped = s.bool(this.epxStopped);
+    this.epxFollows = s.bool(this.epxFollows);
+    this.epxResult = s.i32(this.epxResult);
+    this.epxIsSetup = s.bool(this.epxIsSetup);
+    this.epxIsOut = s.bool(this.epxIsOut);
+    this.epxSlot = s.i32(this.epxSlot);
+    this.epxLength = s.i32(this.epxLength);
+    this.epxBufferOffset = s.i32(this.epxBufferOffset);
+    this.epxRetryNanos = s.f64(this.epxRetryNanos);
+    s.u8array(this.epxData, MAX_BUFFER_SIZE);
+    this.intEpScheduled = s.bool(this.intEpScheduled);
+    this.intEpFlight = s.bool(this.intEpFlight);
+    this.intEpDue = s.i32(this.intEpDue);
+    this.intEpNumber = s.i32(this.intEpNumber);
+    this.intEpResult = s.i32(this.intEpResult);
+    this.intEpIsOut = s.bool(this.intEpIsOut);
+    this.intEpLength = s.i32(this.intEpLength);
+    this.intEpBufferOffset = s.i32(this.intEpBufferOffset);
+    s.i32array(this.intEpPolledFrame, HOST_INT_EP_COUNT + 1);
+    s.u8array(this.intEpData, MAX_BUFFER_SIZE);
     this.warnedOnce = s.i32(this.warnedOnce);
     for (let i = 0; i < ENDPOINT_COUNT; i++) {
       this.endpointReadAlarms[i].transferState(s);

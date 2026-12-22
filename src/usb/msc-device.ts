@@ -1,4 +1,5 @@
 import { IUSBDevice, USB_ACK, USB_NAK, USB_SPEED_FULL, USB_STALL } from './device';
+import { Float64 } from '../utils/types';
 
 // Full-speed USB mass-storage device speaking SCSI over Bulk-Only Transport,
 // backed by a caller-provided disk image.
@@ -189,10 +190,17 @@ export class USBMSCDevice implements IUSBDevice {
   private writeOffset = 0;
   private transferred = 0;
   private cswStatus = CSW_GOOD;
+  // The data of a READ(10) and the CSW of a WRITE(10) are NAKed until this time.
+  private readyNanos: Float64 = 0;
 
   private senseKey = SENSE_NONE;
   private senseAsc = 0;
   private senseAscq = 0;
+
+  /** Time a READ(10) takes from the command to its first data, and a WRITE(10) from
+   * the last data to the status, as measured on a USB stick. 0 answers at once. */
+  readLatencyMicroseconds = 640;
+  writeLatencyMicroseconds = 390;
 
   /** Called after each block range the firmware wrote to the image. */
   onWrite?: (lba: number, blocks: number) => void;
@@ -228,6 +236,7 @@ export class USBMSCDevice implements IUSBDevice {
     this.bulkInHalted = false;
     this.bulkOutHalted = false;
     this.writeLba = -1;
+    this.readyNanos = 0;
   }
 
   // ---- control endpoint -------------------------------------------------
@@ -255,7 +264,7 @@ export class USBMSCDevice implements IUSBDevice {
           return this.beginStatusIn();
         case REQ_SET_CONFIGURATION:
           if (value > 1) {
-            return USB_STALL;
+            return this.rejectRequest();
           }
           this.configuration = value;
           if (value === 1) {
@@ -272,7 +281,7 @@ export class USBMSCDevice implements IUSBDevice {
           response = new Uint8Array([0]);
           break;
         case REQ_SET_INTERFACE:
-          return value === 0 ? this.beginStatusIn() : USB_STALL;
+          return value === 0 ? this.beginStatusIn() : this.rejectRequest();
         case REQ_CLEAR_FEATURE:
         case REQ_SET_FEATURE:
           if (recipient === 2 && value === FEATURE_ENDPOINT_HALT) {
@@ -280,7 +289,7 @@ export class USBMSCDevice implements IUSBDevice {
           }
           return this.beginStatusIn();
         default:
-          return USB_STALL;
+          return this.rejectRequest();
       }
     } else if (type === 1 && recipient === 1) {
       if (request === BOT_REQ_GET_MAX_LUN && deviceToHost) {
@@ -289,17 +298,17 @@ export class USBMSCDevice implements IUSBDevice {
         this.resetTransport();
         return this.beginStatusIn();
       } else {
-        return USB_STALL;
+        return this.rejectRequest();
       }
     } else {
-      return USB_STALL;
+      return this.rejectRequest();
     }
 
     if (response === null) {
-      return USB_STALL;
+      return this.rejectRequest();
     }
     if (!deviceToHost) {
-      return USB_STALL;
+      return this.rejectRequest();
     }
     this.controlData = response;
     this.controlPos = 0;
@@ -309,6 +318,13 @@ export class USBMSCDevice implements IUSBDevice {
     } else {
       this.controlPhase = ControlPhase.DataIn;
     }
+    return USB_ACK;
+  }
+
+  // A device always ACKs a SETUP. It rejects the request by answering the next stage with
+  // STALL, which both directions do while no stage is expected.
+  private rejectRequest(): number {
+    this.controlPhase = ControlPhase.Idle;
     return USB_ACK;
   }
 
@@ -386,7 +402,7 @@ export class USBMSCDevice implements IUSBDevice {
 
   // ---- bulk-only transport -----------------------------------------------
 
-  handleOut(endpoint: number, data: Uint8Array, length: number): number {
+  handleOut(endpoint: number, data: Uint8Array, length: number, nanos: Float64 = 0): number {
     if (endpoint === 0) {
       return this.controlOut();
     }
@@ -398,15 +414,15 @@ export class USBMSCDevice implements IUSBDevice {
     }
     switch (this.botState) {
       case BotState.Cbw:
-        return this.receiveCbw(data, length);
+        return this.receiveCbw(data, length, nanos);
       case BotState.DataOut:
-        this.receiveData(data, length);
+        this.receiveData(data, length, nanos);
         return USB_ACK;
     }
     return USB_STALL;
   }
 
-  handleIn(endpoint: number, buffer: Uint8Array, maxLength: number): number {
+  handleIn(endpoint: number, buffer: Uint8Array, maxLength: number, nanos: Float64 = 0): number {
     if (endpoint === 0) {
       return this.controlIn(buffer, maxLength);
     }
@@ -415,6 +431,9 @@ export class USBMSCDevice implements IUSBDevice {
     }
     if (this.bulkInHalted) {
       return USB_STALL;
+    }
+    if (nanos < this.readyNanos) {
+      return USB_NAK;
     }
     switch (this.botState) {
       case BotState.DataIn:
@@ -425,7 +444,7 @@ export class USBMSCDevice implements IUSBDevice {
     return USB_NAK;
   }
 
-  private receiveCbw(data: Uint8Array, length: number): number {
+  private receiveCbw(data: Uint8Array, length: number, nanos: Float64): number {
     const signature = (data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24)) >>> 0;
     if (length !== CBW_LENGTH || signature !== CBW_SIGNATURE) {
       // Invalid CBW: the device halts both endpoints until a BOT reset.
@@ -443,6 +462,11 @@ export class USBMSCDevice implements IUSBDevice {
     this.transferred = 0;
     this.writeLba = -1;
     this.cswStatus = this.executeScsi(cdb);
+    this.readyNanos = 0;
+    const delayed = cdb[0] === SCSI_READ_10 && this.cswStatus === CSW_GOOD;
+    if (delayed && this.readLatencyMicroseconds) {
+      this.readyNanos = nanos + this.readLatencyMicroseconds * 1000.0;
+    }
 
     if (this.expectedLength === 0) {
       this.botState = BotState.Csw;
@@ -454,7 +478,7 @@ export class USBMSCDevice implements IUSBDevice {
     return USB_ACK;
   }
 
-  private receiveData(data: Uint8Array, length: number) {
+  private receiveData(data: Uint8Array, length: number, nanos: Float64) {
     if (this.writeLba >= 0) {
       const base = this.writeLba * MSC_BLOCK_SIZE + this.writeOffset;
       for (let i = 0; i < length; i++) {
@@ -469,6 +493,9 @@ export class USBMSCDevice implements IUSBDevice {
       if (this.writeLba >= 0 && this.onWrite) {
         const blocks = Math.ceil(this.writeOffset / MSC_BLOCK_SIZE);
         this.onWrite(this.writeLba, blocks);
+      }
+      if (this.writeLba >= 0 && this.writeLatencyMicroseconds) {
+        this.readyNanos = nanos + this.writeLatencyMicroseconds * 1000.0;
       }
       this.botState = BotState.Csw;
     }

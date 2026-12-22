@@ -2,7 +2,8 @@
 // assigned one? Drives the host controller by register polling, never drives a bus reset
 // itself, and assigns TEST_ADDR again before each disturbance that needs it.
 //
-// The first transaction after a pause often gets no response, hence repeated sampling.
+// The controller retries a timed-out transaction until STOP_TRANS, so its RX_TIMEOUT can show
+// up again during the next one. Hence repeated sampling.
 #include <string.h>
 #include "hardware/resets.h"
 #include "hardware/structs/usb.h"

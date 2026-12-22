@@ -81,6 +81,7 @@ Mark **S**: may be specific to this stick. All entries are from 3 runs unless no
 | A transaction started while an unstopped, timed-out one retries: RX_TIMEOUT shows again, then the new one is ACKed (20/20). After STOP_TRANS it is clean | p_first |
 | STALL: transfer stops; STALL_REC, no TRANS_COMPLETE, no BUFF_STATUS. Buffer 0 loses AVAILABLE; IN leaves FULL with length 0; OUT clears FULL and keeps the length. Buffer 1 stays AVAILABLE | p_fail |
 | STOP_TRANS: tokens stop; AVAILABLE, status bits and START_TRANS unchanged. No effect on interrupt endpoints | p_fail |
+| STOP_TRANS 2 or 6 µs after the START of an IN: the packet on the bus still finishes and sets NAK_REC. In the same µs as START: no NAK_REC. (Other answers than NAK not measured) | p_fail |
 | OUT without FULL, or IN with FULL: no token, no status; correcting FULL lets it run | p_fail |
 | SETUP with SEND_DATA or RECEIVE_DATA in one START: ACK_REC after ~14 µs without BUFF_STATUS or TRANS_COMPLETE, then the data phase. The buffer may be armed 200 µs after START | p_buffers |
 | A missing response after pauses of 0–500 ms was not seen (S) | p_first |
@@ -109,6 +110,7 @@ Mark **S**: may be specific to this stick. All entries are from 3 runs unless no
 | No response: polled every frame, no status, stays armed | p_fail |
 | STALL: no STALL_REC, stays armed, retries continuously; STOP_TRANS does not stop it | p_fail |
 | Double buffering does not work: only buffer 0 is used; with per-double-buffer interrupt BUFF_STATUS never rises | p_intep |
+| A completed IN buffer reads back with LAST set, also when armed without it | p_intep, p_buffers |
 
 ### Timing
 
@@ -156,22 +158,24 @@ From the end of one transaction to the end of the next (µs), 120 samples per ru
 
 ## Differences in the emulator
 
-Found by running the programs or reading `usb.ts`.
+Found by running the programs in the emulator (`emu.ts`) and comparing with the board logs. On the
+RP2040, the emulator assumes the behaviour measured on the RP2350.
 
 | Emulator | Hardware |
 |---|---|
-| Interrupt endpoints run every 25 µs: `irqload` gets 2.5 MB/s and 9 % CPU | one packet per frame: 63 kB/s, 0.24 % |
-| Interrupt OUT sets BUFF_STATUS bit 2n+1 | bit 2n |
-| BUFF_STATUS set on done without an interrupt enable | not set |
-| Timeout clears AVAILABLE and stops; no ENDPOINT_ERROR; interrupt endpoints get RX_TIMEOUT | retries, stays armed, interrupt endpoints get nothing |
-| STALL clears both AVAILABLE; interrupt endpoints get STALL_REC | see above |
-| Short packet clears buffer 1's AVAILABLE; SHORT_PACKET never set | buffer 1 stays armed; set |
-| Connect after 1 ms; RESET_BUS instant; no suspend/resume | 100 ms + 50 ms; 50 ms; see above |
-| CONN_DIS on controller disable; PULLDOWN_EN off disconnects | neither |
-| Buffer selection takes whichever half is armed; BUFF_CPU_SHOULD_HANDLE is 0; toggle unchecked | see above |
-| No DPRAM address wrap | wraps |
-| `timer.ts` has no SOURCE register: TIMER1 on clk_sys counts µs | counts cycles |
-| USBPHY_DIRECT not modelled; EP_TX_ERROR, EP_RX_ERROR, STALL_NAK read 0xffffffff | |
+| USBPHY_DIRECT is not modelled, so the line traces of `p_bus`, `p_late`, `p_fail` and `p_intep` are empty; STALL_NAK reads 0xffffffff | |
+| No HOST_SOF interrupt, VBUS_DETECT interrupt or INTE bits 22–23 | |
+| Data toggles are not checked | DATA_SEQ_ERROR, packet discarded |
+| No packet goes missing in the "one buffer armed" cases | one does |
+| STOP_TRANS in the same µs as START still lets the packet run and report | no NAK_REC |
+| Interrupt endpoint transactions take no bus time from EPX (`p_intep`: 1044 SETUPs meanwhile) | 991 |
+| NAK_POLL resets to 0x00100010, no retry count | 0x00104010 read after traffic |
+| The stick has fixed latencies (READ 640 µs, write commit 390 µs, no 130 ms outliers) and otherwise never NAKs, so NAK_REC is rarer; it does not hang after traffic to a halted endpoint | varies |
+| The stick's status after a write can come up to 34 µs before the latency is over | |
+| `irqload` handler: median 332 cycles for a READ10 (cause unknown; the image runs from SRAM) | 365 |
+
+Not measured, so the emulator keeps its own behaviour: unplugging a device (disconnect with
+CONN_DIS).
 
 ## Open
 
