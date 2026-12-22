@@ -72,7 +72,7 @@ const FILES = [
   },
   {
     file: 'src/peripherals/usb.ts',
-    classes: ['USBEndpointAlarm', 'RPUSBController'],
+    classes: ['USBEndpointAlarm', 'USBHostAlarm', 'RPUSBController'],
     mode: 'shared',
   },
   // Constructed by consumer code (`new USBCDC(chip.usbCtrl)`), not by

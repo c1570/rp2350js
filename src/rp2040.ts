@@ -299,10 +299,15 @@ export class RP2040 implements IRPChip {
   reset() {
     for (const c of this.core) c.reset();
     this.pwm.reset();
+    this.usbCtrl.reset();
 
     // Set QSPI CSn pull-up (checked by bootrom).
     this.qspi[1].padValue = 0x56; // IE=1, PUE=1, SCHMITT=1
     this.qspi[1].setInputValue(true);
+  }
+
+  resetUSBController() {
+    this.usbCtrl.reset();
   }
 
   readUint32(address: Uint32): Uint32 {
@@ -756,6 +761,7 @@ export class RP2040 implements IRPChip {
     // The PIO active lists are derived from the state machines' enable bits. (The RP2040
     // has no fetch-decode caches to drop.)
     this.updatePioActiveLists();
+    this.usbCtrl.hostStateRestored();
     return true;
   }
 

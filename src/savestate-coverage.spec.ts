@@ -189,6 +189,8 @@ const EXEMPT: Record<string, string> = {
   // Its only mutable field, rawWriteValue, is set and consumed within one MMIO write.
   BasePeripheral: 'no state of its own',
   USBCDC: 'consumer-owned, lives outside the chip',
+  USBMSCDevice: 'consumer-owned device on the USB host port, lives outside the chip',
+  USBHostAlarm: 'wiring only',
   ConsoleLogger: 'host-side logger',
   SaveStateStream: 'the serializer itself',
   // Wiring only: they hold nothing but references to their owner.
@@ -292,6 +294,9 @@ const CONSTANT_FIELDS: Record<string, string[]> = {
   ],
   // Timing options the chip copies in from RP2350Options at construction.
   RPXIPQMI: ['flashBusyTiming', 'directTiming'],
+  // The device on the USB host port is host-side, plugged in by the embedding program
+  // (like USBCDC).
+  RPUSBController: ['device', 'deviceAttached'],
   // Recomputed from reg[] by every PLL write; only used in a log line.
   RP2350PLL: ['foutpostdiv'],
 };
@@ -308,6 +313,8 @@ const CONSTANT_PATHS = [
 // Only part of these arrays is meaningful. Each entry returns the bytes that count,
 // given the owning object and the element's index; 0 means none.
 const BYTE_LIMIT: Record<string, (holder: any, index: number) => number> = {
+  // The USB host's packet payload scratch is filled before each packet.
+  'RPUSBController.hostBuf': () => 0,
   // USBEndpointAlarm's pool slots are scratch beyond their queued length.
   'USBEndpointAlarm.buffers': (alarm, index) =>
     index < alarm.bufferCount ? alarm.lengths[index] : 0,
@@ -482,7 +489,8 @@ function snapshot(chip: any, pending: Set<string>): Snapshot {
       if (ArrayBuffer.isView(value)) {
         // DataView fields are plain windows onto arrays saved under another name.
         if (!(value instanceof DataView)) {
-          const limit = BYTE_LIMIT[`${owners[0]}.${field}`]?.(holder, Number(key)) ?? -1;
+          const limiter = BYTE_LIMIT[`${owners[0]}.${field}`] ?? BYTE_LIMIT[`${owners[0]}.${key}`];
+          const limit = limiter?.(holder, Number(key)) ?? -1;
           if (limit !== 0 && !leftOutOfState(owners, key)) {
             leaves.push({
               path,

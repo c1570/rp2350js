@@ -555,6 +555,11 @@ export class RP2350 implements IRPChip {
       for (const c of this.core) c.reset();
     }
     this.pwm.reset();
+    this.usbCtrl.reset();
+  }
+
+  resetUSBController() {
+    this.usbCtrl.reset();
   }
 
   readUint32(address: Uint32): Uint32 {
@@ -1281,6 +1286,7 @@ export class RP2350 implements IRPChip {
       this.psramDecode.fill(0);
     }
     this.updatePioActiveLists();
+    this.usbCtrl.hostStateRestored();
     return true;
   }
 

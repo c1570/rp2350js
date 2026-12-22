@@ -100,6 +100,8 @@ export interface IRPChip {
   clock: IClock;
 
   reset(): void;
+  /** Resets the USB controller block, as RESETS does. */
+  resetUSBController(): void;
   setInterrupt(irq: number, value: boolean): void;
   setInterruptCore(irq: number, value: boolean, core: number): void;
   updateIOInterrupt(): void;

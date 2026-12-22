@@ -919,6 +919,61 @@ static void check_save_state_rp2040(void) {
 #undef RP2040_ADC
 }
 
+// USB host mode with a buffer address that runs past the end of DPRAM: the controller
+// must stay inside it (AddressSanitizer reports any access beyond).
+static int32_t stub_device_outs;
+static int32_t stub_speed(void* self) { (void)self; return 2; }
+static int32_t stub_address(void* self) { (void)self; return 0; }
+static void stub_reset(void* self) { (void)self; }
+static int32_t stub_setup(void* self, uint8_t* setup) { (void)self; (void)setup; return 0; }
+static int32_t stub_out(void* self, int32_t endpoint, uint8_t* data, int32_t length) {
+  (void)self; (void)endpoint; (void)data;
+  stub_device_outs += length;
+  return 0;
+}
+static int32_t stub_in(void* self, int32_t endpoint, uint8_t* buffer, int32_t maxLength) {
+  (void)self; (void)endpoint;
+  for (int i = 0; i < maxLength; i++) buffer[i] = 0xaa;
+  return maxLength;
+}
+static const IUSBDeviceVTable stub_device_vtable = {
+    stub_speed, stub_address, stub_reset, stub_setup, stub_out, stub_in};
+
+#define RUN_HOST_BOUNDS(chip, W, R)                                                         \
+  do {                                                                                      \
+    const uint32_t base = (1u << 9) | (1u << 10) | (1u << 15) | (1u << 29);                 \
+    W(chip, 0x50110040u, 3); /* MAIN_CTRL: host, enabled */                                 \
+    W(chip, 0x5011004cu, (int32_t)base);                                                    \
+    RPUSBController_HOST_ATTACH                                                             \
+    SimulationClock_tick((chip)->clock, 2000000.0);                                         \
+    W(chip, 0x50100100u, (int32_t)((1u << 31) | (1u << 29) | 0xffc0u)); /* EPX control */   \
+    W(chip, 0x50100080u, 512 | (1 << 14) | (1 << 10)); /* IN buffer */                      \
+    W(chip, 0x5011004cu, (int32_t)(base | 8u));                                             \
+    W(chip, 0x5011004cu, (int32_t)(base | 9u));                                             \
+    SimulationClock_tick((chip)->clock, 200000.0);                                          \
+    checkU32("host IN past DPRAM completes", R(chip, 0x50110058u) & 1u, 1);                 \
+    W(chip, 0x50100080u, 512 | (1 << 15) | (1 << 14) | (1 << 10)); /* OUT buffer */         \
+    stub_device_outs = 0;                                                                   \
+    W(chip, 0x5011004cu, (int32_t)(base | 4u));                                             \
+    W(chip, 0x5011004cu, (int32_t)(base | 5u));                                             \
+    SimulationClock_tick((chip)->clock, 200000.0);                                          \
+    checkI32("host OUT past DPRAM sends the whole packet", stub_device_outs, 512);          \
+  } while (0)
+
+static void check_usb_host_bounds(void) {
+  IUSBDevice device = {.obj = NULL, .vtable = &stub_device_vtable};
+  RP2350Options options = {.coreArch = "riscv", .loadFirmware = NULL};
+  RP2350* mcu = RP2350_new(&options);
+#define RPUSBController_HOST_ATTACH RPUSBController_attachDevice(mcu->usbCtrl, device);
+  RUN_HOST_BOUNDS(mcu, RP2350_writeUint32, RP2350_readUint32);
+#undef RPUSBController_HOST_ATTACH
+  RP2040Options picoOptions = {.loadFirmware = NULL};
+  RP2040* pico = RP2040_new(&picoOptions);
+#define RPUSBController_HOST_ATTACH RPUSBController__RP2040_attachDevice(pico->usbCtrl, device);
+  RUN_HOST_BOUNDS(pico, RP2040_writeUint32, RP2040_readUint32);
+#undef RPUSBController_HOST_ATTACH
+}
+
 int main(void) {
   // cts2c stubs abort() the process; buffered stdout would lose everything up to there.
   setvbuf(stdout, NULL, _IONBF, 0);
@@ -1232,6 +1287,8 @@ int main(void) {
   check_save_state_arm();
   check_save_state_images();
   check_save_state_rp2040();
+
+  check_usb_host_bounds();
 
   if (failures > 0) {
     fprintf(stderr, "\n%d check(s) FAILED\n", failures);
