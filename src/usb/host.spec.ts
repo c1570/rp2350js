@@ -767,7 +767,7 @@ describe.each([
       const h = make();
       const state = save(h);
       new DataView(state.buffer).setUint32(4, SAVE_STATE_VERSION - 1, true);
-      expect(SAVE_STATE_VERSION).toBe(6);
+      expect(SAVE_STATE_VERSION).toBe(7);
       expect(h.chip.unserialize(state, state.length)).toBe(false);
     });
   });

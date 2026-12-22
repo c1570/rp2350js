@@ -556,6 +556,8 @@ export class RP2350 implements IRPChip {
     }
     this.pwm.reset();
     this.usbCtrl.reset();
+    this.timer0.resetSource();
+    this.timer1.resetSource();
   }
 
   resetUSBController() {
@@ -664,6 +666,8 @@ export class RP2350 implements IRPChip {
       this.ppb.setSystickFrequency(clkSys);
     }
     this.pwm.clkSysChanged();
+    this.timer0.clkSysChanged();
+    this.timer1.clkSysChanged();
     for (const listener of this.clockListeners) {
       listener.onClockChange(clkSys, oldClkSys);
     }
