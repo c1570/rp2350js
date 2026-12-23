@@ -9,6 +9,11 @@ export const SERIALIZATION_QUIRK_ENDIAN_DEPENDENT = 1 << 5;
 export const SERIALIZATION_QUIRK_PLATFORM_DEPENDENT = 1 << 6;
 
 export const SAVE_STATE_MAGIC = 0x52505353;
+/**
+ * Goes up with every change that makes older states restore wrongly: a new layout, but also
+ * the same layout with a new meaning (a field that counts differently, a different reset value
+ * that the code relies on).
+ */
 export const SAVE_STATE_VERSION = 15;
 // Header flags. _FLASH/_PSRAM: the image is in the state. _WRITTEN: something had
 // written the image when the state was taken, so it no longer equals the firmware

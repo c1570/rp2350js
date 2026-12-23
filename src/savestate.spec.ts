@@ -482,6 +482,17 @@ describe('save state contract', () => {
     expect(digest(chip)).toBe(snapshot);
   });
 
+  it('refuses the previous version', () => {
+    const { chip } = warm(blinkSimple);
+    const data = stateBuffer(chip);
+    expect(chip.serialize(data, data.length)).toBe(true);
+    const header = new Uint32Array(data.buffer);
+    // Pinned, so that a new version is a decision (see SAVE_STATE_VERSION)
+    expect(header[1]).toBe(15);
+    header[1]--;
+    expect(chip.unserialize(data, data.length)).toBe(false);
+  });
+
   it('rejects a header whose size disagrees with the body', () => {
     // The header itself is valid here, so the body is read in full before the
     // mismatch shows: this is the one rejection that is not side-effect free.

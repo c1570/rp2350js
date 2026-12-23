@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { RP2040 } from '../rp2040';
 import { RP2350 } from '../rp2350';
 import { SimulationClock } from '../clock/simulation-clock';
-import { SAVE_STATE_VERSION } from '../utils/save-state';
 import { USBMSCDevice, MSC_BLOCK_SIZE } from './msc-device';
 import { USB_ACK, USB_NAK, USB_SPEED_FULL, USB_STALL, IUSBDevice } from './device';
 
@@ -1158,14 +1157,6 @@ describe.each([
       const state = save(h);
       expect(h.chip.unserialize(state, state.length)).toBe(true);
       expect(save(h)).toEqual(state);
-    });
-
-    it('refuses the previous state layout', () => {
-      const h = make();
-      const state = save(h);
-      new DataView(state.buffer).setUint32(4, SAVE_STATE_VERSION - 1, true);
-      expect(SAVE_STATE_VERSION).toBe(15);
-      expect(h.chip.unserialize(state, state.length)).toBe(false);
     });
   });
 
