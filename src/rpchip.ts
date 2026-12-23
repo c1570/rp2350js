@@ -97,8 +97,10 @@ export interface IRPChip {
 
   dma_clearDREQ(dreq: number): void;
   dma_setDREQ(dreq: number): void;
-  /** One DMA request, from a source without a level (a PWM wrap). */
-  dma_requestDREQ(dreq: number): void;
+  /** DMA requests from a source that sends them per event instead of holding a level. */
+  dma_requestDREQ(dreq: number, count: number): void;
+  /** The requests such a source sends again to a channel that is triggered. */
+  dma_currentRequests(dreq: number): number;
   clock: IClock;
 
   reset(): void;

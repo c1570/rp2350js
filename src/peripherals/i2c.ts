@@ -36,7 +36,7 @@ const IC_TX_ABRT_SOURCE = 0x80; // I2C Transmit Abort Source Register
 const IC_SLV_DATA_NACK_ONLY = 0x84; // Generate Slave Data NACK Register
 const IC_DMA_CR = 0x88; // DMA Control Register
 const IC_DMA_TDLR = 0x8c; // DMA Transmit Data Level Register
-const IC_DMA_RDLR = 0x90; // DMA Transmit Data Level Register
+const IC_DMA_RDLR = 0x90; // DMA Receive Data Level Register
 const IC_SDA_SETUP = 0x94; // I2C SDA Setup Register
 const IC_ACK_GENERAL_CALL = 0x98; // I2C ACK General Call Register
 const IC_ENABLE_STATUS = 0x9c; // I2C Enable Status Register
@@ -98,6 +98,10 @@ const ABRT_10ADDR2_NOACK = 1 << 2;
 const ABRT_10ADDR1_NOACK = 1 << 1;
 const ABRT_7B_ADDR_NOACK = 1 << 0;
 
+// IC_DMA_CR bits:
+const TDMAE = 1 << 1;
+const RDMAE = 1 << 0;
+
 /* Connection parameters */
 export enum I2CMode {
   Write,
@@ -143,6 +147,11 @@ const RESTART = 1 << 10;
 const STOP = 1 << 9;
 const CMD = 1 << 8; // 0 for write, 1 for read
 
+export interface II2CDMAChannels {
+  rx: number;
+  tx: number;
+}
+
 export class RPI2C<ChipType extends IRPChip = IRPChip>
   extends BasePeripheral<ChipType>
   implements Peripheral
@@ -175,6 +184,9 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
   abortSource = 0;
   intRaw = 0;
   intEnable = 0;
+  dmaControl = 0;
+  dmaTxLevel = 0;
+  dmaRxLevel = 0;
 
   get intStatus() {
     return this.intRaw & this.intEnable;
@@ -196,8 +208,59 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
     return this.control & IC_10BITADDR_MASTER ? 10 : 7;
   }
 
-  constructor(rpchip: ChipType, name: string, readonly irq: number) {
+  constructor(
+    rpchip: ChipType,
+    name: string,
+    readonly irq: number,
+    readonly dreq: II2CDMAChannels
+  ) {
     super(rpchip, name);
+  }
+
+  reset() {
+    this.state = I2CState.Idle;
+    this.busy = false;
+    this.stop = false;
+    this.pendingRestart = false;
+    this.firstByte = false;
+    this.rxFIFO.reset();
+    this.txFIFO.reset();
+    this.enable = 0;
+    this.rxThreshold = 0;
+    this.txThreshold = 0;
+    this.control =
+      IC_SLAVE_DISABLE | IC_RESTART_EN | (I2CSpeed.FastMode << SPEED_SHIFT) | MASTER_MODE;
+    this.ssClockHighPeriod = 0x0028;
+    this.ssClockLowPeriod = 0x002f;
+    this.fsClockHighPeriod = 0x0006;
+    this.fsClockLowPeriod = 0x000d;
+    this.targetAddress = 0x55;
+    this.slaveAddress = 0x55;
+    this.abortSource = 0;
+    this.intRaw = 0;
+    this.intEnable = 0;
+    this.dmaControl = 0;
+    this.dmaTxLevel = 0;
+    this.dmaRxLevel = 0;
+    this.checkInterrupts();
+    this.updateDMA();
+  }
+
+  /**
+   * Requests a transfer for every free TX entry and every RX entry. IC_DMA_TDLR and IC_DMA_RDLR
+   * have no influence (checked on an RP2350A).
+   */
+  protected updateDMA() {
+    if (this.enable & ENABLE && this.dmaControl & TDMAE && !this.txFIFO.full) {
+      this.rpchip.dma_setDREQ(this.dreq.tx);
+    } else {
+      this.rpchip.dma_clearDREQ(this.dreq.tx);
+    }
+    if (this.dmaControl & RDMAE && !this.rxFIFO.empty) {
+      this.rpchip.dma_setDREQ(this.dreq.rx);
+    } else {
+      this.rpchip.dma_clearDREQ(this.dreq.rx);
+    }
   }
 
   checkInterrupts() {
@@ -225,6 +288,7 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
     this.abortSource &= ~TX_FLUSH_CNT_MASK;
     this.abortSource |= reason | (this.txFIFO.itemCount << TX_FLUSH_CNT_SHIFT);
     this.txFIFO.reset();
+    this.updateDMA();
     this.setInterrupts(R_TX_ABRT);
   }
 
@@ -245,6 +309,7 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
     }
     this.pendingRestart = false;
     const cmd = this.txFIFO.pull();
+    this.updateDMA();
     const readMode = !!(cmd & CMD);
     this.stop = !!(cmd & STOP);
     if (readMode) {
@@ -263,6 +328,7 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
       return;
     }
     this.rxFIFO.push(value);
+    this.updateDMA();
     if (this.rxFIFO.itemCount > this.rxThreshold) {
       this.setInterrupts(R_RX_FULL);
     }
@@ -346,6 +412,17 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
     this.abort(ARB_LOST);
   }
 
+  private readData() {
+    if (this.rxFIFO.empty) {
+      this.setInterrupts(R_RX_UNDER);
+      return 0;
+    }
+    this.clearInterrupts(R_RX_FULL);
+    const value = this.rxFIFO.pull();
+    this.updateDMA();
+    return value;
+  }
+
   readUint32(offset: number) {
     switch (offset) {
       case IC_CON:
@@ -355,12 +432,7 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
       case IC_SAR:
         return this.slaveAddress;
       case IC_DATA_CMD:
-        if (this.rxFIFO.empty) {
-          this.setInterrupts(R_RX_UNDER);
-          return 0;
-        }
-        this.clearInterrupts(R_RX_FULL);
-        return this.rxFIFO.pull();
+        return this.readData();
       case IC_SS_SCL_HCNT:
         return this.ssClockHighPeriod;
       case IC_SS_SCL_LCNT:
@@ -433,6 +505,12 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
         this.abortSource &= ABRT_SBYTE_NORSTRT; // Clear IC_TX_ABRT_SOURCE, expect for bit 9
         return value;
       }
+      case IC_DMA_CR:
+        return this.dmaControl;
+      case IC_DMA_TDLR:
+        return this.dmaTxLevel;
+      case IC_DMA_RDLR:
+        return this.dmaRxLevel;
       case IC_COMP_PARAM_1:
         // From the datasheet:
         // Note This register is not implemented and therefore reads as 0. If it was implemented it would be a constant read-only
@@ -468,6 +546,7 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
           this.setInterrupts(R_TX_OVER);
         } else {
           this.txFIFO.push(value);
+          this.updateDMA();
           this.clearInterrupts(R_TX_EMPTY);
           this.nextCommand();
         }
@@ -519,7 +598,21 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
           this.rxFIFO.reset();
         }
         this.enable = value;
+        this.updateDMA();
         this.nextCommand(); // TX_CMD_BLOCK may have changed
+        return;
+
+      case IC_DMA_CR:
+        this.dmaControl = value & (TDMAE | RDMAE);
+        this.updateDMA();
+        return;
+
+      case IC_DMA_TDLR:
+        this.dmaTxLevel = value & 0xf;
+        return;
+
+      case IC_DMA_RDLR:
+        this.dmaRxLevel = value & 0xf;
         return;
 
       default:
@@ -546,6 +639,9 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
     this.abortSource = s.i32(this.abortSource);
     this.intRaw = s.i32(this.intRaw);
     this.intEnable = s.i32(this.intEnable);
+    this.dmaControl = s.i32(this.dmaControl);
+    this.dmaTxLevel = s.i32(this.dmaTxLevel);
+    this.dmaRxLevel = s.i32(this.dmaRxLevel);
     this.rxFIFO.transferState(s);
     this.txFIFO.transferState(s);
   }

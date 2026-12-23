@@ -101,6 +101,11 @@ const XIP_MAINTENANCE = 0x08000000;
 
 // Block numbers in the RESETS registers
 const RESETS_DMA = 1 << 2;
+const RESETS_I2C0 = 1 << 4;
+const RESETS_I2C1 = 1 << 5;
+const RESETS_SHA256 = 1 << 17;
+const RESETS_UART0 = 1 << 26;
+const RESETS_UART1 = 1 << 27;
 const RESETS_USBCTRL = 1 << 28;
 
 /** Architecture selection for the two processor sockets on RP2350. */
@@ -246,8 +251,14 @@ export class RP2350 implements IRPChip {
     }),
   ];
   readonly i2c = [
-    new RPI2C(this, 'I2C0', IRQ2350.I2C0_IRQ),
-    new RPI2C(this, 'I2C1', IRQ2350.I2C1_IRQ),
+    new RPI2C(this, 'I2C0', IRQ2350.I2C0_IRQ, {
+      rx: DREQChannel2350.DREQ_I2C0_RX,
+      tx: DREQChannel2350.DREQ_I2C0_TX,
+    }),
+    new RPI2C(this, 'I2C1', IRQ2350.I2C1_IRQ, {
+      rx: DREQChannel2350.DREQ_I2C1_RX,
+      tx: DREQChannel2350.DREQ_I2C1_TX,
+    }),
   ];
   readonly pwm = new RPPWM(
     this,
@@ -558,16 +569,20 @@ export class RP2350 implements IRPChip {
     } else {
       for (const c of this.core) c.reset();
     }
-    this.dma.reset();
+    this.resetBlocks(~0);
     this.pwm.reset();
-    this.usbCtrl.reset();
     this.timer0.resetSource();
     this.timer1.resetSource();
   }
 
-  /** The DMA and the USB controller are the blocks whose reset is modelled. */
+  /** DMA, I2C, SHA-256, UART and USB controller are the blocks whose reset is modelled. */
   resetBlocks(blocks: number) {
     if (blocks & RESETS_DMA) this.dma.reset();
+    if (blocks & RESETS_I2C0) this.i2c[0].reset();
+    if (blocks & RESETS_I2C1) this.i2c[1].reset();
+    if (blocks & RESETS_SHA256) this.sha256.reset();
+    if (blocks & RESETS_UART0) this.uart[0].reset();
+    if (blocks & RESETS_UART1) this.uart[1].reset();
     if (blocks & RESETS_USBCTRL) this.usbCtrl.reset();
   }
 
@@ -933,11 +948,7 @@ export class RP2350 implements IRPChip {
       }
       const atomicType = (alignedAddress & 0x3000) >> 12;
       const offset = alignedAddress & 0xfff;
-      peripheral.writeUint32Atomic(
-        offset,
-        (value & 0xff) | ((value & 0xff) << 8) | ((value & 0xff) << 16) | ((value & 0xff) << 24),
-        atomicType
-      );
+      peripheral.writeNarrow(offset, value & 0xff, 1, atomicType);
       return;
     }
     const shift = (address & 0x3) << 3;
@@ -982,7 +993,7 @@ export class RP2350 implements IRPChip {
       }
       const atomicType = (alignedAddress & 0x3000) >> 12;
       const offset = alignedAddress & 0xfff;
-      peripheral.writeUint32Atomic(offset, (value & 0xffff) | ((value & 0xffff) << 16), atomicType);
+      peripheral.writeNarrow(offset, value & 0xffff, 2, atomicType);
       return;
     }
     const shift = (address & 0x3) << 3;
@@ -1001,8 +1012,13 @@ export class RP2350 implements IRPChip {
     this.dma.setDREQ(dreq);
   }
 
-  dma_requestDREQ(dreq: number) {
-    this.dma.requestDREQ(dreq);
+  dma_requestDREQ(dreq: number, count: number) {
+    this.dma.requestDREQ(dreq, count);
+  }
+
+  /** The SHA-256 core asks for a block until it gets one; PWM wraps are over once sent. */
+  dma_currentRequests(dreq: number) {
+    return dreq === DREQChannel2350.DREQ_SHA256 ? this.sha256.requests : 0;
   }
 
   get cycles(): Int53 {

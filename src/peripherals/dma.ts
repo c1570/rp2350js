@@ -2,6 +2,7 @@ import { IRPChip } from '../rpchip';
 import { BasePeripheral, Peripheral } from './peripheral';
 import { AlarmCallback, IAlarm } from '../clock/clock';
 import { SaveStateStream } from '../utils/save-state';
+import { Float64 } from '../utils/types';
 
 export enum DREQChannel {
   DREQ_PIO0_TX0,
@@ -138,7 +139,7 @@ const DMA_EMPTY_CYCLES = 2;
 const DMA_MAX_REQUESTS = 63;
 
 /**
- * Whether a source sends one request per event, which each channel counts until it uses it.
+ * Whether a source sends requests per event, which each channel counts until it uses them.
  * The other DREQs are levels that a peripheral holds while its FIFO has data or room.
  */
 function countsRequests(treq: number): boolean {
@@ -150,7 +151,7 @@ export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCa
   private readAddr = 0;
   private writeAddr = 0;
   private transCount = 0;
-  /** Requests not used by a transfer yet (DBG_CTDREQ), for sources that send one per event. */
+  /** Requests not used by a transfer yet (DBG_CTDREQ), for sources that send them per event. */
   private dreqCounter = 0;
   private transCountReload = 0;
   private treqValue = 0;
@@ -171,15 +172,20 @@ export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCa
     }
     this.ctrl |= BUSY;
     this.transCount = this.transCountReload;
-    this.dreqCounter = 0;
+    // A trigger clears the count, then the source sends what it asks for at present
+    this.dreqCounter = this.rpchip.dma_currentRequests(this.treqValue);
     this.scheduleTransfer();
   }
 
-  /** Takes a request from a source that sends one per event, whether or not the channel runs. */
-  request() {
-    if (this.dreqCounter < DMA_MAX_REQUESTS) this.dreqCounter++;
+  /** Takes requests from a source that sends them per event, whether or not the channel runs. */
+  request(count: number) {
+    const idle = this.dreqCounter === 0;
+    // Requests arrive one per cycle: a channel that waits for them uses the first ones meanwhile
+    const limit = this.active && this.dreqCounter === 0 ? DMA_MAX_REQUESTS + 1 : DMA_MAX_REQUESTS;
+    this.dreqCounter += count;
+    if (this.dreqCounter > limit) this.dreqCounter = limit;
     // With earlier requests left, a transfer is already scheduled
-    if (this.active && this.dreqCounter === 1) {
+    if (this.active && idle) {
       this.scheduleTransfer();
     }
   }
@@ -268,7 +274,8 @@ export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCa
     }
     this.transCount--;
     if (this.transCount > 0) {
-      this.scheduleTransfer();
+      // At most one transfer per cycle, which lets the other channels keep up with this one
+      this.scheduleTransfer(1e9 / this.rpchip.clkSys);
     } else {
       this.finish();
     }
@@ -289,14 +296,14 @@ export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCa
     }
   }
 
-  scheduleTransfer() {
+  scheduleTransfer(delayNanos: Float64 = 0) {
     if (this.transCount === 0) {
       // Nothing to move, so the DREQ does not matter
       this.transferAlarm.schedule((DMA_EMPTY_CYCLES * 1e9) / this.rpchip.clkSys);
       return;
     }
     if (countsRequests(this.treqValue)) {
-      if (this.dreqCounter > 0) this.transferAlarm.schedule(0);
+      if (this.dreqCounter > 0) this.transferAlarm.schedule(delayNanos);
       return;
     }
     // treqValue can also name a timer or the permanent request: no DREQ channel, and
@@ -305,7 +312,7 @@ export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCa
       (this.treqValue < DREQChannel.DREQ_MAX && this.dma.dreq[this.treqValue]) ||
       this.treqValue === TREQ.Permanent
     ) {
-      this.transferAlarm.schedule(0);
+      this.transferAlarm.schedule(delayNanos);
     } else {
       const delay = this.dma.getTimer(this.treqValue);
       if (delay) {
@@ -346,7 +353,7 @@ export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCa
         return this.ctrl;
 
       case CHn_DBG_CTDREQ:
-        return this.dreqCounter;
+        return this.dreqCounter > DMA_MAX_REQUESTS ? DMA_MAX_REQUESTS : this.dreqCounter;
 
       case CHn_DBG_TCR:
         return this.transCountReload;
@@ -632,11 +639,11 @@ export class RPDMA<ChipType extends IRPChip = IRPChip>
     }
   }
 
-  /** One request to every channel that selects this source (see countsRequests). */
-  requestDREQ(dreqChannel: DREQChannel) {
+  /** Sends requests to every channel that selects this source (see countsRequests). */
+  requestDREQ(dreqChannel: DREQChannel, count: number) {
     for (const channel of this.channels) {
       if (channel.treq === dreqChannel) {
-        channel.request();
+        channel.request(count);
       }
     }
   }

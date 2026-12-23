@@ -13,6 +13,7 @@ const UARTIMSC = 0x38;
 const UARTIRIS = 0x3c;
 const UARTIMIS = 0x40;
 const UARTICR = 0x44;
+const UARTDMACR = 0x48;
 const UARTPERIPHID0 = 0xfe0;
 const UARTPERIPHID1 = 0xfe4;
 const UARTPERIPHID2 = 0xfe8;
@@ -33,7 +34,13 @@ const FEN = 1 << 4;
 // UARTCR bits:
 const RXE = 1 << 9;
 const TXE = 1 << 8;
+const LBE = 1 << 7;
 const UARTEN = 1 << 0;
+
+// UARTDMACR bits:
+const TXDMAE = 1 << 1;
+const RXDMAE = 1 << 0;
+const DMACR_MASK = 0x7;
 
 // Interrupt bits
 const UARTTXINTR = 1 << 5;
@@ -55,6 +62,7 @@ export class RPUART<ChipType extends IRPChip = IRPChip>
   private interruptStatus = 0;
   private intDivisor = 0;
   private fracDivisor = 0;
+  private dmaControl = 0;
 
   public onByte?: (value: number) => void;
   public onBaudRateChange?: (baudRate: number) => void;
@@ -125,11 +133,51 @@ export class RPUART<ChipType extends IRPChip = IRPChip>
     this.rpchip.setInterrupt(this.irq, !!(this.interruptStatus & this.interruptMask));
   }
 
+  /** Internal loopback: the receiver listens to the transmitter instead of the pin. */
+  get loopback() {
+    return !!(this.ctrlRegister & LBE);
+  }
+
+  reset() {
+    this.ctrlRegister = RXE | TXE;
+    this.lineCtrlRegister = 0;
+    this.rxFIFO.reset();
+    this.interruptMask = 0;
+    this.interruptStatus = 0;
+    this.intDivisor = 0;
+    this.fracDivisor = 0;
+    this.dmaControl = 0;
+    this.checkInterrupts();
+    this.updateDMA();
+  }
+
+  /** Requests a transfer while there is a byte to read, or room to write (always, without a TX FIFO). */
+  private updateDMA() {
+    if (this.enabled && this.dmaControl & TXDMAE) {
+      this.rpchip.dma_setDREQ(this.dreq.tx);
+    } else {
+      this.rpchip.dma_clearDREQ(this.dreq.tx);
+    }
+    if (this.enabled && this.dmaControl & RXDMAE && !this.rxFIFO.empty) {
+      this.rpchip.dma_setDREQ(this.dreq.rx);
+    } else {
+      this.rpchip.dma_clearDREQ(this.dreq.rx);
+    }
+  }
+
+  /** A byte arrives on the RX pin. */
   feedByte(value: number) {
+    if (!this.loopback) {
+      this.receive(value);
+    }
+  }
+
+  private receive(value: number) {
     this.rxFIFO.push(value);
     // TODO check if the FIFO has reached the threshold level
     this.interruptStatus |= UARTRXINTR;
     this.checkInterrupts();
+    this.updateDMA();
   }
 
   readUint32(offset: number) {
@@ -142,6 +190,7 @@ export class RPUART<ChipType extends IRPChip = IRPChip>
           this.interruptStatus &= ~UARTRXINTR;
         }
         this.checkInterrupts();
+        this.updateDMA();
         return value;
       }
       case UARTFR:
@@ -160,6 +209,8 @@ export class RPUART<ChipType extends IRPChip = IRPChip>
         return this.interruptStatus;
       case UARTIMIS:
         return this.interruptStatus & this.interruptMask;
+      case UARTDMACR:
+        return this.dmaControl;
       case UARTPERIPHID0:
         return 0x11;
       case UARTPERIPHID1:
@@ -184,6 +235,9 @@ export class RPUART<ChipType extends IRPChip = IRPChip>
     switch (offset) {
       case UARTDR:
         this.onByte?.(value & 0xff);
+        if (this.loopback) {
+          this.receive(value & 0xff);
+        }
         break;
 
       case UARTIBRD:
@@ -202,11 +256,12 @@ export class RPUART<ChipType extends IRPChip = IRPChip>
 
       case UARTCR:
         this.ctrlRegister = value;
-        if (this.enabled) {
-          this.rpchip.dma_setDREQ(this.dreq.tx);
-        } else {
-          this.rpchip.dma_clearDREQ(this.dreq.tx);
-        }
+        this.updateDMA();
+        break;
+
+      case UARTDMACR:
+        this.dmaControl = value & DMACR_MASK;
+        this.updateDMA();
         break;
 
       case UARTIMSC:
@@ -232,5 +287,6 @@ export class RPUART<ChipType extends IRPChip = IRPChip>
     this.interruptStatus = s.i32(this.interruptStatus);
     this.intDivisor = s.i32(this.intDivisor);
     this.fracDivisor = s.i32(this.fracDivisor);
+    this.dmaControl = s.i32(this.dmaControl);
   }
 }

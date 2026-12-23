@@ -185,11 +185,14 @@ enum TransferKind {
 }
 
 /**
- * Whether a source sends one request per event, which each channel counts until it uses it.
+ * Whether a source sends requests per event, which each channel counts until it uses them.
  * The other DREQs are levels that a peripheral holds while its FIFO has data or room.
  */
 function countsRequests(treq: number): boolean {
-  return treq >= DREQChannel2350.DREQ_PWM_WRAP0 && treq <= DREQChannel2350.DREQ_PWM_WRAP11;
+  return (
+    (treq >= DREQChannel2350.DREQ_PWM_WRAP0 && treq <= DREQChannel2350.DREQ_PWM_WRAP11) ||
+    treq === DREQChannel2350.DREQ_SHA256
+  );
 }
 
 /** Address change per transfer: INCR counts up (down with REV); REV alone counts up by twice the size. */
@@ -211,7 +214,7 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
   private readAddr = 0;
   private writeAddr = 0;
   private transCount = 0;
-  /** Requests not used by a transfer yet (DBG_CTDREQ), for sources that send one per event. */
+  /** Requests not used by a transfer yet (DBG_CTDREQ), for sources that send them per event. */
   private dreqCounter = 0;
   private transCountReload = 0;
   private transMode = 0;
@@ -245,7 +248,8 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
     }
     this.ctrl |= BUSY;
     this.transCount = this.transCountReload;
-    this.dreqCounter = 0;
+    // A trigger clears the count, then the source sends what it asks for at present
+    this.dreqCounter = this.rpchip.dma_currentRequests(this.treqValue);
     this.earliest = this.rpchip.clock.getNanos() + latencyCycles * this.dma.cycleNanos();
     this.paceStart = true;
     this.lastReadWord = -1;
@@ -253,9 +257,13 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
     this.scheduleTransfer();
   }
 
-  /** Takes a request from a source that sends one per event, whether or not the channel runs. */
-  request() {
-    if (this.dreqCounter < DMA_MAX_REQUESTS) this.dreqCounter++;
+  /** Takes requests from a source that sends them per event, whether or not the channel runs. */
+  request(count: number) {
+    // Requests arrive one per cycle: a channel that waits for them uses the first ones meanwhile
+    const limit =
+      this.active && this.dreqCounter === 0 ? DMA_MAX_REQUESTS + 1 : DMA_MAX_REQUESTS;
+    this.dreqCounter += count;
+    if (this.dreqCounter > limit) this.dreqCounter = limit;
     if (this.active && !this.pending) {
       this.scheduleTransfer();
     }
@@ -509,7 +517,7 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
         return this.ctrl;
 
       case CHn_DBG_CTDREQ:
-        return this.dreqCounter;
+        return this.dreqCounter > DMA_MAX_REQUESTS ? DMA_MAX_REQUESTS : this.dreqCounter;
 
       case CHn_DBG_TCR:
         return this.transCountReload;
@@ -857,11 +865,11 @@ export class RP2350DMA<ChipType extends IRPChip = IRPChip>
     }
   }
 
-  /** One request to every channel that selects this source (see countsRequests). */
-  requestDREQ(dreqChannel: DREQChannel2350) {
+  /** Sends requests to every channel that selects this source (see countsRequests). */
+  requestDREQ(dreqChannel: DREQChannel2350, count: number) {
     for (const channel of this.channels) {
       if (channel.treq === dreqChannel) {
-        channel.request();
+        channel.request(count);
       }
     }
   }

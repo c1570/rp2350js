@@ -1,4 +1,6 @@
 import { IRPChip } from '../rpchip';
+import { AlarmCallback, IAlarm } from '../clock/clock';
+import { DREQChannel2350 } from './dma_rp2350';
 import { BasePeripheral, Peripheral } from './peripheral';
 import { SaveStateStream } from '../utils/save-state';
 
@@ -10,7 +12,15 @@ const SUM7_OFFSET = 0x24;
 const CSR_START_BIT = 1 << 0;
 const CSR_WDATA_READY_BIT = 1 << 1;
 const CSR_SUM_VALID_BIT = 1 << 2;
+const CSR_ERR_WDATA_NOT_READY_BIT = 1 << 4;
+const CSR_DMA_SIZE_SHIFT = 8;
+const CSR_DMA_SIZE_MASK = 0x3;
 const CSR_BSWAP_BIT = 1 << 12;
+
+const DMA_SIZE_32BIT = 2;
+const BLOCK_BYTES = 64;
+/** Cycles after the last word of a block in which the core takes no data. */
+const DIGEST_CYCLES = 57;
 
 // SHA-256 initial hash values (FIPS-180-4 §5.3.3).
 const SHA256_IV = [
@@ -85,23 +95,105 @@ function sha256Compress(state: Uint32Array, block: Uint32Array): void {
 /**
  * RP2350 SHA-256 hardware accelerator.
  * Reference: RP2350 datasheet §12.13.
- * CSR.START resets state; 16 WDATA writes compress one block;
- * SUM0-7 hold the 256-bit digest. BSWAP (CSR bit 12, default 1)
- * byte-swaps each WDATA word before it enters the message schedule.
+ * CSR.START resets state; 16 WDATA words compress one block (narrow writes are collected
+ * into words, first byte lowest); SUM0-7 hold the 256-bit digest. BSWAP (CSR bit 12,
+ * default 1) byte-swaps each word before it enters the message schedule.
+ *
+ * The core has no FIFO: whenever it is ready for a block, it requests all of that block's DMA
+ * transfers at once, counted in units of CSR.DMA_SIZE.
  */
 export class RP2350SHA256<ChipType extends IRPChip = IRPChip>
   extends BasePeripheral<ChipType>
-  implements Peripheral
+  implements Peripheral, AlarmCallback
 {
   private state = new Uint32Array(SHA256_IV);
   private wordCount = 0;
   private block = new Uint32Array(16);
   private sumValid = true; // CSR reset has SUM_VLD=1
   private bswap = true; // CSR reset has BSWAP=1
+  private ready = true;
+  private notReadyError = false;
+  private dmaSize = DMA_SIZE_32BIT;
+  /** Bytes of narrow writes that do not make up a word yet. */
+  private partialWord = 0;
+  private partialBytes = 0;
+  private readonly digestAlarm: IAlarm;
+
+  constructor(rpchip: ChipType, name: string) {
+    super(rpchip, name);
+    this.digestAlarm = rpchip.clock.createAlarm(this);
+  }
+
+  reset() {
+    this.start();
+    this.bswap = true;
+    this.notReadyError = false;
+    this.dmaSize = DMA_SIZE_32BIT;
+  }
+
+  /** The DMA transfers that the core asks for in its present state. */
+  get requests() {
+    return this.ready ? BLOCK_BYTES >>> this.dmaSize : 0;
+  }
+
+  private start() {
+    for (let i = 0; i < 8; i++) this.state[i] = SHA256_IV[i];
+    for (let i = 0; i < 16; i++) this.block[i] = 0;
+    this.wordCount = 0;
+    this.partialWord = 0;
+    this.partialBytes = 0;
+    this.sumValid = true;
+    this.digestAlarm.cancel();
+    this.becomeReady();
+  }
+
+  private becomeReady() {
+    if (this.ready) return;
+    this.ready = true;
+    this.rpchip.dma_requestDREQ(DREQChannel2350.DREQ_SHA256, this.requests);
+  }
+
+  /** The digest of a block is complete. */
+  fire() {
+    this.sumValid = true;
+    this.becomeReady();
+  }
+
+  private pushData(value: number, bytes: number) {
+    if (!this.ready) {
+      this.notReadyError = true;
+      return;
+    }
+    this.sumValid = false;
+    this.partialWord |= value << (this.partialBytes * 8);
+    this.partialBytes += bytes;
+    if (this.partialBytes < 4) return;
+    const word = this.partialWord >>> 0;
+    this.partialWord = 0;
+    this.partialBytes = 0;
+    this.block[this.wordCount] = this.bswap ? byteswap(word) : word;
+    this.wordCount++;
+    if (this.wordCount === 16) {
+      sha256Compress(this.state, this.block);
+      this.wordCount = 0;
+      this.ready = false;
+      this.digestAlarm.schedule((DIGEST_CYCLES * 1e9) / this.rpchip.clkSys);
+    }
+  }
+
+  writeNarrow(offset: number, value: number, size: number, atomicType: number) {
+    if (offset === WDATA_OFFSET) {
+      this.pushData(value, size);
+    } else {
+      super.writeNarrow(offset, value, size, atomicType);
+    }
+  }
 
   readUint32(offset: number) {
     if (offset === CSR_OFFSET) {
-      let csr = CSR_WDATA_READY_BIT | (0b10 << 8); // DMA_SIZE reset default
+      let csr = this.dmaSize << CSR_DMA_SIZE_SHIFT;
+      if (this.ready) csr |= CSR_WDATA_READY_BIT;
+      if (this.notReadyError) csr |= CSR_ERR_WDATA_NOT_READY_BIT;
       if (this.sumValid) csr |= CSR_SUM_VALID_BIT;
       if (this.bswap) csr |= CSR_BSWAP_BIT;
       return csr;
@@ -116,21 +208,13 @@ export class RP2350SHA256<ChipType extends IRPChip = IRPChip>
     const v = value >>> 0;
     if (offset === CSR_OFFSET) {
       this.bswap = !!(v & CSR_BSWAP_BIT);
+      this.dmaSize = (v >>> CSR_DMA_SIZE_SHIFT) & CSR_DMA_SIZE_MASK;
+      if (this.rawWriteValue & CSR_ERR_WDATA_NOT_READY_BIT) this.notReadyError = false;
       if (v & CSR_START_BIT) {
-        this.state = new Uint32Array(SHA256_IV);
-        this.wordCount = 0;
-        this.block = new Uint32Array(16);
-        this.sumValid = false;
+        this.start();
       }
     } else if (offset === WDATA_OFFSET) {
-      if (this.wordCount >= 16) return;
-      this.block[this.wordCount] = this.bswap ? byteswap(v) : v;
-      this.wordCount++;
-      if (this.wordCount === 16) {
-        sha256Compress(this.state, this.block);
-        this.wordCount = 0;
-        this.sumValid = true;
-      }
+      this.pushData(v, 4);
     }
   }
 
@@ -140,5 +224,10 @@ export class RP2350SHA256<ChipType extends IRPChip = IRPChip>
     s.u32array(this.block, 16);
     this.sumValid = s.bool(this.sumValid);
     this.bswap = s.bool(this.bswap);
+    this.ready = s.bool(this.ready);
+    this.notReadyError = s.bool(this.notReadyError);
+    this.dmaSize = s.i32(this.dmaSize);
+    this.partialWord = s.i32(this.partialWord);
+    this.partialBytes = s.i32(this.partialBytes);
   }
 }

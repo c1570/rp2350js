@@ -25,6 +25,8 @@ export interface Peripheral {
   writeUint32(offset: number, value: number): void;
   writeUint32ViaCore(offset: number, value: number, core: number): void;
   writeUint32Atomic(offset: number, value: number, atomicType: number): void;
+  /** A byte (size 1) or halfword (size 2) write; `value` has no bits above that size. */
+  writeNarrow(offset: number, value: number, size: number, atomicType: number): void;
   /**
    * True for peripherals that are plain byte-addressable memory (e.g.
    * BOOTRAM scratch RAM), as opposed to normal APB registers. Byte/halfword
@@ -76,6 +78,12 @@ export class BasePeripheral<ChipType extends IRPChip = IRPChip> implements Perip
         ? atomicUpdate(this.readUint32(offset), atomicType, value)
         : value;
     this.writeUint32(offset, newValue);
+  }
+
+  /** The bus repeats narrow data over the whole word, and registers take all of it. */
+  writeNarrow(offset: number, value: number, size: number, atomicType: number) {
+    const half = size === 1 ? value | (value << 8) : value;
+    this.writeUint32Atomic(offset, half | (half << 16), atomicType);
   }
 
   debug(msg: string) {

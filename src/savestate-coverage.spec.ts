@@ -303,7 +303,7 @@ const CONSTANT_FIELDS: Record<string, string[]> = {
 
 // Construction wiring kept in plain objects, which the class rule cannot see.
 const CONSTANT_PATHS = [
-  /^chip\.(uart|spi)\[\d+\]\.dreq\.(rx|tx)$/,
+  /^chip\.(uart|spi|i2c)\[\d+\]\.dreq\.(rx|tx)$/,
   // Written by resolveIrqTarget() immediately before every read.
   /\.machines\[\d\]\.irqTargetScratch\.irqBit$/,
   // Out-parameters of the FPU and Thumb-32 helpers, refilled before every use.

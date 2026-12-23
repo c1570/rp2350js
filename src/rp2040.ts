@@ -68,6 +68,10 @@ const FLASH_SIZE = 16 * MB;
 
 // Block numbers in the RESETS registers
 const RESETS_DMA = 1 << 2;
+const RESETS_I2C0 = 1 << 3;
+const RESETS_I2C1 = 1 << 4;
+const RESETS_UART0 = 1 << 22;
+const RESETS_UART1 = 1 << 23;
 const RESETS_USBCTRL = 1 << 24;
 
 /** Constructor options for {@link RP2040}. */
@@ -144,7 +148,16 @@ export class RP2040 implements IRPChip {
       tx: DREQChannel.DREQ_UART1_TX,
     }),
   ];
-  readonly i2c = [new RPI2C(this, 'I2C0', IRQ.I2C0), new RPI2C(this, 'I2C1', IRQ.I2C1)];
+  readonly i2c = [
+    new RPI2C(this, 'I2C0', IRQ.I2C0, {
+      rx: DREQChannel.DREQ_I2C0_RX,
+      tx: DREQChannel.DREQ_I2C0_TX,
+    }),
+    new RPI2C(this, 'I2C1', IRQ.I2C1, {
+      rx: DREQChannel.DREQ_I2C1_RX,
+      tx: DREQChannel.DREQ_I2C1_TX,
+    }),
+  ];
   readonly pwm = new RPPWM(this, 'PWM_BASE', IRQ.PWM_WRAP, DREQChannel.DREQ_PWM_WRAP0, 8, -1);
   readonly adc = new RPADC(this, 'ADC', IRQ.ADC_FIFO, DREQChannel.DREQ_ADC);
 
@@ -302,18 +315,21 @@ export class RP2040 implements IRPChip {
 
   reset() {
     for (const c of this.core) c.reset();
-    this.dma.reset();
+    this.resetBlocks(~0);
     this.pwm.reset();
-    this.usbCtrl.reset();
 
     // Set QSPI CSn pull-up (checked by bootrom).
     this.qspi[1].padValue = 0x56; // IE=1, PUE=1, SCHMITT=1
     this.qspi[1].setInputValue(true);
   }
 
-  /** The DMA and the USB controller are the blocks whose reset is modelled. */
+  /** DMA, I2C, UART and USB controller are the blocks whose reset is modelled. */
   resetBlocks(blocks: number) {
     if (blocks & RESETS_DMA) this.dma.reset();
+    if (blocks & RESETS_I2C0) this.i2c[0].reset();
+    if (blocks & RESETS_I2C1) this.i2c[1].reset();
+    if (blocks & RESETS_UART0) this.uart[0].reset();
+    if (blocks & RESETS_UART1) this.uart[1].reset();
     if (blocks & RESETS_USBCTRL) this.usbCtrl.reset();
   }
 
@@ -552,8 +568,13 @@ export class RP2040 implements IRPChip {
     this.dma.setDREQ(dreq);
   }
 
-  dma_requestDREQ(dreq: number) {
-    this.dma.requestDREQ(dreq);
+  dma_requestDREQ(dreq: number, count: number) {
+    this.dma.requestDREQ(dreq, count);
+  }
+
+  /** PWM wraps are over once they have been sent. */
+  dma_currentRequests(dreq: number) {
+    return 0;
   }
 
   get cycles(): number {
