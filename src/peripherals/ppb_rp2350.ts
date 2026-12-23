@@ -10,8 +10,8 @@
  * Implements: CPUID read (M33 r0p1, per datasheet §3.7.5), NVIC ISER/ICER/ISPR/
  * ICPR (52 external IRQs → 2 banks), ICSR, VTOR (secure alias), SysTick CSR/RVR/
  * CVR/CALIB (per core), SHPR1/2/3, SHCSR, CFSR, HFSR, CPACR, AIRCR, SCR, CCR,
- * priority arbitration, the 16-level priority model, and MPU/SAU/FP/DWT
- * registers.
+ * priority arbitration, the 16-level priority model, MPU/SAU/FP
+ * registers, and the cycle counter of the DWT.
  *
  * Reference: RP2350 datasheet §3.7.5; ARMv8-M Architecture Reference Manual.
  */
@@ -27,6 +27,7 @@ import { Timer32, Timer32PeriodicAlarm, TimerMode } from '../utils/timer32';
 import { BasePeripheral } from './peripheral';
 import { SimulationClock } from '../clock/simulation-clock';
 import { SaveStateStream } from '../utils/save-state';
+import { Int53, Uint32 } from '../utils/types';
 
 // SCS (System Control Space) offsets within PPB.
 // Offsets are address bits [23:0] (mask 0xffffff) — i.e. the full offset
@@ -35,6 +36,21 @@ import { SaveStateStream } from '../utils/save-state';
 const NVIC_BASE = 0x000e100;
 const SYSTICK_BASE = 0x000e000;
 const SCB_BASE = 0x000ed00;
+
+// Debug: the cycle counter of the DWT, and the register that enables the DWT.
+export const DWT_CTRL = 0x1000;
+export const DWT_CYCCNT = 0x1004;
+export const DCB_DEMCR = 0xedfc;
+
+const DWT_CTRL_FOUR_COMPARATORS = 0x40000000;
+const DWT_CTRL_RW_MASK = 0x00ff1fff;
+const DWT_CTRL_CYCCNTENA = 1 << 0;
+const DWT_CTRL_POSTINIT = 0xf << 5;
+const DWT_CTRL_PCSAMPLENA = 1 << 12;
+const DWT_CTRL_CYCEVTENA = 1 << 22;
+const DEMCR_SDME = 1 << 20;
+const DEMCR_TRCENA = 1 << 24;
+const DEMCR_RW_MASK = 0x010f0ff1;
 
 // SCB register offsets.
 export const SCB_CPUID = 0xed00;
@@ -210,6 +226,11 @@ export interface M33CoreState {
   sauRegions: RegionPair[];
   sfsr: number;
   sfar: number;
+  // DWT cycle counter: its value at cyccntSince, from which it counts if it is enabled.
+  demcr: number;
+  dwtCtrl: number;
+  cyccnt: Uint32;
+  cyccntSince: Int53;
   // SysTick per-core.
   systickCountFlag: boolean;
   systickClkSource: boolean;
@@ -325,6 +346,10 @@ export class RPPPB2350<ChipType extends IRPChip = IRPChip> extends BasePeriphera
       sauRegions: Array.from({ length: 8 }, () => ({ rbar: 0, rlar: 0 })),
       sfsr: 0,
       sfar: 0,
+      demcr: 0,
+      dwtCtrl: 0,
+      cyccnt: 0,
+      cyccntSince: 0,
       systickCountFlag: false,
       systickClkSource: false,
       systickIntEnable: false,
@@ -387,6 +412,10 @@ export class RPPPB2350<ChipType extends IRPChip = IRPChip> extends BasePeriphera
     }
     st.sfsr = 0;
     st.sfar = 0;
+    st.demcr = 0;
+    st.dwtCtrl = 0;
+    st.cyccnt = 0;
+    st.cyccntSince = 0;
     st.systickCountFlag = false;
     st.systickClkSource = false;
     st.systickIntEnable = false;
@@ -516,6 +545,10 @@ export class RPPPB2350<ChipType extends IRPChip = IRPChip> extends BasePeriphera
     if (offset === SYSTICK_BASE + SYST_CVR) return st.systickTimer.counter;
     if (offset === SYSTICK_BASE + SYST_RVR) return st.systickReload;
     if (offset === SYSTICK_BASE + SYST_CALIB) return 0x0000270f;
+
+    if (offset === DWT_CYCCNT) return this.cycleCounter(core);
+    if (offset === DWT_CTRL) return DWT_CTRL_FOUR_COMPARATORS | st.dwtCtrl;
+    if (offset === DCB_DEMCR) return DEMCR_SDME | st.demcr;
 
     return super.readUint32ViaCore(offset, core);
   }
@@ -730,7 +763,45 @@ export class RPPPB2350<ChipType extends IRPChip = IRPChip> extends BasePeriphera
       return;
     }
 
+    if (offset === DWT_CYCCNT) {
+      this.setCycleCounter(core, value >>> 0);
+      return;
+    }
+    if (offset === DWT_CTRL) {
+      this.setCycleCounter(core, this.cycleCounter(core));
+      let ctrl = value & DWT_CTRL_RW_MASK;
+      // As on an RP2350A: POSTINIT is locked while its counter is in use, and PC sampling
+      // rules out cycle count events
+      if (st.dwtCtrl & (DWT_CTRL_PCSAMPLENA | DWT_CTRL_CYCEVTENA)) {
+        ctrl = (ctrl & ~DWT_CTRL_POSTINIT) | (st.dwtCtrl & DWT_CTRL_POSTINIT);
+      }
+      if (ctrl & DWT_CTRL_PCSAMPLENA) ctrl &= ~DWT_CTRL_CYCEVTENA;
+      st.dwtCtrl = ctrl;
+      return;
+    }
+    if (offset === DCB_DEMCR) {
+      this.setCycleCounter(core, this.cycleCounter(core));
+      st.demcr = value & DEMCR_RW_MASK;
+      return;
+    }
+
     super.writeUint32ViaCore(offset, value, core);
+  }
+
+  /** The value of DWT_CYCCNT. */
+  private cycleCounter(core: number): Uint32 {
+    const st = this.coreState[core];
+    if (!(st.dwtCtrl & DWT_CTRL_CYCCNTENA) || !(st.demcr & DEMCR_TRCENA)) return st.cyccnt;
+    const cycles: Int53 = this.rpchip.core[core].getCycles();
+    const count: Int53 = st.cyccnt + cycles - st.cyccntSince;
+    return count >>> 0;
+  }
+
+  /** The counter goes on from `value`, once the store that is under way has ended. */
+  private setCycleCounter(core: number, value: Uint32) {
+    const st = this.coreState[core];
+    st.cyccnt = value;
+    st.cyccntSince = this.rpchip.core[core].getCycles() + 1;
   }
 
   /** Helper to fetch the M33Registers for a given core index. */
@@ -823,6 +894,10 @@ export class RPPPB2350<ChipType extends IRPChip = IRPChip> extends BasePeriphera
     }
     st.sfsr = s.i32(st.sfsr);
     st.sfar = s.i32(st.sfar);
+    st.demcr = s.i32(st.demcr);
+    st.dwtCtrl = s.i32(st.dwtCtrl);
+    st.cyccnt = s.u32(st.cyccnt);
+    st.cyccntSince = s.i53(st.cyccntSince);
     st.systickCountFlag = s.bool(st.systickCountFlag);
     st.systickClkSource = s.bool(st.systickClkSource);
     st.systickIntEnable = s.bool(st.systickIntEnable);

@@ -59,6 +59,7 @@ WATCHDOG_BASE
 TRNG_BASE
 SHA256_BASE
 POWMAN_BASE * (AON timer and write password only)
+Cortex-M33 cycle counter (DWT_CYCCNT, hardware-checked)
 DCP (double coprocessor, register level)
 External interrupts *
 updated IRQ constants
