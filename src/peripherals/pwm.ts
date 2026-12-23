@@ -493,8 +493,8 @@ export class RPPWM<ChipType extends IRPChip = IRPChip>
     this.intRaw |= 1 << index;
     this.checkInterrupts();
 
-    // We also set the DMA Request (DREQ) for the channel
-    this.rpchip.dma_setDREQ(this.pwm_dreq_base + index);
+    // Each wrap is one DMA request
+    this.rpchip.dma_requestDREQ(this.pwm_dreq_base + index);
   }
 
   checkInterrupts() {

@@ -1,0 +1,21 @@
+[     7812] p_zero: state 20 us after the trigger (B busy, I interrupt, words written)
+[     7866] 1 word                                        BUSY, INTR in the next 8 reads: BB------ --IIIIII
+[     7931] 0 words                                       BUSY, INTR in the next 8 reads: B------- -IIIIIII
+[     8027] 0 words, MULTI_CHAN_TRIGGER                   ch0 -I 0  ch1 -- 0  ch2 -- 0
+[     8113] then 3 words                                  ch0 -I 3  ch1 -- 0  ch2 -- 0
+[     8198] then 0 words again                            ch0 -I 3  ch1 -- 0  ch2 -- 0
+[     8284] 0 words, CTRL_TRIG                            ch0 -I 0  ch1 -- 0  ch2 -- 0
+[     8370] 0 written to TRANS_COUNT_TRIG                 ch0 -- 0  ch1 -- 0  ch2 -- 0
+[     8456] 0 written to TRANS_COUNT_TRIG, IRQ_QUIET      ch0 -I 0  ch1 -- 0  ch2 -- 0
+[     8543] 0 words, IRQ_QUIET                            ch0 -- 0  ch1 -- 0  ch2 -- 0
+[     8629] 0 words, paced by an idle DREQ                ch0 -I 0  ch1 -- 0  ch2 -- 0
+[     8715] 0 words, TRIGGER_SELF                         ch0 -I 0  ch1 -- 0  ch2 -- 0
+[     8800]   interrupt cleared, 20 us later              ch0 -I 0  ch1 -- 0  ch2 -- 0
+[     8887] 0 words, ENDLESS                              ch0 -I 0  ch1 -- 0  ch2 -- 0
+[     8972]   interrupt cleared, 20 us later              ch0 -- 0  ch1 -- 0  ch2 -- 0
+[     9059] 0 words, chain to 1; no write since reset     ch0 -I 0  ch1 -I 2  ch2 -- 0
+[     9166] 0 words, chain to 1; channel 0 wrote last     ch0 -I 1  ch1 -I 2  ch2 -- 0
+[     9253] again (channel 1 or 0 wrote last)             ch0 -I 1  ch1 -- 2  ch2 -- 0
+[     9380] 0 words, chain to 1; channel 2 wrote last     ch0 -I 1  ch1 -- 0  ch2 -- 1
+[     9467] 2 words, chain to 1 (0 words), chain to 2     ch0 -I 2  ch1 -I 0  ch2 -- 0
+END_OF_TEST

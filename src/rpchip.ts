@@ -97,11 +97,13 @@ export interface IRPChip {
 
   dma_clearDREQ(dreq: number): void;
   dma_setDREQ(dreq: number): void;
+  /** One DMA request, from a source without a level (a PWM wrap). */
+  dma_requestDREQ(dreq: number): void;
   clock: IClock;
 
   reset(): void;
-  /** Resets the USB controller block, as RESETS does. */
-  resetUSBController(): void;
+  /** Resets the blocks whose bits are set, numbered as in the RESETS registers. */
+  resetBlocks(blocks: number): void;
   setInterrupt(irq: number, value: boolean): void;
   setInterruptCore(irq: number, value: boolean, core: number): void;
   updateIOInterrupt(): void;

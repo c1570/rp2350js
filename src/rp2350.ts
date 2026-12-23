@@ -99,6 +99,10 @@ const XIP_CS1 = 0x01000000;
 const XIP_ALIAS_MASK = 0x0c000000;
 const XIP_MAINTENANCE = 0x08000000;
 
+// Block numbers in the RESETS registers
+const RESETS_DMA = 1 << 2;
+const RESETS_USBCTRL = 1 << 28;
+
 /** Architecture selection for the two processor sockets on RP2350. */
 export type CoreArch = 'riscv' | 'arm';
 
@@ -554,14 +558,17 @@ export class RP2350 implements IRPChip {
     } else {
       for (const c of this.core) c.reset();
     }
+    this.dma.reset();
     this.pwm.reset();
     this.usbCtrl.reset();
     this.timer0.resetSource();
     this.timer1.resetSource();
   }
 
-  resetUSBController() {
-    this.usbCtrl.reset();
+  /** The DMA and the USB controller are the blocks whose reset is modelled. */
+  resetBlocks(blocks: number) {
+    if (blocks & RESETS_DMA) this.dma.reset();
+    if (blocks & RESETS_USBCTRL) this.usbCtrl.reset();
   }
 
   readUint32(address: Uint32): Uint32 {
@@ -992,6 +999,10 @@ export class RP2350 implements IRPChip {
 
   dma_setDREQ(dreq: number) {
     this.dma.setDREQ(dreq);
+  }
+
+  dma_requestDREQ(dreq: number) {
+    this.dma.requestDREQ(dreq);
   }
 
   get cycles(): Int53 {

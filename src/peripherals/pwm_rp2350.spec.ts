@@ -114,13 +114,15 @@ describe('RP2350 PWM', () => {
     expect(r(IRQ0_INTF)).toBe(0xfff);
   });
 
-  it('raises the DREQ of slices 8-11', () => {
+  it('requests DMA transfers from slices 8-11', () => {
     const { chip, w } = setup();
     w(11 * CH_STRIDE + TOP, 9);
     w(11 * CH_STRIDE + DIV, 1 << 4);
+    // DMA channel 0, not triggered: selects the DREQ, which counts in DBG_CTDREQ
+    chip.writeUint32(0x50000010, DREQChannel2350.DREQ_PWM_WRAP11 << 17);
     w(EN, 0x800);
     run(chip);
-    expect(chip.dma.dreq[DREQChannel2350.DREQ_PWM_WRAP11]).toBeTruthy();
+    expect(chip.readUint32(0x50000800)).toBeGreaterThan(0);
   });
 
   it('maps slices to pins like the SDK', () => {

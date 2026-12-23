@@ -66,6 +66,10 @@ const MHz = 1_000_000;
 const SRAM_SIZE = 264 * KB;
 const FLASH_SIZE = 16 * MB;
 
+// Block numbers in the RESETS registers
+const RESETS_DMA = 1 << 2;
+const RESETS_USBCTRL = 1 << 24;
+
 /** Constructor options for {@link RP2040}. */
 export interface RP2040Options {
   /** Path to a HEX/UF2 firmware image to load after initial reset. */
@@ -298,6 +302,7 @@ export class RP2040 implements IRPChip {
 
   reset() {
     for (const c of this.core) c.reset();
+    this.dma.reset();
     this.pwm.reset();
     this.usbCtrl.reset();
 
@@ -306,8 +311,10 @@ export class RP2040 implements IRPChip {
     this.qspi[1].setInputValue(true);
   }
 
-  resetUSBController() {
-    this.usbCtrl.reset();
+  /** The DMA and the USB controller are the blocks whose reset is modelled. */
+  resetBlocks(blocks: number) {
+    if (blocks & RESETS_DMA) this.dma.reset();
+    if (blocks & RESETS_USBCTRL) this.usbCtrl.reset();
   }
 
   readUint32(address: Uint32): Uint32 {
@@ -543,6 +550,10 @@ export class RP2040 implements IRPChip {
 
   dma_setDREQ(dreq: number) {
     this.dma.setDREQ(dreq);
+  }
+
+  dma_requestDREQ(dreq: number) {
+    this.dma.requestDREQ(dreq);
   }
 
   get cycles(): number {

@@ -147,6 +147,10 @@ const EN = 1 << 0;
 // a 32-bit word per cycle; start-up and channel switches cost extra cycles.
 /** Cycles from a trigger write to the first transfer. */
 const DMA_START_CYCLES = 4;
+/** Cycles from the trigger of a channel with a transfer count of 0 to its completion. */
+const DMA_EMPTY_CYCLES = 2;
+/** DBG_CTDREQ is a 6-bit counter that stops at its maximum. */
+const DMA_MAX_REQUESTS = 63;
 /** Cycles from a finished channel to the start of the channel chained to it. */
 const DMA_CHAIN_CYCLES = 1;
 /** Extra cycles for each transfer of channels that alternate every transfer. */
@@ -180,6 +184,14 @@ enum TransferKind {
   Swap32,
 }
 
+/**
+ * Whether a source sends one request per event, which each channel counts until it uses it.
+ * The other DREQs are levels that a peripheral holds while its FIFO has data or room.
+ */
+function countsRequests(treq: number): boolean {
+  return treq >= DREQChannel2350.DREQ_PWM_WRAP0 && treq <= DREQChannel2350.DREQ_PWM_WRAP11;
+}
+
 /** Address change per transfer: INCR counts up (down with REV); REV alone counts up by twice the size. */
 function addressStep(incr: number, rev: number, dataSize: number): number {
   if (incr) return rev ? -dataSize : dataSize;
@@ -199,6 +211,7 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
   private readAddr = 0;
   private writeAddr = 0;
   private transCount = 0;
+  /** Requests not used by a transfer yet (DBG_CTDREQ), for sources that send one per event. */
   private dreqCounter = 0;
   private transCountReload = 0;
   private transMode = 0;
@@ -232,11 +245,18 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
     }
     this.ctrl |= BUSY;
     this.transCount = this.transCountReload;
+    this.dreqCounter = 0;
     this.earliest = this.rpchip.clock.getNanos() + latencyCycles * this.dma.cycleNanos();
     this.paceStart = true;
     this.lastReadWord = -1;
     this.lastWriteWord = -1;
-    if (this.transCount) {
+    this.scheduleTransfer();
+  }
+
+  /** Takes a request from a source that sends one per event, whether or not the channel runs. */
+  request() {
+    if (this.dreqCounter < DMA_MAX_REQUESTS) this.dreqCounter++;
+    if (this.active && !this.pending) {
       this.scheduleTransfer();
     }
   }
@@ -299,6 +319,15 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
     const now = this.rpchip.clock.getNanos();
     const cycleNanos = dma.cycleNanos();
     this.pending = false;
+    if (this.transCount === 0) {
+      this.finish();
+      return;
+    }
+    const usesRequest = countsRequests(this.treqValue);
+    if (usesRequest && this.dreqCounter === 0) {
+      // The request was cleared, or the source changed, while the transfer was waiting
+      return;
+    }
     if (dma.engineFree > now + DMA_TIME_EPSILON) {
       // The engine is moving another channel's data
       this.pending = true;
@@ -323,6 +352,7 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
       cycles += DMA_SAME_WORD_CYCLES;
     this.lastReadWord = readWord;
     this.lastWriteWord = writeWord;
+    if (usesRequest) this.dreqCounter--;
     if (dma.lastChannel >= 0 && now - dma.engineFree <= cycleNanos + DMA_TIME_EPSILON) {
       if (dma.lastChannel !== this.index) {
         dma.switchRun++;
@@ -381,31 +411,48 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
     if (this.transCount > 0) {
       this.scheduleTransfer();
     } else {
-      if (!(this.ctrl & IRQ_QUIET)) {
-        this.dma.intRaw |= 1 << this.index;
-        this.dma.checkInterrupts();
-      }
-      if (this.chainTo !== this.index) {
-        // `chainTo` is masked to CHAIN_TO_MASK (0-15) and `channels` is a full
-        // Array(CHANNEL_COUNT === 16), so this index is always valid — no `?.`
-        // needed (which cts2c can't transpile anyway).
-        this.dma.channels[this.chainTo].start(DMA_CHAIN_CYCLES);
-      }
-      if (this.transMode == 1) {
-        this.transCount = this.transCountReload;
-        this.scheduleTransfer();
-      } else {
-        this.ctrl &= ~BUSY;
-      }
+      this.finish();
+    }
+  }
+
+  /** Ends a transfer sequence: interrupt, chained channel, and the next round in self-trigger mode. */
+  private finish() {
+    if (!(this.ctrl & IRQ_QUIET)) {
+      this.dma.intRaw |= 1 << this.index;
+      this.dma.checkInterrupts();
+    }
+    // RP2350-E8: a sequence without transfers chains only if this channel also made the last write
+    if (this.chainTo !== this.index && this.dma.lastWriter === this.index) {
+      // `chainTo` is masked to CHAIN_TO_MASK (0-15) and `channels` is a full
+      // Array(CHANNEL_COUNT === 16), so this index is always valid — no `?.`
+      // needed (which cts2c can't transpile anyway).
+      this.dma.channels[this.chainTo].start(DMA_CHAIN_CYCLES);
+    }
+    if (this.transMode == 1) {
+      this.transCount = this.transCountReload;
+      this.scheduleTransfer();
+    } else {
+      this.ctrl &= ~BUSY;
     }
   }
 
   scheduleTransfer() {
     const now = this.rpchip.clock.getNanos();
+    if (this.transCount === 0) {
+      // Nothing to move, so neither the DREQ nor the engine matters
+      this.pending = false;
+      this.transferAlarm.schedule(DMA_EMPTY_CYCLES * this.dma.cycleNanos());
+      return;
+    }
     let when: Float64 = this.earliest > now ? this.earliest : now;
-    // treqValue can also name a timer or the permanent request: no DREQ channel, and
-    // past the end of dreq[] (a harmless undefined in JS, an overread in C).
-    if (
+    if (countsRequests(this.treqValue)) {
+      if (this.dreqCounter === 0) {
+        this.pending = false;
+        return;
+      }
+    } else if (
+      // treqValue can also name a timer or the permanent request: no DREQ channel, and
+      // past the end of dreq[] (a harmless undefined in JS, an overread in C).
       (this.treqValue < DREQChannel2350.DREQ_MAX && this.dma.dreq[this.treqValue]) ||
       this.treqValue === TREQ.Permanent
     ) {
@@ -550,7 +597,25 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
   }
 
   reset() {
-    this.writeUint32(CHn_CTRL_TRIG, this.index << CHAIN_TO_SHIFT);
+    this.abort();
+    this.ctrl = 0;
+    this.readAddr = 0;
+    this.writeAddr = 0;
+    this.transCount = 0;
+    this.dreqCounter = 0;
+    this.transCountReload = 0;
+    this.transMode = 0;
+    this.treqValue = 0;
+    this.dataSize = 1;
+    this.transferKind = TransferKind.Direct8;
+    this.chainTo = 0;
+    this.ringMask = 0;
+    this.earliest = 0;
+    this.nextPace = 0;
+    this.paceStart = false;
+    this.readyAt = 0;
+    this.lastReadWord = -1;
+    this.lastWriteWord = -1;
   }
 
   transferState(s: SaveStateStream) {
@@ -605,6 +670,34 @@ export class RP2350DMA<ChipType extends IRPChip = IRPChip>
 
   constructor(readonly rpchip: ChipType, name: string, readonly dma_irq_base: number) {
     super(rpchip, name);
+  }
+
+  /**
+   * Resets the block. The DREQ levels stay: they belong to the peripherals that drive them.
+   */
+  reset() {
+    for (const channel of this.channels) {
+      channel.reset();
+    }
+    this.intRaw = 0;
+    for (let i = 0; i < 4; i++) {
+      this.intEnable[i] = 0;
+      this.intForce[i] = 0;
+    }
+    this.timer0 = 0;
+    this.timer1 = 0;
+    this.timer2 = 0;
+    this.timer3 = 0;
+    this.engineFree = 0;
+    this.lastChannel = -1;
+    this.switchRun = 0;
+    this.highPriorityStreak = 0;
+    this.checkInterrupts();
+  }
+
+  /** The channel that counts as the last one to write; channel 0 after a reset. */
+  get lastWriter() {
+    return this.lastChannel < 0 ? 0 : this.lastChannel;
   }
 
   cycleNanos(): Float64 {
@@ -760,6 +853,15 @@ export class RP2350DMA<ChipType extends IRPChip = IRPChip>
         if (channel.treq === dreqChannel && channel.active) {
           channel.scheduleTransfer();
         }
+      }
+    }
+  }
+
+  /** One request to every channel that selects this source (see countsRequests). */
+  requestDREQ(dreqChannel: DREQChannel2350) {
+    for (const channel of this.channels) {
+      if (channel.treq === dreqChannel) {
+        channel.request();
       }
     }
   }

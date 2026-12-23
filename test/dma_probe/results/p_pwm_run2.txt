@@ -1,0 +1,18 @@
+[     7889] p_pwm: a wrap every 10 us; times in us after the trigger
+[     8092] PWM started with the channel       ch0  10  20  30  40  50  60  70  80  left 0
+[     8146]   credits: 0 during, 5 5 wraps after the last transfer
+[     8389] set up after 5 wraps               ch0   6  16  26  36  46  56  66  76  left 0
+[     8645] selected during 5 wraps            ch0   6  16  26  36  46  56  66  76  left 0
+[     8700]   credits: 5 before, 0 after the trigger
+[     8793] disabled channel, 3 wraps: credits 3, 0 when cleared, 2 after 2 more wraps
+[     9646]   after 80 more wraps: 63
+[     9769] PWM stopped after 3 wraps          ch0   -   -   -   -   -   -   -   -  left 8
+[     9927] PWM stopped during the transfers   ch0  10  20  30   -   -   -   -   -  left 5
+[    10130] two channels on one slice          ch0  10  20  30  40  50  60  70  80  left 0
+[    10207]                                    ch1  10  20  30  40  50  60  70  80  left 0
+[    23600] a wrap every 100 cycles:  99.99 cycles per word from APB, 100.00 from SRAM
+[    25012] a wrap every  10 cycles:  10.10 cycles per word from APB,  10.10 from SRAM
+[    25628] a wrap every   4 cycles:   4.16 cycles per word from APB,   4.12 from SRAM
+[    26046] a wrap every   2 cycles:   3.17 cycles per word from APB,   2.13 from SRAM
+[    26431] a wrap every   1 cycles:   3.18 cycles per word from APB,   1.65 from SRAM
+END_OF_TEST
