@@ -148,8 +148,9 @@ const DMA_HANDSHAKE_CYCLES = 2;
  */
 function countsRequests(treq: number): boolean {
   return (
-    treq <= DREQChannel.DREQ_PIO1_RX3 ||
-    (treq >= DREQChannel.DREQ_PWM_WRAP0 && treq <= DREQChannel.DREQ_PWM_WRAP7)
+    treq <= DREQChannel.DREQ_SPI1_RX ||
+    (treq >= DREQChannel.DREQ_PWM_WRAP0 && treq <= DREQChannel.DREQ_PWM_WRAP7) ||
+    treq === DREQChannel.DREQ_ADC
   );
 }
 
@@ -678,7 +679,7 @@ export class RPDMA<ChipType extends IRPChip = IRPChip>
    */
   handshake(channel: RPDMAChannel): number {
     const { treq } = channel;
-    const count = this.rpchip.dma_currentRequests(treq);
+    const count = this.rpchip.dma_restartRequests(treq);
     if (count > 0) {
       const now = this.rpchip.clock.getNanos();
       if (treq !== this.handshakeTreq || now >= this.handshakeEnd) {

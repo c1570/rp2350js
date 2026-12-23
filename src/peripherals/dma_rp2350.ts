@@ -198,8 +198,9 @@ const DMA_HANDSHAKE_CYCLES = 2;
  */
 function countsRequests(treq: number): boolean {
   return (
-    treq <= DREQChannel2350.DREQ_PIO2_RX3 ||
+    treq <= DREQChannel2350.DREQ_SPI1_RX ||
     (treq >= DREQChannel2350.DREQ_PWM_WRAP0 && treq <= DREQChannel2350.DREQ_PWM_WRAP11) ||
+    treq === DREQChannel2350.DREQ_ADC ||
     treq === DREQChannel2350.DREQ_SHA256
   );
 }
@@ -954,7 +955,7 @@ export class RP2350DMA<ChipType extends IRPChip = IRPChip>
    */
   handshake(channel: RP2350DMAChannel): number {
     const { treq } = channel;
-    const count = this.rpchip.dma_currentRequests(treq);
+    const count = this.rpchip.dma_restartRequests(treq);
     if (count > 0) {
       const now = this.rpchip.clock.getNanos();
       if (treq !== this.handshakeTreq || now >= this.handshakeEnd) {

@@ -100,10 +100,13 @@ const XIP_ALIAS_MASK = 0x0c000000;
 const XIP_MAINTENANCE = 0x08000000;
 
 // Block numbers in the RESETS registers
+const RESETS_ADC = 1 << 0;
 const RESETS_DMA = 1 << 2;
 const RESETS_I2C0 = 1 << 4;
 const RESETS_I2C1 = 1 << 5;
 const RESETS_SHA256 = 1 << 17;
+const RESETS_SPI0 = 1 << 18;
+const RESETS_SPI1 = 1 << 19;
 const RESETS_UART0 = 1 << 26;
 const RESETS_UART1 = 1 << 27;
 const RESETS_USBCTRL = 1 << 28;
@@ -268,7 +271,7 @@ export class RP2350 implements IRPChip {
     12,
     IRQ2350.PWM_IRQ_WRAP_1
   );
-  readonly adc = new RPADC(this, 'ADC', IRQ2350.ADC_IRQ_FIFO, DREQChannel2350.DREQ_ADC);
+  readonly adc = new RPADC(this, 'ADC', IRQ2350.ADC_IRQ_FIFO, DREQChannel2350.DREQ_ADC, 8);
 
   readonly gpio: Array<GPIOPin> = Array(48)
     .fill(0)
@@ -575,12 +578,15 @@ export class RP2350 implements IRPChip {
     this.timer1.resetSource();
   }
 
-  /** DMA, I2C, SHA-256, UART and USB controller are the blocks whose reset is modelled. */
+  /** ADC, DMA, I2C, SHA-256, SPI, UART and USB controller are the blocks whose reset is modelled. */
   resetBlocks(blocks: number) {
+    if (blocks & RESETS_ADC) this.adc.reset();
     if (blocks & RESETS_DMA) this.dma.reset();
     if (blocks & RESETS_I2C0) this.i2c[0].reset();
     if (blocks & RESETS_I2C1) this.i2c[1].reset();
     if (blocks & RESETS_SHA256) this.sha256.reset();
+    if (blocks & RESETS_SPI0) this.spi[0].reset();
+    if (blocks & RESETS_SPI1) this.spi[1].reset();
     if (blocks & RESETS_UART0) this.uart[0].reset();
     if (blocks & RESETS_UART1) this.uart[1].reset();
     if (blocks & RESETS_USBCTRL) this.usbCtrl.reset();
@@ -1017,11 +1023,15 @@ export class RP2350 implements IRPChip {
   }
 
   /**
-   * The PIOs ask for what their FIFOs have or need, and the SHA-256 core asks for a block
-   * until it gets one; PWM wraps are over once sent.
+   * The PIOs, SPIs and the ADC ask for what their FIFOs have or need, and the SHA-256 core
+   * asks for a block until it gets one; PWM wraps are over once sent.
    */
-  dma_currentRequests(dreq: number): number {
+  dma_restartRequests(dreq: number): number {
     if (dreq <= DREQChannel2350.DREQ_PIO2_RX3) return this.pio[dreq >>> 3].dmaRequests(dreq & 7);
+    if (dreq <= DREQChannel2350.DREQ_SPI1_RX) {
+      return this.spi[dreq <= DREQChannel2350.DREQ_SPI0_RX ? 0 : 1].restartRequests(dreq);
+    }
+    if (dreq === DREQChannel2350.DREQ_ADC) return this.adc.restartRequests();
     return dreq === DREQChannel2350.DREQ_SHA256 ? this.sha256.requests : 0;
   }
 

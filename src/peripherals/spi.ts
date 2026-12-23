@@ -1,5 +1,6 @@
 import { IRPChip } from '../rpchip';
 import { FIFO } from '../utils/fifo';
+import { DMAHandshake } from './dma_handshake';
 import { BasePeripheral, Peripheral } from './peripheral';
 import { SaveStateStream } from '../utils/save-state';
 
@@ -59,6 +60,14 @@ const SSPRXINTR = 1 << 2;
 const SSPRTINTR = 1 << 1;
 const SSPRORINTR = 1 << 0;
 
+/** Words per DMA request while at least as many can be transferred; otherwise it is one. */
+const DMA_BURST = 4;
+
+function dmaRequestSize(available: number): number {
+  if (available >= DMA_BURST) return DMA_BURST;
+  return available > 0 ? 1 : 0;
+}
+
 export interface ISPIDMAChannels {
   rx: number;
   tx: number;
@@ -114,20 +123,28 @@ export class RPSPI<ChipType extends IRPChip = IRPChip>
     return this.rpchip.clkPeri / (this.clockDivisor * (1 + scr));
   }
 
-  private updateDMATx() {
-    if (this.txFIFO.full) {
-      this.rpchip.dma_clearDREQ(this.dreq.tx);
-    } else {
-      this.rpchip.dma_setDREQ(this.dreq.tx);
-    }
+  private readonly txDMA: DMAHandshake;
+  private readonly rxDMA: DMAHandshake;
+
+  private get txRequest(): number {
+    if (!this.enabled || !(this.dmaControl & TXDMAE)) return 0;
+    return dmaRequestSize(this.txFIFO.capacity - this.txFIFO.itemCount);
   }
 
-  private updateDMARx() {
-    if (this.rxFIFO.empty) {
-      this.rpchip.dma_clearDREQ(this.dreq.rx);
-    } else {
-      this.rpchip.dma_setDREQ(this.dreq.rx);
-    }
+  private get rxRequest(): number {
+    if (!this.enabled || !(this.dmaControl & RXDMAE)) return 0;
+    return dmaRequestSize(this.rxFIFO.itemCount);
+  }
+
+  private updateDMA() {
+    this.txDMA.offer(this.txRequest);
+    this.rxDMA.offer(this.rxRequest);
+  }
+
+  /** A DMA channel that uses the given DREQ was triggered; returns the words to transfer. */
+  restartRequests(dreq: number): number {
+    if (dreq === this.dreq.tx) return this.txDMA.restart(this.txRequest);
+    return this.rxDMA.restart(this.rxRequest);
   }
 
   constructor(
@@ -137,12 +154,28 @@ export class RPSPI<ChipType extends IRPChip = IRPChip>
     readonly dreq: ISPIDMAChannels
   ) {
     super(rpchip, name);
-    this.updateDMATx();
-    this.updateDMARx();
+    this.txDMA = new DMAHandshake(rpchip, dreq.tx);
+    this.rxDMA = new DMAHandshake(rpchip, dreq.rx);
+  }
+
+  reset() {
+    this.txFIFO.reset();
+    this.rxFIFO.reset();
+    this.busy = false;
+    this.control0 = 0;
+    this.control1 = 0;
+    this.dmaControl = 0;
+    this.clockDivisor = 0;
+    this.intRaw = 0;
+    this.intEnable = 0;
+    this.txDMA.reset();
+    this.rxDMA.reset();
+    this.fifosUpdated();
+    this.checkInterrupts();
   }
 
   private doTX() {
-    if (!this.busy && !this.txFIFO.empty) {
+    if (this.enabled && !this.busy && !this.txFIFO.empty) {
       const value = this.txFIFO.pull();
       this.busy = true;
       this.onTransmit(value);
@@ -151,6 +184,7 @@ export class RPSPI<ChipType extends IRPChip = IRPChip>
   }
 
   completeTransmit(rxValue: number) {
+    if (!this.busy) return; // the SPI was reset in the meantime
     this.busy = false;
     if (!this.rxFIFO.full) {
       this.rxFIFO.push(rxValue);
@@ -181,8 +215,7 @@ export class RPSPI<ChipType extends IRPChip = IRPChip>
       this.checkInterrupts();
     }
 
-    this.updateDMATx();
-    this.updateDMARx();
+    this.updateDMA();
   }
 
   readUint32(offset: number) {
@@ -192,6 +225,7 @@ export class RPSPI<ChipType extends IRPChip = IRPChip>
       case SSPCR1:
         return this.control1;
       case SSPDR:
+        this.rxDMA.access();
         if (!this.rxFIFO.empty) {
           const value = this.rxFIFO.pull();
           this.fifosUpdated();
@@ -243,8 +277,12 @@ export class RPSPI<ChipType extends IRPChip = IRPChip>
         return;
       case SSPCR1:
         this.control1 = value;
+        // Words written before are sent once the SPI is enabled
+        this.doTX();
+        this.updateDMA();
         return;
       case SSPDR:
+        this.txDMA.access();
         if (!this.txFIFO.full) {
           // decoded with respect to SSPCR0.DSS
           this.txFIFO.push(value & ((1 << this.dataBits) - 1));
@@ -261,6 +299,7 @@ export class RPSPI<ChipType extends IRPChip = IRPChip>
         return;
       case SSPDMACR:
         this.dmaControl = value;
+        this.updateDMA();
         return;
       case SSPICR:
         this.intRaw &= ~(value & (SSPRTINTR | SSPRORINTR));
@@ -281,5 +320,7 @@ export class RPSPI<ChipType extends IRPChip = IRPChip>
     this.intEnable = s.i32(this.intEnable);
     this.rxFIFO.transferState(s);
     this.txFIFO.transferState(s);
+    this.txDMA.transferState(s);
+    this.rxDMA.transferState(s);
   }
 }

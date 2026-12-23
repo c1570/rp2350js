@@ -67,9 +67,12 @@ const SRAM_SIZE = 264 * KB;
 const FLASH_SIZE = 16 * MB;
 
 // Block numbers in the RESETS registers
+const RESETS_ADC = 1 << 0;
 const RESETS_DMA = 1 << 2;
 const RESETS_I2C0 = 1 << 3;
 const RESETS_I2C1 = 1 << 4;
+const RESETS_SPI0 = 1 << 16;
+const RESETS_SPI1 = 1 << 17;
 const RESETS_UART0 = 1 << 22;
 const RESETS_UART1 = 1 << 23;
 const RESETS_USBCTRL = 1 << 24;
@@ -159,7 +162,7 @@ export class RP2040 implements IRPChip {
     }),
   ];
   readonly pwm = new RPPWM(this, 'PWM_BASE', IRQ.PWM_WRAP, DREQChannel.DREQ_PWM_WRAP0, 8, -1);
-  readonly adc = new RPADC(this, 'ADC', IRQ.ADC_FIFO, DREQChannel.DREQ_ADC);
+  readonly adc = new RPADC(this, 'ADC', IRQ.ADC_FIFO, DREQChannel.DREQ_ADC, 4);
 
   readonly gpio: Array<GPIOPin> = Array(30)
     .fill(0)
@@ -323,11 +326,14 @@ export class RP2040 implements IRPChip {
     this.qspi[1].setInputValue(true);
   }
 
-  /** DMA, I2C, UART and USB controller are the blocks whose reset is modelled. */
+  /** ADC, DMA, I2C, SPI, UART and USB controller are the blocks whose reset is modelled. */
   resetBlocks(blocks: number) {
+    if (blocks & RESETS_ADC) this.adc.reset();
     if (blocks & RESETS_DMA) this.dma.reset();
     if (blocks & RESETS_I2C0) this.i2c[0].reset();
     if (blocks & RESETS_I2C1) this.i2c[1].reset();
+    if (blocks & RESETS_SPI0) this.spi[0].reset();
+    if (blocks & RESETS_SPI1) this.spi[1].reset();
     if (blocks & RESETS_UART0) this.uart[0].reset();
     if (blocks & RESETS_UART1) this.uart[1].reset();
     if (blocks & RESETS_USBCTRL) this.usbCtrl.reset();
@@ -572,9 +578,13 @@ export class RP2040 implements IRPChip {
     this.dma.requestDREQ(dreq, count);
   }
 
-  /** The PIOs ask for what their FIFOs have or need; PWM wraps are over once sent. */
-  dma_currentRequests(dreq: number): number {
+  /** PIOs, SPIs and the ADC ask for what their FIFOs have or need; PWM wraps are over once sent. */
+  dma_restartRequests(dreq: number): number {
     if (dreq <= DREQChannel.DREQ_PIO1_RX3) return this.pio[dreq >>> 3].dmaRequests(dreq & 7);
+    if (dreq <= DREQChannel.DREQ_SPI1_RX) {
+      return this.spi[dreq <= DREQChannel.DREQ_SPI0_RX ? 0 : 1].restartRequests(dreq);
+    }
+    if (dreq === DREQChannel.DREQ_ADC) return this.adc.restartRequests();
     return 0;
   }
 

@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { RP2040 } from '../rp2040';
 import { RP2350 } from '../rp2350';
 
-// DMA requests of UART, I2C and SHA-256. The expected values come from an RP2350A;
-// the RP2040 has the same UART and I2C blocks.
+// DMA requests of UART, I2C, SPI, ADC and SHA-256. The expected values come from an RP2350A;
+// the RP2040 has the same UART, I2C and SPI blocks, and a shorter ADC FIFO.
 const SRC = 0x20001000;
 const DST = 0x20002000;
 
@@ -18,10 +18,14 @@ const chips = [
     create: () => new RP2040(),
     uart: 0x40034000,
     i2c: 0x40044000,
+    spi: 0x4003c000,
+    adc: 0x4004c000,
+    adcFifoSize: 4,
     resets: 0x4000c000,
     resetUart0: 1 << 22,
     resetI2c0: 1 << 3,
-    treq: { uartTx: 20, uartRx: 21, i2cTx: 32, i2cRx: 33 },
+    resetSpi0: 1 << 16,
+    treq: { uartTx: 20, uartRx: 21, i2cTx: 32, i2cRx: 33, spiTx: 16, spiRx: 17, adc: 36 },
     trigger: 0x430,
     treqShift: 15,
     chainShift: 11,
@@ -33,10 +37,14 @@ const chips = [
     create: () => new RP2350({ coreArch: 'riscv' }),
     uart: 0x40070000,
     i2c: 0x40090000,
+    spi: 0x40080000,
+    adc: 0x400a0000,
+    adcFifoSize: 8,
     resets: 0x40020000,
     resetUart0: 1 << 26,
     resetI2c0: 1 << 4,
-    treq: { uartTx: 28, uartRx: 29, i2cTx: 44, i2cRx: 45 },
+    resetSpi0: 1 << 18,
+    treq: { uartTx: 28, uartRx: 29, i2cTx: 44, i2cRx: 45, spiTx: 24, spiRx: 25, adc: 48 },
     trigger: 0x450,
     treqShift: 17,
     chainShift: 13,
@@ -291,6 +299,320 @@ const WDATA_RDY = 1 << 1;
 const ERR_WDATA_NOT_RDY = 1 << 4;
 const DREQ_SHA256 = 54;
 const RESET_SHA256 = 1 << 17;
+
+const RESET_ADC = 1 << 0;
+/** Channel 1 with a transfer count of 0 shows the requests that nobody uses. */
+const requests = (chip: RP2040 | RP2350, ch = 1) => chip.readUint32(DMA + 0x800 + ch * 0x40);
+
+const SSPCR0 = 0x00;
+const SSPCR1 = 0x04;
+const SSPDR = 0x08;
+const SSPCPSR = 0x10;
+const SSPDMACR = 0x24;
+const SSE = 1 << 1;
+
+describe.each(chips)('$name SPI DMA', (info) => {
+  /** A loopback; with `slow` words stay in the SPI until `finish()`. */
+  function spiSetup(cr1: number, dmacr: number, words = 0, slow = false) {
+    const s = setup(info);
+    const spi = s.chip.spi[0];
+    const w = (offset: number, value: number) => s.chip.writeUint32(info.spi + offset, value);
+    const read = () => s.chip.readUint32(info.spi + SSPDR);
+    let sending = 0;
+    spi.onTransmit = (value) => {
+      sending = value;
+      if (!slow) spi.completeTransmit(value);
+    };
+    const finish = () => {
+      spi.completeTransmit(sending);
+      s.cycles(100);
+    };
+    w(SSPCR0, 7);
+    w(SSPCPSR, 2);
+    w(SSPCR1, slow ? cr1 : SSE);
+    const send = (n: number) => {
+      for (let i = 0; i < n; i++) w(SSPDR, 0x10 + i);
+      s.cycles(100);
+    };
+    send(words);
+    w(SSPCR1, cr1);
+    w(SSPDMACR, dmacr);
+    const receiveDMA = (count: number, ch = 1) =>
+      s.start(ch, info.treq.spiRx, info.spi + SSPDR, DST + ch * 0x100, count, 2, info.incrWrite);
+    const sendDMA = (count: number, ch = 1) =>
+      s.start(ch, info.treq.spiTx, SRC, info.spi + SSPDR, count, 2, INCR_READ);
+    return { ...s, spi, w, read, send, finish, receiveDMA, sendDMA };
+  }
+
+  it('sends only with TXDMAE and SSE', () => {
+    for (const [cr1, dmacr, left] of [
+      [SSE, TXDMAE, 0],
+      [SSE, 0, 32],
+      [0, TXDMAE, 32],
+      [0, 0, 32],
+    ]) {
+      const s = spiSetup(cr1, dmacr);
+      s.sendDMA(32);
+      expect([cr1, dmacr, s.left(1)]).toEqual([cr1, dmacr, left]);
+      s.w(SSPDMACR, TXDMAE);
+      s.w(SSPCR1, SSE);
+      s.cycles(2000);
+      expect(s.left(1)).toBe(0);
+    }
+  });
+
+  it('receives only with RXDMAE and SSE', () => {
+    const s = spiSetup(SSE, 0, 3);
+    s.receiveDMA(8);
+    expect(s.left(1)).toBe(8);
+    s.w(SSPDMACR, RXDMAE);
+    s.cycles(100);
+    expect(s.left(1)).toBe(5);
+    s.send(2);
+    expect(s.left(1)).toBe(3);
+    s.w(SSPDMACR, 0);
+    s.send(2);
+    expect(s.left(1)).toBe(3);
+    s.w(SSPDMACR, RXDMAE);
+    s.cycles(100);
+    expect(s.left(1)).toBe(1);
+
+    const disabled = spiSetup(0, RXDMAE, 3);
+    disabled.receiveDMA(8);
+    expect(disabled.left(1)).toBe(8);
+  });
+
+  it('requests 4 words at a time, or 1 with fewer in the RX FIFO, after the last read', () => {
+    // Requests after the trigger and after each read
+    for (const [words, ...expected] of [
+      [3, 1, 2, 3, 3, 3],
+      [4, 4, 4, 4, 4, 4, 4],
+      [5, 4, 4, 4, 4, 5, 5, 5],
+      [7, 4, 4, 4, 4, 5, 6, 7, 7],
+      [8, 4, 4, 4, 4, 8, 8, 8, 8, 8],
+    ]) {
+      const { chip, receiveDMA, read } = spiSetup(SSE, RXDMAE, words);
+      receiveDMA(0);
+      const got = [requests(chip)];
+      while (got.length < expected.length) {
+        read();
+        got.push(requests(chip));
+      }
+      expect([words, ...got]).toEqual([words, ...expected]);
+    }
+  });
+
+  it('requests 4 words at a time, or 1 with less room in the TX FIFO, after the last write', () => {
+    // `words` written before; one of them is being sent. Requests after the trigger and writes
+    for (const [words, ...expected] of [
+      [0, 4, 4, 4, 4, 8, 8],
+      [2, 4, 4, 4, 4, 5, 6],
+      [4, 4, 4, 4, 4, 5, 5],
+      [6, 1, 2, 3, 3, 3],
+      [8, 1, 1, 1],
+    ]) {
+      const { chip, sendDMA, send } = spiSetup(SSE, TXDMAE, words, true);
+      sendDMA(0);
+      const got = [requests(chip)];
+      while (got.length < expected.length) {
+        send(1);
+        got.push(requests(chip));
+      }
+      expect([words, ...got]).toEqual([words, ...expected]);
+    }
+  });
+
+  it('keeps the TX FIFO full', () => {
+    const { sendDMA, left, finish, spi } = spiSetup(SSE, TXDMAE, 0, true);
+    sendDMA(16);
+    expect([left(1), spi.txFIFO.itemCount]).toEqual([7, 8]);
+    finish();
+    finish();
+    expect([left(1), spi.txFIFO.itemCount]).toEqual([5, 8]);
+  });
+
+  it('keeps an open request when it is disabled meanwhile', () => {
+    const { chip, w, receiveDMA, cycles } = spiSetup(SSE, RXDMAE, 1);
+    receiveDMA(0);
+    for (const [offset, value] of [
+      [SSPDMACR, 0],
+      [SSPDMACR, RXDMAE],
+      [SSPCR1, 0],
+      [SSPCR1, SSE],
+    ]) {
+      w(offset, value);
+      cycles(100);
+      expect(requests(chip)).toBe(1);
+    }
+  });
+
+  it('makes no more requests after one that got lost, until the next trigger', () => {
+    const { chip, receiveDMA, send, left, cycles } = spiSetup(SSE, RXDMAE);
+    receiveDMA(8);
+    const ctrl = chip.readUint32(DMA + 0x50);
+    const uart = info.treq.uartRx << info.treqShift;
+    chip.writeUint32(DMA + 0x50, (ctrl & ~(0x3f << info.treqShift)) | uart);
+    send(2);
+    chip.writeUint32(DMA + 0x50, ctrl);
+    send(1);
+    expect(left(1)).toBe(8);
+    chip.writeUint32(DMA + info.trigger, 1 << 1); // busy, so not a trigger
+    cycles(100);
+    expect(left(1)).toBe(8);
+  });
+
+  it('loops 32 words back with two channels', () => {
+    const { chip, receiveDMA, sendDMA, left } = spiSetup(SSE, TXDMAE | RXDMAE);
+    for (let i = 0; i < 32; i++) chip.writeUint32(SRC + i * 4, i + 1);
+    receiveDMA(32, 1);
+    sendDMA(32, 2);
+    expect([left(1), left(2)]).toEqual([0, 0]);
+    for (let i = 0; i < 32; i++) expect(chip.readUint32(DST + 0x100 + i * 4)).toBe(i + 1);
+  });
+
+  it('is cleared by a reset, with the word in transfer', () => {
+    const { chip, spi, finish, send } = spiSetup(SSE, TXDMAE | RXDMAE, 0, true);
+    send(3);
+    chip.writeUint32(info.resets + ATOMIC_SET, info.resetSpi0);
+    chip.writeUint32(info.resets + ATOMIC_CLR, info.resetSpi0);
+    finish();
+    expect([spi.txFIFO.itemCount, spi.rxFIFO.itemCount]).toEqual([0, 0]);
+    expect(chip.readUint32(info.spi + SSPCR1)).toBe(0);
+    expect(chip.readUint32(info.spi + SSPDMACR)).toBe(0);
+  });
+
+  it('sends the words written before SSE is set', () => {
+    const { spi, w, send } = spiSetup(0, 0, 0, true);
+    send(3);
+    expect(spi.txFIFO.itemCount).toBe(3);
+    w(SSPCR1, SSE);
+    expect(spi.txFIFO.itemCount).toBe(2);
+  });
+});
+
+const ADC_CS = 0x00;
+const ADC_FCS = 0x08;
+const ADC_FIFO = 0x0c;
+const ADC_INTR = 0x14;
+const ADC_EN = 1;
+const START_ONCE = 1 << 2;
+const FCS_EN = 1;
+const FCS_DREQ_EN = 1 << 3;
+const FCS_UNDER = 1 << 10;
+const threshold = (n: number) => n << 24;
+
+describe.each(chips)('$name ADC DMA', (info) => {
+  function adcSetup(fcs: number) {
+    const s = setup(info);
+    const w = (offset: number, value: number) => s.chip.writeUint32(info.adc + offset, value);
+    const r = (offset: number) => s.chip.readUint32(info.adc + offset);
+    w(ADC_CS, ADC_EN);
+    w(ADC_FCS, fcs);
+    const convert = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        w(ADC_CS + ATOMIC_SET, START_ONCE);
+        s.cycles(1000);
+      }
+    };
+    const level = () => (r(ADC_FCS) >> 16) & 0xf;
+    const receiveDMA = (count: number, ch = 1) =>
+      s.start(ch, info.treq.adc, info.adc + ADC_FIFO, DST + ch * 0x100, count, 2, info.incrWrite);
+    return { ...s, w, r, convert, level, receiveDMA };
+  }
+
+  it('makes one transfer per sample, whatever the threshold', () => {
+    for (const thresh of [1, 2, 4]) {
+      const { receiveDMA, convert, left, level } = adcSetup(
+        FCS_EN | FCS_DREQ_EN | threshold(thresh)
+      );
+      receiveDMA(8);
+      expect(left(1)).toBe(8);
+      for (let i = 1; i <= 6; i++) {
+        convert(1);
+        expect([left(1), level()]).toEqual([8 - i, 0]);
+      }
+    }
+  });
+
+  it('requests also without a sample if the threshold is 0', () => {
+    const { chip, r, receiveDMA, left } = adcSetup(FCS_EN | FCS_DREQ_EN);
+    receiveDMA(8);
+    expect([left(1), requests(chip)]).toEqual([0, 1]);
+    expect(r(ADC_FCS) & FCS_UNDER).toBe(FCS_UNDER);
+  });
+
+  it('makes the next request after a read', () => {
+    const { chip, r, receiveDMA, convert } = adcSetup(FCS_EN | FCS_DREQ_EN | threshold(1));
+    convert(4);
+    receiveDMA(0);
+    const got = [requests(chip)];
+    for (let i = 0; i < 5; i++) {
+      r(ADC_FIFO);
+      got.push(requests(chip));
+    }
+    expect(got).toEqual([1, 2, 3, 4, 4, 4]);
+  });
+
+  it('requests with DREQ_EN only', () => {
+    const { w, receiveDMA, convert, left, level, cycles } = adcSetup(FCS_EN | threshold(1));
+    receiveDMA(8);
+    convert(3);
+    expect(left(1)).toBe(8);
+    w(ADC_FCS + ATOMIC_SET, FCS_DREQ_EN);
+    cycles(100);
+    expect(left(1)).toBe(5);
+    w(ADC_FCS + ATOMIC_CLR, FCS_DREQ_EN);
+    convert(2);
+    expect([left(1), level()]).toEqual([5, 2]);
+  });
+
+  it('stores a FIFO of samples and follows the threshold with its interrupt', () => {
+    const { r, convert, level } = adcSetup(FCS_EN | threshold(3));
+    for (let i = 1; i <= info.adcFifoSize; i++) {
+      convert(1);
+      expect([level(), r(ADC_INTR)]).toEqual([i, i >= 3 ? 1 : 0]);
+    }
+    convert(1);
+    expect(level()).toBe(info.adcFifoSize);
+  });
+
+  it('converts once per START_ONCE and keeps the error flags on atomic writes', () => {
+    const { w, r, convert, level, cycles } = adcSetup(FCS_EN | threshold(1));
+    r(ADC_FIFO);
+    convert(1);
+    w(ADC_CS + ATOMIC_SET, ADC_EN);
+    cycles(1000);
+    expect(level()).toBe(1);
+    w(ADC_FCS + ATOMIC_SET, FCS_DREQ_EN);
+    expect(r(ADC_FCS) & FCS_UNDER).toBe(FCS_UNDER);
+    w(ADC_FCS + ATOMIC_SET, FCS_UNDER);
+    expect(r(ADC_FCS) & FCS_UNDER).toBe(0);
+  });
+
+  it('is cleared by a reset, with the conversion in progress', () => {
+    const { chip, w, r, convert, level, cycles } = adcSetup(FCS_EN | threshold(1));
+    convert(2);
+    w(ADC_CS + ATOMIC_SET, START_ONCE);
+    chip.writeUint32(info.resets + ATOMIC_SET, RESET_ADC);
+    chip.writeUint32(info.resets + ATOMIC_CLR, RESET_ADC);
+    cycles(1000);
+    expect([level(), r(ADC_FCS) & FCS_EN, r(ADC_CS) & ADC_EN]).toEqual([0, 0, 0]);
+  });
+
+  it('keeps the open request in a save state', () => {
+    const { chip, receiveDMA, convert } = adcSetup(FCS_EN | FCS_DREQ_EN | threshold(1));
+    convert(2);
+    receiveDMA(0);
+    const state = new Uint8Array(chip.serializeSize());
+    expect(chip.serialize(state, state.length)).toBe(true);
+    const other = adcSetup(0);
+    expect(other.chip.unserialize(state, state.length)).toBe(true);
+    other.convert(1);
+    expect(requests(other.chip)).toBe(1);
+    other.r(ADC_FIFO);
+    expect(requests(other.chip)).toBe(2);
+  });
+});
 
 describe('RP2350 SHA-256 DMA', () => {
   const message = Uint8Array.from({ length: 192 }, (_, i) => (i * 7 + 3) & 0xff);

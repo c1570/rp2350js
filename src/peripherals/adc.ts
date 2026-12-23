@@ -1,6 +1,7 @@
 import { AlarmCallback, IAlarm } from '../clock/clock';
 import { IRPChip } from '../rpchip';
 import { FIFO } from '../utils/fifo';
+import { DMAHandshake } from './dma_handshake';
 import { BasePeripheral, Peripheral } from './peripheral';
 import { SaveStateStream } from '../utils/save-state';
 
@@ -30,7 +31,6 @@ const CS_WRITE_MASK =
   (CS_RROBIN_MASK << CS_RROBIN_SHIFT) |
   (CS_AINSEL_MASK << CS_AINSEL_SHIFT) |
   CS_START_MANY |
-  CS_START_ONE |
   CS_TS_EN |
   CS_EN;
 
@@ -114,7 +114,8 @@ export class RPADC<ChipType extends IRPChip = IRPChip>
     this.sampleAlarm.schedule(this.sampleTime * 1000);
   };
 
-  readonly fifo = new FIFO(4);
+  readonly fifo: FIFO;
+  private readonly dma: DMAHandshake;
 
   // Registers
   cs = 0;
@@ -173,11 +174,32 @@ export class RPADC<ChipType extends IRPChip = IRPChip>
     rpchip: ChipType,
     name: string,
     readonly adc_interrupt: number,
-    readonly adc_dreq: number
+    readonly adc_dreq: number,
+    fifoSize: number
   ) {
     super(rpchip, name);
+    this.fifo = new FIFO(fifoSize);
+    this.dma = new DMAHandshake(rpchip, adc_dreq);
     this.sampleAlarm = this.rpchip.clock.createAlarm(new ADCSampleAlarm(this));
     this.multiShotAlarm = this.rpchip.clock.createAlarm(new ADCMultiShotAlarm(this));
+  }
+
+  /** Resets the block. The channel values stay: they belong to the outside world. */
+  reset() {
+    this.sampleAlarm.cancel();
+    this.multiShotAlarm.cancel();
+    this.fifo.reset();
+    this.dma.reset();
+    this.cs = 0;
+    this.fcs = 0;
+    this.clockDiv = 0;
+    this.intEnable = 0;
+    this.intForce = 0;
+    this.result = 0;
+    this.busy = false;
+    this.err = false;
+    this.currentChannel = 0;
+    this.checkInterrupts();
   }
 
   checkInterrupts() {
@@ -189,15 +211,16 @@ export class RPADC<ChipType extends IRPChip = IRPChip>
     this.onADCRead(this.activeChannel);
   }
 
-  private updateDMA() {
-    if (this.fcs & FCS_DREQ_EN) {
-      const thres = (this.fcs >> FCS_THRESH_SHIFT) & FCS_THRES_MASK;
-      if (this.fifo.itemCount >= thres) {
-        this.rpchip.dma_setDREQ(this.adc_dreq);
-      } else {
-        this.rpchip.dma_clearDREQ(this.adc_dreq);
-      }
-    }
+  /** Samples to request from the DMA: any sample counts, and with THRESH = 0 also none. */
+  private get dmaRequest(): number {
+    if (!(this.fcs & FCS_DREQ_EN)) return 0;
+    const thres = (this.fcs >> FCS_THRESH_SHIFT) & FCS_THRES_MASK;
+    return !this.fifo.empty || thres === 0 ? 1 : 0;
+  }
+
+  /** A DMA channel that uses the ADC was triggered; returns the samples to transfer. */
+  restartRequests(): number {
+    return this.dma.restart(this.dmaRequest);
   }
 
   completeADCRead(value: number, error: boolean) {
@@ -222,7 +245,7 @@ export class RPADC<ChipType extends IRPChip = IRPChip>
           value |= FIFO_ERR;
         }
         this.fifo.push(value);
-        this.updateDMA();
+        this.dma.offer(this.dmaRequest);
         this.checkInterrupts();
       }
     }
@@ -265,12 +288,15 @@ export class RPADC<ChipType extends IRPChip = IRPChip>
           (this.fifo.empty ? FCS_EMPTY : 0)
         );
       case FIFO_REG:
+        this.dma.access();
         if (this.fifo.empty) {
           this.fcs |= FCS_UNDER;
+          this.dma.offer(this.dmaRequest);
           return 0;
         } else {
           const value = this.fifo.pull();
-          this.updateDMA();
+          this.dma.offer(this.dmaRequest);
+          this.checkInterrupts();
           return value;
         }
       case DIV:
@@ -297,8 +323,9 @@ export class RPADC<ChipType extends IRPChip = IRPChip>
         }
         break;
       case FCS:
-        this.fcs &= ~(value & (FCS_OVER | FCS_UNDER)); // Write-clear bits
+        this.fcs &= ~(this.rawWriteValue & (FCS_OVER | FCS_UNDER)); // Write-clear bits
         this.fcs = (this.fcs & ~FCS_WRITE_MASK) | (value & FCS_WRITE_MASK);
+        this.dma.offer(this.dmaRequest);
         this.checkInterrupts();
         break;
       case DIV:
@@ -329,5 +356,6 @@ export class RPADC<ChipType extends IRPChip = IRPChip>
     this.err = s.bool(this.err);
     this.currentChannel = s.i32(this.currentChannel);
     this.fifo.transferState(s);
+    this.dma.transferState(s);
   }
 }
