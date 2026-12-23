@@ -1,5 +1,5 @@
 /**
- * Instruction cycle counts measured on an RP2350A (test probes m33t2/m33t3):
+ * Instruction cycle counts measured on an RP2350A:
  * divide length, dual-issued NOP/IT/branches, FPU latency and the busy VDIV.
  */
 

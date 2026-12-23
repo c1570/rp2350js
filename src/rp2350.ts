@@ -135,8 +135,8 @@ export interface RP2350Options {
   /**
    * Models XIP access latency: a tag model of the 16 KiB XIP cache decides hits, and
    * each miss or uncached access stalls the accessing core for the QMI transfer time
-   * derived from the M0/M1 timing registers. Direct-mode QMI transfers stall the core
-   * for their serial clock time too. Off by default.
+   * derived from the M0/M1 timing registers. Off by default. Direct-mode QMI transfers and
+   * the XIP stream reader always take their time, with or without this option.
    */
   xipTiming?: boolean;
   /**
