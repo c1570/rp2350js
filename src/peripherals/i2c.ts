@@ -141,8 +141,11 @@ const R_RX_FULL = 1 << 2;
 const R_RX_OVER = 1 << 1;
 const R_RX_UNDER = 1 << 0;
 
+const INTR_MASK_BITS = 0x1fff;
+const INTR_MASK_RESET = 0x8ff;
+
 // FIFO entry bits
-const FIRST_DATA_BYTE = 1 << 10;
+const FIRST_DATA_BYTE = 1 << 11;
 const RESTART = 1 << 10;
 const STOP = 1 << 9;
 const CMD = 1 << 8; // 0 for write, 1 for read
@@ -183,7 +186,7 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
   slaveAddress = 0x55;
   abortSource = 0;
   intRaw = 0;
-  intEnable = 0;
+  intEnable = INTR_MASK_RESET;
   dmaControl = 0;
   dmaTxLevel = 0;
   dmaRxLevel = 0;
@@ -238,12 +241,39 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
     this.slaveAddress = 0x55;
     this.abortSource = 0;
     this.intRaw = 0;
-    this.intEnable = 0;
+    this.intEnable = INTR_MASK_RESET;
     this.dmaControl = 0;
     this.dmaTxLevel = 0;
     this.dmaRxLevel = 0;
     this.checkInterrupts();
     this.updateDMA();
+  }
+
+  /** Follows a change of a FIFO, a threshold or the state machine. */
+  protected update() {
+    this.updateDMA();
+    const enabled = this.enable & ENABLE;
+    const idle = this.state === I2CState.Idle;
+    let raw = this.intRaw & ~(R_TX_EMPTY | R_RX_FULL);
+    if (!enabled && idle) {
+      raw = 0;
+    } else {
+      // With TX_EMPTY_CTRL, the last command has to be complete, too
+      const commandRunning = this.busy && this.state !== I2CState.Stop;
+      if (
+        this.txFIFO.itemCount <= this.txThreshold &&
+        !(this.control & TX_EMPTY_CTRL && commandRunning)
+      ) {
+        raw |= R_TX_EMPTY;
+      }
+      if (this.rxFIFO.itemCount > this.rxThreshold) {
+        raw |= R_RX_FULL;
+      }
+    }
+    if (raw !== this.intRaw) {
+      this.intRaw = raw;
+      this.checkInterrupts();
+    }
   }
 
   /**
@@ -278,18 +308,27 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
   }
 
   protected setInterrupts(mask: number) {
-    if (!(this.intRaw & mask)) {
+    if ((this.intRaw & mask) !== mask) {
       this.intRaw |= mask;
       this.checkInterrupts();
     }
   }
 
   protected abort(reason: number) {
-    this.abortSource &= ~TX_FLUSH_CNT_MASK;
-    this.abortSource |= reason | (this.txFIFO.itemCount << TX_FLUSH_CNT_SHIFT);
+    // The command being started counts as taken from the FIFO
+    const starting = this.state === I2CState.Start || this.state === I2CState.Connect;
+    let flushed = this.txFIFO.itemCount;
+    if (starting && flushed > 0) flushed--;
+    this.abortSource &= ~(TX_FLUSH_CNT_MASK << TX_FLUSH_CNT_SHIFT);
+    this.abortSource |= reason | (flushed << TX_FLUSH_CNT_SHIFT);
     this.txFIFO.reset();
-    this.updateDMA();
     this.setInterrupts(R_TX_ABRT);
+    this.update();
+  }
+
+  /** Clears the reasons of an abort, except for bit 9; the flush count stays until the next one. */
+  private clearAbortSource() {
+    this.abortSource &= ABRT_SBYTE_NORSTRT | (TX_FLUSH_CNT_MASK << TX_FLUSH_CNT_SHIFT);
   }
 
   protected nextCommand() {
@@ -304,21 +343,19 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
       this.pendingRestart = restart;
       this.stop = false;
       this.state = I2CState.Start;
+      this.update();
       this.onStart(restart);
       return;
     }
     this.pendingRestart = false;
     const cmd = this.txFIFO.pull();
-    this.updateDMA();
+    this.update();
     const readMode = !!(cmd & CMD);
     this.stop = !!(cmd & STOP);
     if (readMode) {
       this.onReadByte(!this.stop);
     } else {
       this.onWriteByte(cmd & 0xff);
-    }
-    if (this.txFIFO.itemCount <= this.txThreshold) {
-      this.setInterrupts(R_TX_EMPTY);
     }
   }
 
@@ -328,10 +365,7 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
       return;
     }
     this.rxFIFO.push(value);
-    this.updateDMA();
-    if (this.rxFIFO.itemCount > this.rxThreshold) {
-      this.setInterrupts(R_RX_FULL);
-    }
+    this.update();
   }
 
   completeStart() {
@@ -341,7 +375,7 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
     }
     const mode = this.txFIFO.peek() & CMD ? I2CMode.Read : I2CMode.Write;
     this.state = I2CState.Connect;
-    this.setInterrupts(R_START_DET);
+    this.setInterrupts(R_START_DET | R_ACTIVITY);
     const addressMask = this.masterBits === 10 ? 0x3ff : 0xff;
     this.onConnect(this.targetAddress & addressMask, mode);
   }
@@ -358,6 +392,7 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
         }
       }
       this.state = I2CState.Stop;
+      this.update();
       this.onStop();
       return;
     }
@@ -365,6 +400,7 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
     this.state = I2CState.Connected;
     this.busy = false;
     this.firstByte = true;
+    this.update();
     this.nextCommand();
   }
 
@@ -374,11 +410,13 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
         this.abort(ABRT_TXDATA_NOACK);
       }
       this.state = I2CState.Stop;
+      this.update();
       this.onStop();
       return;
     }
 
     this.busy = false;
+    this.update();
     this.nextCommand();
   }
 
@@ -386,11 +424,13 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
     this.pushRX(value | (this.firstByte ? FIRST_DATA_BYTE : 0));
     if (this.stop) {
       this.state = I2CState.Stop;
+      this.update();
       this.onStop();
       return;
     }
     this.firstByte = false;
     this.busy = false;
+    this.update();
     this.nextCommand();
   }
 
@@ -399,6 +439,7 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
     this.setInterrupts(R_STOP_DET);
     this.busy = false;
     this.pendingRestart = false;
+    this.update();
     if (this.enable & ABORT) {
       this.enable &= ~ABORT;
     } else {
@@ -417,9 +458,8 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
       this.setInterrupts(R_RX_UNDER);
       return 0;
     }
-    this.clearInterrupts(R_RX_FULL);
     const value = this.rxFIFO.pull();
-    this.updateDMA();
+    this.update();
     return value;
   }
 
@@ -452,7 +492,7 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
       case IC_TX_TL:
         return this.txThreshold;
       case IC_CLR_INTR:
-        this.abortSource &= ABRT_SBYTE_NORSTRT; // Clear IC_TX_ABRT_SOURCE, expect for bit 9
+        this.clearAbortSource();
         return this.clearInterrupts(
           R_RX_UNDER |
             R_RX_OVER |
@@ -474,7 +514,7 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
       case IC_CLR_RD_REQ:
         return this.clearInterrupts(R_RD_REQ);
       case IC_CLR_TX_ABRT:
-        this.abortSource &= ABRT_SBYTE_NORSTRT; // Clear IC_TX_ABRT_SOURCE, expect for bit 9
+        this.clearAbortSource();
         return this.clearInterrupts(R_TX_ABRT);
       case IC_CLR_RX_DONE:
         return this.clearInterrupts(R_RX_DONE);
@@ -500,11 +540,10 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
         return this.txFIFO.itemCount;
       case IC_RXFLR:
         return this.rxFIFO.itemCount;
-      case IC_TX_ABRT_SOURCE: {
-        const value = this.abortSource;
-        this.abortSource &= ABRT_SBYTE_NORSTRT; // Clear IC_TX_ABRT_SOURCE, expect for bit 9
-        return value;
-      }
+      case IC_CLR_RESTART_DET:
+        return this.clearInterrupts(R_RESTART_DET);
+      case IC_TX_ABRT_SOURCE:
+        return this.abortSource >>> 0;
       case IC_DMA_CR:
         return this.dmaControl;
       case IC_DMA_TDLR:
@@ -531,6 +570,7 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
           value = (value & ~(SPEED_MASK << SPEED_SHIFT)) | (I2CSpeed.HighSpeedMode << SPEED_SHIFT);
         }
         this.control = value;
+        this.update();
         return;
 
       case IC_TAR:
@@ -542,14 +582,20 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
         return;
 
       case IC_DATA_CMD:
-        if (this.txFIFO.full) {
+        if (this.intRaw & R_TX_ABRT) {
+          // The FIFO takes nothing until the abort is cleared
+        } else if (this.txFIFO.full) {
           this.setInterrupts(R_TX_OVER);
         } else {
           this.txFIFO.push(value);
-          this.updateDMA();
-          this.clearInterrupts(R_TX_EMPTY);
+          this.update();
           this.nextCommand();
         }
+        return;
+
+      case IC_INTR_MASK:
+        this.intEnable = value & INTR_MASK_BITS;
+        this.checkInterrupts();
         return;
 
       case IC_SS_SCL_HCNT:
@@ -570,16 +616,18 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
 
       case IC_RX_TL:
         this.rxThreshold = value & 0xff;
-        if (this.rxThreshold > this.rxFIFO.size) {
-          this.rxThreshold = this.rxFIFO.size;
+        if (this.rxThreshold >= this.rxFIFO.size) {
+          this.rxThreshold = this.rxFIFO.size - 1;
         }
+        this.update();
         return;
 
       case IC_TX_TL:
         this.txThreshold = value & 0xff;
-        if (this.txThreshold > this.txFIFO.size) {
-          this.txThreshold = this.txFIFO.size;
+        if (this.txThreshold >= this.txFIFO.size) {
+          this.txThreshold = this.txFIFO.size - 1;
         }
+        this.update();
         return;
 
       case IC_ENABLE:
@@ -598,7 +646,7 @@ export class RPI2C<ChipType extends IRPChip = IRPChip>
           this.rxFIFO.reset();
         }
         this.enable = value;
-        this.updateDMA();
+        this.update();
         this.nextCommand(); // TX_CMD_BLOCK may have changed
         return;
 
