@@ -15,7 +15,8 @@ The C version achieves 2-4x the speed of the Node/TS version.
                                  boundary-value add/sub/mul/div opcodes on all
                                  three cores (uint-vs-int trap regression tests),
                                  a full USB CDC enumeration + serial data drive
-                                 on both chip flavors, timer alarms with
+                                 on both chip flavors, the TinyUSB host demo with
+                                 the emulated USB stick, timer alarms with
                                  deltas past INT32_MAX ns, and save states
                                  (stream primitives, in-flight USB/DMA/ADC work,
                                  replay after unserialize on both RP2350 cores)
@@ -28,6 +29,13 @@ The C version achieves 2-4x the speed of the Node/TS version.
 
 `demo/emulator-run.c` is a C port of `demo/emulator-run.ts` showing how to drive the
 generated emulator: UART output, GPIO listeners, stepping.
+
+For USB host mode, attach the emulated stick (`check_usb_host_msc()` in `helper-checks.c` is a
+complete example):
+
+    USBMSCDevice* stick = USBMSCDevice_new(disk, blockCount);
+    IUSBDevice device = {.obj = stick, .vtable = stick->__vtable_IUSBDevice};
+    RPUSBController_attachDevice(mcu->usbCtrl, device);
 
 ## Verifying a change
 

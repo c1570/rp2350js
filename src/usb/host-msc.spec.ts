@@ -30,7 +30,7 @@ describe('TinyUSB host MSC firmware', () => {
     chip.logger.warn = () => {};
     const disk = Uint8Array.from({ length: BLOCKS * MSC_BLOCK_SIZE }, (_, i) => (i * 3) & 0xff);
     const original = disk.slice();
-    const device = new USBMSCDevice(disk);
+    const device = new USBMSCDevice(disk, BLOCKS);
     chip.usbCtrl.attachDevice(device);
 
     let output = '';
@@ -77,7 +77,7 @@ describe('TinyUSB host MSC firmware', () => {
   it('mounts the stick again after a chip reset', () => {
     const chip = new RP2350({ loadFirmware: FIRMWARE, coreArch: 'arm' });
     chip.logger.warn = () => {};
-    chip.usbCtrl.attachDevice(new USBMSCDevice(new Uint8Array(BLOCKS * MSC_BLOCK_SIZE)));
+    chip.usbCtrl.attachDevice(new USBMSCDevice(new Uint8Array(BLOCKS * MSC_BLOCK_SIZE), BLOCKS));
     let output = '';
     chip.uart[0].onByte = (value: number) => {
       output += String.fromCharCode(value);
@@ -99,7 +99,7 @@ describe('TinyUSB host MSC firmware', () => {
   it('notices the stick being unplugged', () => {
     const chip = new RP2350({ loadFirmware: FIRMWARE, coreArch: 'arm' });
     chip.logger.warn = () => {};
-    chip.usbCtrl.attachDevice(new USBMSCDevice(new Uint8Array(BLOCKS * MSC_BLOCK_SIZE)));
+    chip.usbCtrl.attachDevice(new USBMSCDevice(new Uint8Array(BLOCKS * MSC_BLOCK_SIZE), BLOCKS));
     let output = '';
     chip.uart[0].onByte = (value: number) => {
       output += String.fromCharCode(value);
@@ -124,7 +124,7 @@ describe('TinyUSB host MSC firmware', () => {
   it('reports the log on a CDC port after switching to device mode', () => {
     const chip = new RP2350({ loadFirmware: FIRMWARE, coreArch: 'arm' });
     chip.logger.warn = () => {};
-    chip.usbCtrl.attachDevice(new USBMSCDevice(new Uint8Array(BLOCKS * MSC_BLOCK_SIZE)));
+    chip.usbCtrl.attachDevice(new USBMSCDevice(new Uint8Array(BLOCKS * MSC_BLOCK_SIZE), BLOCKS));
     let output = '';
     chip.uart[0].onByte = (value: number) => {
       output += String.fromCharCode(value);

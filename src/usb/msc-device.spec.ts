@@ -62,7 +62,7 @@ function cbw(tag: number, length: number, deviceToHost: boolean, cdb: number[]) 
 }
 
 function configured() {
-  const dev = new USBMSCDevice(makeDisk(16));
+  const dev = new USBMSCDevice(makeDisk(16), 16);
   dev.readLatencyMicroseconds = 0;
   dev.writeLatencyMicroseconds = 0;
   controlNoData(dev, setDeviceAddressPacket(3));
@@ -117,7 +117,7 @@ function runCommand(dev: USBMSCDevice, length: number, cdb: number[], out?: Uint
 
 describe('USBMSCDevice control', () => {
   it('returns standard device and configuration descriptors', () => {
-    const dev = new USBMSCDevice(makeDisk(4));
+    const dev = new USBMSCDevice(makeDisk(4), 4);
     const desc = controlIn(dev, getDescriptorPacket(DescriptorType.Device, 18));
     expect(desc.length).toBe(18);
     expect(desc[1]).toBe(1);
@@ -135,7 +135,7 @@ describe('USBMSCDevice control', () => {
   });
 
   it('applies SET_ADDRESS only after the status stage', () => {
-    const dev = new USBMSCDevice(makeDisk(4));
+    const dev = new USBMSCDevice(makeDisk(4), 4);
     expect(dev.handleSetup(setDeviceAddressPacket(9))).toBe(USB_ACK);
     expect(dev.getAddress()).toBe(0);
     expect(dev.handleIn(0, new Uint8Array(8), 0)).toBe(0);
@@ -145,7 +145,7 @@ describe('USBMSCDevice control', () => {
   });
 
   it('serves string descriptors and stalls unknown ones', () => {
-    const dev = new USBMSCDevice(makeDisk(4));
+    const dev = new USBMSCDevice(makeDisk(4), 4);
     const lang = controlIn(dev, getStringPacket(0));
     expect(Array.from(lang)).toEqual([4, 3, 9, 4]);
     const product = controlIn(dev, getStringPacket(2));
@@ -186,7 +186,7 @@ describe('USBMSCDevice control', () => {
   });
 
   it('requires configuration before bulk traffic', () => {
-    const dev = new USBMSCDevice(makeDisk(4));
+    const dev = new USBMSCDevice(makeDisk(4), 4);
     expect(dev.handleOut(1, cbw(1, 0, true, [0]), 31)).toBe(USB_STALL);
   });
 });
@@ -299,7 +299,7 @@ describe('USBMSCDevice latency', () => {
   const WRITE = [0x2a, 0, 0, 0, 0, 2, 0, 0, 1, 0];
 
   const slow = () => {
-    const dev = new USBMSCDevice(makeDisk(16));
+    const dev = new USBMSCDevice(makeDisk(16), 16);
     controlNoData(dev, setDeviceAddressPacket(3));
     controlNoData(dev, setDeviceConfigurationPacket(1));
     return dev;

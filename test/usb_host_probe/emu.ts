@@ -16,7 +16,7 @@ const cb = parseInt(sym.split(' ')[0], 16);
 const chip = new RP2350({ loadFirmware: hex, coreArch: 'arm' });
 chip.logger.warn = () => {};
 // The real stick's bulk OUT is endpoint 2, the emulated one's is 1.
-const msc = new USBMSCDevice(new Uint8Array(8192 * 512));
+const msc = new USBMSCDevice(new Uint8Array(8192 * 512), 8192);
 const stick = new Proxy(msc, {
   get(target: any, key) {
     if (key === 'handleOut')

@@ -68,9 +68,6 @@ const FULL_EXCLUDE = [
   'src/utils/emulator-controller.ts',
   'src/utils/pio-gpio-dump.ts',
   'src/simulator.ts',
-  // Host-side emulated peripheral for the USB host port (like a test fixture); the
-  // controller reaches it only through the IUSBDevice interface.
-  'src/usb/msc-device.ts',
 ];
 
 let inputFiles;

@@ -1,8 +1,9 @@
 import { IUSBDevice, USB_ACK, USB_NAK, USB_SPEED_FULL, USB_STALL } from './device';
-import { Float64 } from '../utils/types';
+import { Float64, Int53, Uint32 } from '../utils/types';
 
 // Full-speed USB mass-storage device speaking SCSI over Bulk-Only Transport,
-// backed by a caller-provided disk image.
+// backed by a caller-provided disk image. Written in the subset of TypeScript that cts2c
+// transpiles: replies are built in fixed buffers, and lengths are passed along.
 
 export const MSC_BLOCK_SIZE = 512;
 
@@ -32,6 +33,8 @@ const DESC_CONFIGURATION = 2;
 const DESC_STRING = 3;
 
 const CBW_LENGTH = 31;
+/** Offset of the SCSI command in a CBW. */
+const CBW_CDB = 15;
 const CBW_SIGNATURE = 0x43425355; // 'USBC'
 const CSW_LENGTH = 13;
 const CSW_SIGNATURE = 0x53425355; // 'USBS'
@@ -69,103 +72,125 @@ const enum BotState {
   Csw,
 }
 
-const VENDOR_ID = 0xcafe;
-const PRODUCT_ID = 0x4001;
+// Tables hold plain numbers only: cts2c leaves out those with named constants.
 
-const STRINGS = ['rp2350js', 'Emulated MSC Disk', '000000000001'];
+const DEVICE_DESCRIPTOR = new Uint8Array([
+  18,
+  1, // DEVICE
+  0x00, // USB 2.0
+  0x02,
+  0x00, // class per interface
+  0x00,
+  0x00,
+  64, // EP0_MAX_PACKET
+  0xfe, // vendor ID 0xcafe
+  0xca,
+  0x01, // product ID 0x4001
+  0x40,
+  0x00, // release 1.0
+  0x01,
+  1, // strings: manufacturer, product, serial number
+  2,
+  3,
+  1, // configurations
+]);
 
-function buildDeviceDescriptor(): Uint8Array {
-  return new Uint8Array([
-    18,
-    DESC_DEVICE,
-    0x00,
-    0x02,
-    0x00,
-    0x00,
-    0x00,
-    EP0_MAX_PACKET,
-    VENDOR_ID & 0xff,
-    VENDOR_ID >> 8,
-    PRODUCT_ID & 0xff,
-    PRODUCT_ID >> 8,
-    0x00,
-    0x01,
-    1,
-    2,
-    3,
-    1,
-  ]);
-}
+const CONFIG_DESCRIPTOR = new Uint8Array([
+  // configuration: total length 32, 1 interface, config 1, bus powered 100 mA
+  9, 2, 32, 0, 1, 1, 0, 0x80, 50,
+  // interface 0: 2 endpoints, mass storage / SCSI transparent / bulk-only
+  9, 4, 0, 0, 2, 0x08, 0x06, 0x50, 0,
+  // bulk IN endpoint 1, 64-byte packets
+  7, 5, 0x81, 0x02, 64, 0, 0,
+  // bulk OUT endpoint 1, 64-byte packets
+  7, 5, 0x01, 0x02, 64, 0, 0,
+]);
 
-function buildConfigDescriptor(): Uint8Array {
-  return new Uint8Array([
-    // configuration: total length 32, 1 interface, config 1, bus powered 100 mA
-    9,
-    DESC_CONFIGURATION,
-    32,
-    0,
-    1,
-    1,
-    0,
-    0x80,
-    50,
-    // interface 0: 2 endpoints, mass storage / SCSI transparent / bulk-only
-    9,
-    4,
-    0,
-    0,
-    2,
-    0x08,
-    0x06,
-    0x50,
-    0,
-    // bulk IN
-    7,
-    5,
-    0x80 | BULK_IN_ENDPOINT,
-    0x02,
-    BULK_MAX_PACKET,
-    0,
-    0,
-    // bulk OUT
-    7,
-    5,
-    BULK_OUT_ENDPOINT,
-    0x02,
-    BULK_MAX_PACKET,
-    0,
-    0,
-  ]);
-}
+const LANGUAGE_DESCRIPTOR = new Uint8Array([4, 3, 0x09, 0x04]);
+/** "rp2350js" */
+const MANUFACTURER = new Uint8Array([0x72, 0x70, 0x32, 0x33, 0x35, 0x30, 0x6a, 0x73]);
+/** "Emulated MSC Disk" */
+const PRODUCT = new Uint8Array([
+  0x45, 0x6d, 0x75, 0x6c, 0x61, 0x74, 0x65, 0x64, 0x20, 0x4d, 0x53, 0x43, 0x20, 0x44, 0x69, 0x73,
+  0x6b,
+]);
+/** "000000000001" */
+const SERIAL_NUMBER = new Uint8Array([
+  0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x31,
+]);
 
-function buildStringDescriptor(index: number): Uint8Array | null {
-  if (index === 0) {
-    return new Uint8Array([4, DESC_STRING, 0x09, 0x04]);
-  }
-  if (index > STRINGS.length) {
-    return null;
-  }
-  const text = STRINGS[index - 1];
-  const out = new Uint8Array(2 + 2 * text.length);
-  out[0] = out.length;
-  out[1] = DESC_STRING;
-  for (let i = 0; i < text.length; i++) {
-    out[2 + 2 * i] = text.charCodeAt(i);
-  }
-  return out;
-}
+/** Standard INQUIRY data of a removable direct-access block device. */
+const INQUIRY = new Uint8Array([
+  0x00,
+  0x80, // removable
+  0x04, // SPC-2
+  0x02, // response data format
+  31, // additional length
+  0,
+  0,
+  0,
+  // vendor "RP2350JS"
+  0x52,
+  0x50,
+  0x32,
+  0x33,
+  0x35,
+  0x30,
+  0x4a,
+  0x53,
+  // product "Emulated MSC    "
+  0x45,
+  0x6d,
+  0x75,
+  0x6c,
+  0x61,
+  0x74,
+  0x65,
+  0x64,
+  0x20,
+  0x4d,
+  0x53,
+  0x43,
+  0x20,
+  0x20,
+  0x20,
+  0x20,
+  // revision "1.00"
+  0x31,
+  0x2e,
+  0x30,
+  0x30,
+]);
 
-function readBE32(buf: Uint8Array, offset: number): number {
+/** Holds every descriptor. */
+const CONTROL_BUFFER_SIZE = 64;
+/** Holds the reply to every SCSI command but READ(10), the longest one being INQUIRY. */
+const REPLY_BUFFER_SIZE = 36;
+
+function readBE32(buf: Uint8Array, offset: number): Uint32 {
   return (
     ((buf[offset] << 24) | (buf[offset + 1] << 16) | (buf[offset + 2] << 8) | buf[offset + 3]) >>> 0
   );
 }
 
-function writeBE32(buf: Uint8Array, offset: number, value: number) {
+function writeBE32(buf: Uint8Array, offset: number, value: Uint32) {
   buf[offset] = (value >>> 24) & 0xff;
   buf[offset + 1] = (value >>> 16) & 0xff;
   buf[offset + 2] = (value >>> 8) & 0xff;
   buf[offset + 3] = value & 0xff;
+}
+
+function readLE32(buf: Uint8Array, offset: number): Uint32 {
+  return (
+    (buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16) | (buf[offset + 3] << 24)) >>> 0
+  );
+}
+
+function writeLE32(buf: Uint8Array, offset: number, value: Uint32) {
+  buf[offset] = value & 0xff;
+  buf[offset + 1] = (value >>> 8) & 0xff;
+  buf[offset + 2] = (value >>> 16) & 0xff;
+  buf[offset + 3] = (value >>> 24) & 0xff;
 }
 
 export class USBMSCDevice implements IUSBDevice {
@@ -176,19 +201,22 @@ export class USBMSCDevice implements IUSBDevice {
   private bulkOutHalted = false;
 
   private controlPhase = ControlPhase.Idle;
-  private controlData: Uint8Array = new Uint8Array(0);
+  private readonly controlData = new Uint8Array(CONTROL_BUFFER_SIZE);
+  private controlLength = 0;
   private controlPos = 0;
   private controlRequested = 0;
 
   private botState = BotState.Cbw;
-  private tag = 0;
-  private expectedLength = 0;
-  private dataSource: Uint8Array = new Uint8Array(0);
+  private tag: Uint32 = 0;
+  private expectedLength: Int53 = 0;
+  private transferred: Int53 = 0;
+  // Data for the host: from the disk image at readOffset, or from the reply if that is -1
+  private readonly reply = new Uint8Array(REPLY_BUFFER_SIZE);
+  private readOffset: Int53 = -1;
+  private dataLength = 0;
   private dataPos = 0;
-  private dataSent = 0;
-  private writeLba = -1; // block address of the next WRITE(10) byte, or -1
-  private writeOffset = 0;
-  private transferred = 0;
+  private writeLba: Int53 = -1; // block address of the WRITE(10) in progress, or -1
+  private writeOffset: Int53 = 0;
   private cswStatus = CSW_GOOD;
   // The data of a READ(10) and the CSW of a WRITE(10) are NAKed until this time.
   private readyNanos: Float64 = 0;
@@ -205,11 +233,8 @@ export class USBMSCDevice implements IUSBDevice {
   /** Called after each block range the firmware wrote to the image. */
   onWrite?: (lba: number, blocks: number) => void;
 
-  constructor(readonly disk: Uint8Array) {}
-
-  get blockCount(): number {
-    return Math.floor(this.disk.length / MSC_BLOCK_SIZE);
-  }
+  /** `disk` holds at least `blockCount` blocks of MSC_BLOCK_SIZE bytes. */
+  constructor(readonly disk: Uint8Array, readonly blockCount: Int53) {}
 
   getSpeed(): number {
     return USB_SPEED_FULL;
@@ -252,12 +277,13 @@ export class USBMSCDevice implements IUSBDevice {
     const recipient = requestType & 0x1f;
 
     this.controlPhase = ControlPhase.Idle;
-    let response: Uint8Array | null = null;
 
     if (type === 0) {
       switch (request) {
         case REQ_GET_DESCRIPTOR:
-          response = this.getDescriptor(value >> 8, value & 0xff);
+          if (!this.loadDescriptor(value >> 8, value & 0xff)) {
+            return this.rejectRequest();
+          }
           break;
         case REQ_SET_ADDRESS:
           this.pendingAddress = value & 0x7f;
@@ -272,13 +298,17 @@ export class USBMSCDevice implements IUSBDevice {
           }
           return this.beginStatusIn();
         case REQ_GET_CONFIGURATION:
-          response = new Uint8Array([this.configuration]);
+          this.controlData[0] = this.configuration;
+          this.controlLength = 1;
           break;
         case REQ_GET_STATUS:
-          response = new Uint8Array([recipient === 2 && this.isHalted(index) ? 1 : 0, 0]);
+          this.controlData[0] = recipient === 2 && this.isHalted(index) ? 1 : 0;
+          this.controlData[1] = 0;
+          this.controlLength = 2;
           break;
         case REQ_GET_INTERFACE:
-          response = new Uint8Array([0]);
+          this.controlData[0] = 0;
+          this.controlLength = 1;
           break;
         case REQ_SET_INTERFACE:
           return value === 0 ? this.beginStatusIn() : this.rejectRequest();
@@ -293,7 +323,8 @@ export class USBMSCDevice implements IUSBDevice {
       }
     } else if (type === 1 && recipient === 1) {
       if (request === BOT_REQ_GET_MAX_LUN && deviceToHost) {
-        response = new Uint8Array([0]);
+        this.controlData[0] = 0;
+        this.controlLength = 1;
       } else if (request === BOT_REQ_RESET && !deviceToHost) {
         this.resetTransport();
         return this.beginStatusIn();
@@ -304,20 +335,12 @@ export class USBMSCDevice implements IUSBDevice {
       return this.rejectRequest();
     }
 
-    if (response === null) {
-      return this.rejectRequest();
-    }
     if (!deviceToHost) {
       return this.rejectRequest();
     }
-    this.controlData = response;
     this.controlPos = 0;
     this.controlRequested = length;
-    if (length === 0 || response.length === 0) {
-      this.controlPhase = ControlPhase.StatusOut;
-    } else {
-      this.controlPhase = ControlPhase.DataIn;
-    }
+    this.controlPhase = length === 0 ? ControlPhase.StatusOut : ControlPhase.DataIn;
     return USB_ACK;
   }
 
@@ -333,16 +356,55 @@ export class USBMSCDevice implements IUSBDevice {
     return USB_ACK;
   }
 
-  private getDescriptor(type: number, index: number): Uint8Array | null {
+  /** Returns false if there is no such descriptor. */
+  private loadDescriptor(type: number, index: number): boolean {
     switch (type) {
       case DESC_DEVICE:
-        return buildDeviceDescriptor();
+        this.loadControlData(DEVICE_DESCRIPTOR, 18);
+        return true;
       case DESC_CONFIGURATION:
-        return buildConfigDescriptor();
+        this.loadControlData(CONFIG_DESCRIPTOR, 32);
+        return true;
       case DESC_STRING:
-        return buildStringDescriptor(index);
+        return this.loadString(index);
     }
-    return null;
+    return false;
+  }
+
+  private loadString(index: number): boolean {
+    switch (index) {
+      case 0:
+        this.loadControlData(LANGUAGE_DESCRIPTOR, 4);
+        return true;
+      case 1:
+        this.loadText(MANUFACTURER, 8);
+        return true;
+      case 2:
+        this.loadText(PRODUCT, 17);
+        return true;
+      case 3:
+        this.loadText(SERIAL_NUMBER, 12);
+        return true;
+    }
+    return false;
+  }
+
+  private loadControlData(source: Uint8Array, length: number) {
+    for (let i = 0; i < length; i++) {
+      this.controlData[i] = source[i];
+    }
+    this.controlLength = length;
+  }
+
+  /** A string descriptor: the ASCII text as UTF-16LE. */
+  private loadText(text: Uint8Array, length: number) {
+    this.controlLength = 2 + 2 * length;
+    this.controlData[0] = this.controlLength;
+    this.controlData[1] = DESC_STRING;
+    for (let i = 0; i < length; i++) {
+      this.controlData[2 + 2 * i] = text[i];
+      this.controlData[3 + 2 * i] = 0;
+    }
   }
 
   private isHalted(endpointAddress: number): boolean {
@@ -363,19 +425,18 @@ export class USBMSCDevice implements IUSBDevice {
   private controlIn(buffer: Uint8Array, maxLength: number): number {
     switch (this.controlPhase) {
       case ControlPhase.DataIn: {
-        const data = this.controlData;
-        const limit = Math.min(data.length, this.controlRequested);
-        let n = Math.min(EP0_MAX_PACKET, maxLength, limit - this.controlPos);
-        if (n < 0) {
-          n = 0;
-        }
+        const limit = Math.min(this.controlLength, this.controlRequested);
+        const n = Math.max(
+          0,
+          Math.min(Math.min(EP0_MAX_PACKET, maxLength), limit - this.controlPos)
+        );
         for (let i = 0; i < n; i++) {
-          buffer[i] = data[this.controlPos + i];
+          buffer[i] = this.controlData[this.controlPos + i];
         }
         this.controlPos += n;
         const finished =
           this.controlPos >= this.controlRequested ||
-          (this.controlPos >= data.length && n < EP0_MAX_PACKET);
+          (this.controlPos >= this.controlLength && n < EP0_MAX_PACKET);
         if (finished) {
           this.controlPhase = ControlPhase.StatusOut;
         }
@@ -445,25 +506,23 @@ export class USBMSCDevice implements IUSBDevice {
   }
 
   private receiveCbw(data: Uint8Array, length: number, nanos: Float64): number {
-    const signature = (data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24)) >>> 0;
-    if (length !== CBW_LENGTH || signature !== CBW_SIGNATURE) {
+    if (length !== CBW_LENGTH || readLE32(data, 0) !== CBW_SIGNATURE) {
       // Invalid CBW: the device halts both endpoints until a BOT reset.
       this.bulkInHalted = true;
       this.bulkOutHalted = true;
       return USB_STALL;
     }
-    this.tag = (data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24)) >>> 0;
-    this.expectedLength = (data[8] | (data[9] << 8) | (data[10] << 16) | (data[11] << 24)) >>> 0;
+    this.tag = readLE32(data, 4);
+    this.expectedLength = readLE32(data, 8);
     const deviceToHost = (data[12] & 0x80) !== 0;
-    const cdb = data.slice(15, 31);
-    this.dataSource = new Uint8Array(0);
+    this.readOffset = -1;
+    this.dataLength = 0;
     this.dataPos = 0;
-    this.dataSent = 0;
     this.transferred = 0;
     this.writeLba = -1;
-    this.cswStatus = this.executeScsi(cdb);
+    this.cswStatus = this.executeScsi(data);
     this.readyNanos = 0;
-    const delayed = cdb[0] === SCSI_READ_10 && this.cswStatus === CSW_GOOD;
+    const delayed = data[CBW_CDB] === SCSI_READ_10 && this.cswStatus === CSW_GOOD;
     if (delayed && this.readLatencyMicroseconds) {
       this.readyNanos = nanos + this.readLatencyMicroseconds * 1000.0;
     }
@@ -480,19 +539,17 @@ export class USBMSCDevice implements IUSBDevice {
 
   private receiveData(data: Uint8Array, length: number, nanos: Float64) {
     if (this.writeLba >= 0) {
-      const base = this.writeLba * MSC_BLOCK_SIZE + this.writeOffset;
-      for (let i = 0; i < length; i++) {
-        if (base + i < this.disk.length) {
-          this.disk[base + i] = data[i];
-        }
+      const base: Int53 = this.writeLba * MSC_BLOCK_SIZE + this.writeOffset;
+      const end: Int53 = this.blockCount * MSC_BLOCK_SIZE;
+      for (let i = 0; i < length && base + i < end; i++) {
+        this.disk[base + i] = data[i];
       }
       this.writeOffset += length;
     }
     this.transferred += length;
     if (this.transferred >= this.expectedLength || length < BULK_MAX_PACKET) {
-      if (this.writeLba >= 0 && this.onWrite) {
-        const blocks = Math.ceil(this.writeOffset / MSC_BLOCK_SIZE);
-        this.onWrite(this.writeLba, blocks);
+      if (this.writeLba >= 0) {
+        this.onWrite?.(this.writeLba, (this.writeOffset + MSC_BLOCK_SIZE - 1) >>> 9);
       }
       if (this.writeLba >= 0 && this.writeLatencyMicroseconds) {
         this.readyNanos = nanos + this.writeLatencyMicroseconds * 1000.0;
@@ -502,18 +559,21 @@ export class USBMSCDevice implements IUSBDevice {
   }
 
   private sendData(buffer: Uint8Array, maxLength: number): number {
-    const available = this.dataSource.length - this.dataPos;
-    const remaining = this.expectedLength - this.dataSent;
-    const n = Math.max(0, Math.min(maxLength, available, remaining));
+    const available = this.dataLength - this.dataPos;
+    const remaining: Int53 = this.expectedLength - this.transferred;
+    let n = Math.min(maxLength, available);
+    if (n > remaining) n = remaining;
     for (let i = 0; i < n; i++) {
-      buffer[i] = this.dataSource[this.dataPos + i];
+      buffer[i] =
+        this.readOffset >= 0
+          ? this.disk[this.readOffset + this.dataPos + i]
+          : this.reply[this.dataPos + i];
     }
     this.dataPos += n;
-    this.dataSent += n;
-    this.transferred = this.dataSent;
-    if (this.dataSent >= this.expectedLength) {
+    this.transferred += n;
+    if (this.transferred >= this.expectedLength) {
       this.botState = BotState.Csw;
-    } else if (this.dataPos >= this.dataSource.length && n < BULK_MAX_PACKET) {
+    } else if (this.dataPos >= this.dataLength && n < BULK_MAX_PACKET) {
       // The command had less data than the host allowed: a short (or zero-length)
       // packet ends the data stage.
       this.botState = BotState.Csw;
@@ -525,11 +585,10 @@ export class USBMSCDevice implements IUSBDevice {
     if (maxLength < CSW_LENGTH) {
       return USB_STALL;
     }
-    const view = new DataView(buffer.buffer, buffer.byteOffset, CSW_LENGTH);
-    view.setUint32(0, CSW_SIGNATURE, true);
-    view.setUint32(4, this.tag, true);
-    const residue = Math.max(0, this.expectedLength - this.transferred);
-    view.setUint32(8, residue, true);
+    writeLE32(buffer, 0, CSW_SIGNATURE);
+    writeLE32(buffer, 4, this.tag);
+    const residue: Int53 = this.expectedLength - this.transferred;
+    writeLE32(buffer, 8, residue > 0 ? residue : 0);
     buffer[12] = this.cswStatus;
     this.botState = BotState.Cbw;
     return CSW_LENGTH;
@@ -544,77 +603,59 @@ export class USBMSCDevice implements IUSBDevice {
     return CSW_FAILED;
   }
 
-  private executeScsi(cdb: Uint8Array): number {
-    const opcode = cdb[0];
+  /** Runs the SCSI command in `cbw`; returns the status for the CSW. */
+  private executeScsi(cbw: Uint8Array): number {
+    const opcode = cbw[CBW_CDB];
+    const allocationLength = cbw[CBW_CDB + 4];
     switch (opcode) {
       case SCSI_TEST_UNIT_READY:
       case SCSI_PREVENT_ALLOW_MEDIUM_REMOVAL:
         return CSW_GOOD;
 
-      case SCSI_REQUEST_SENSE: {
-        const sense = new Uint8Array(18);
-        sense[0] = 0x70;
-        sense[2] = this.senseKey;
-        sense[7] = 10;
-        sense[12] = this.senseAsc;
-        sense[13] = this.senseAscq;
+      case SCSI_REQUEST_SENSE:
+        this.beginReply(18, allocationLength);
+        this.reply[0] = 0x70;
+        this.reply[2] = this.senseKey;
+        this.reply[7] = 10;
+        this.reply[12] = this.senseAsc;
+        this.reply[13] = this.senseAscq;
         this.senseKey = SENSE_NONE;
         this.senseAsc = 0;
         this.senseAscq = 0;
-        this.provide(sense, cdb[4]);
         return CSW_GOOD;
-      }
 
-      case SCSI_INQUIRY: {
-        if (cdb[1] & 1 || cdb[2] !== 0) {
+      case SCSI_INQUIRY:
+        if (cbw[CBW_CDB + 1] & 1 || cbw[CBW_CDB + 2] !== 0) {
           return this.fail(SENSE_ILLEGAL_REQUEST, ASC_INVALID_FIELD_IN_CDB, 0);
         }
-        const inquiry = new Uint8Array(36);
-        inquiry[0] = 0x00; // direct-access block device
-        inquiry[1] = 0x80; // removable
-        inquiry[2] = 0x04; // SPC-2
-        inquiry[3] = 0x02; // response data format
-        inquiry[4] = 31; // additional length
-        const vendor = 'RP2350JS ';
-        const product = 'Emulated MSC    ';
-        const revision = '1.00';
-        for (let i = 0; i < 8; i++) {
-          inquiry[8 + i] = vendor.charCodeAt(i);
+        this.beginReply(36, (cbw[CBW_CDB + 3] << 8) | allocationLength);
+        for (let i = 0; i < 36; i++) {
+          this.reply[i] = INQUIRY[i];
         }
-        for (let i = 0; i < 16; i++) {
-          inquiry[16 + i] = product.charCodeAt(i);
-        }
-        for (let i = 0; i < 4; i++) {
-          inquiry[32 + i] = revision.charCodeAt(i);
-        }
-        this.provide(inquiry, (cdb[3] << 8) | cdb[4]);
         return CSW_GOOD;
-      }
 
-      case SCSI_MODE_SENSE_6: {
+      case SCSI_MODE_SENSE_6:
         // Header only: no mode pages, no block descriptors.
-        this.provide(new Uint8Array([3, 0, 0, 0]), cdb[4]);
+        this.beginReply(4, allocationLength);
+        this.reply[0] = 3;
         return CSW_GOOD;
-      }
 
-      case SCSI_READ_CAPACITY_10: {
-        const capacity = new Uint8Array(8);
-        writeBE32(capacity, 0, this.blockCount - 1);
-        writeBE32(capacity, 4, MSC_BLOCK_SIZE);
-        this.provide(capacity, 8);
+      case SCSI_READ_CAPACITY_10:
+        this.beginReply(8, 8);
+        writeBE32(this.reply, 0, this.blockCount - 1);
+        writeBE32(this.reply, 4, MSC_BLOCK_SIZE);
         return CSW_GOOD;
-      }
 
       case SCSI_READ_10:
       case SCSI_WRITE_10: {
-        const lba = readBE32(cdb, 2);
-        const blocks = (cdb[7] << 8) | cdb[8];
+        const lba: Int53 = readBE32(cbw, CBW_CDB + 2);
+        const blocks = (cbw[CBW_CDB + 7] << 8) | cbw[CBW_CDB + 8];
         if (lba + blocks > this.blockCount) {
           return this.fail(SENSE_ILLEGAL_REQUEST, ASC_LBA_OUT_OF_RANGE, 0);
         }
         if (opcode === SCSI_READ_10) {
-          const start = lba * MSC_BLOCK_SIZE;
-          this.dataSource = this.disk.subarray(start, start + blocks * MSC_BLOCK_SIZE);
+          this.readOffset = lba * MSC_BLOCK_SIZE;
+          this.dataLength = blocks * MSC_BLOCK_SIZE;
         } else {
           this.writeLba = lba;
           this.writeOffset = 0;
@@ -625,7 +666,11 @@ export class USBMSCDevice implements IUSBDevice {
     return this.fail(SENSE_ILLEGAL_REQUEST, ASC_INVALID_COMMAND, 0);
   }
 
-  private provide(data: Uint8Array, allocationLength: number) {
-    this.dataSource = data.length > allocationLength ? data.subarray(0, allocationLength) : data;
+  /** Clears the reply buffer for `length` bytes, of which the host accepts `allocationLength`. */
+  private beginReply(length: number, allocationLength: number) {
+    for (let i = 0; i < length; i++) {
+      this.reply[i] = 0;
+    }
+    this.dataLength = Math.min(length, allocationLength);
   }
 }

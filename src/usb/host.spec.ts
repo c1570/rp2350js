@@ -135,7 +135,7 @@ class Host {
   readonly dev: USBMSCDevice;
 
   constructor(readonly chip: RP2350 | RP2040, disk = new Uint8Array(32 * MSC_BLOCK_SIZE)) {
-    this.dev = new USBMSCDevice(disk);
+    this.dev = new USBMSCDevice(disk, disk.length / 512);
     this.dev.readLatencyMicroseconds = 0;
     this.dev.writeLatencyMicroseconds = 0;
   }

@@ -974,6 +974,57 @@ static void check_usb_host_bounds(void) {
 #undef RPUSBController_HOST_ATTACH
 }
 
+// The TinyUSB host firmware with the emulated stick: mounts it, reads block 0, writes block 1
+// and reads it back.
+#define MSC_BLOCKS 64
+static char msc_log[8192];
+static int32_t msc_log_length;
+static int32_t msc_written_lba;
+static int32_t msc_written_blocks;
+static void on_msc_log(void* ctx, int32_t value) {
+  (void)ctx;
+  if (msc_log_length < (int32_t)sizeof(msc_log) - 1) msc_log[msc_log_length++] = (char)value;
+}
+static void on_msc_write(void* ctx, int32_t lba, int32_t blocks) {
+  (void)ctx;
+  msc_written_lba = lba;
+  msc_written_blocks += blocks;
+}
+
+static void check_usb_host_msc(void) {
+  RP2350Options options = {.coreArch = "arm",
+                           .loadFirmware = "demo/usb_host_msc/usb_host_msc.hex"};
+  RP2350* mcu = RP2350_new(&options);
+  uint8_t* disk = calloc(MSC_BLOCKS, MSC_BLOCK_SIZE);
+  for (int i = 0; i < MSC_BLOCKS * MSC_BLOCK_SIZE; i++) disk[i] = (uint8_t)(i * 3);
+  USBMSCDevice* stick = USBMSCDevice_new(disk, MSC_BLOCKS);
+  stick->onWrite_fn = on_msc_write;
+  IUSBDevice device = {.obj = stick, .vtable = stick->__vtable_IUSBDevice};
+  RPUSBController_attachDevice(mcu->usbCtrl, device);
+  mcu->uart[0]->onByte_fn = on_msc_log;
+
+  // About 104M steps to the end
+  for (int i = 0; i < 200 && !strstr(msc_log, "msc: done") && !strstr(msc_log, "FAIL"); i++) {
+    for (int j = 0; j < 1000000; j++) RP2350_step(mcu);
+  }
+  checkBool("msc inquiry", strstr(msc_log, "msc: inquiry RP2350JS Emulated MSC") != NULL, true);
+  checkBool("msc capacity", strstr(msc_log, "msc: capacity blocks=64 size=512") != NULL, true);
+  checkBool("msc read", strstr(msc_log, "msc: read0 00 03 06 09 0c 0f 12") != NULL, true);
+  checkBool("msc write", strstr(msc_log, "msc: write1 ok") != NULL, true);
+  checkBool("msc read back", strstr(msc_log, "msc: readback ok") != NULL, true);
+  checkBool("msc done", strstr(msc_log, "msc: done") != NULL, true);
+  checkI32("msc onWrite block", msc_written_lba, 1);
+  checkI32("msc onWrite count", msc_written_blocks, 1);
+  int wrong = 0;
+  for (int i = 0; i < MSC_BLOCKS * MSC_BLOCK_SIZE; i++) {
+    const bool written = i / MSC_BLOCK_SIZE == 1;
+    const int expected = written ? (i % MSC_BLOCK_SIZE) * 7 + 0x5a : i * 3;
+    if (disk[i] != (uint8_t)expected) wrong++;
+  }
+  checkI32("msc wrong bytes on the disk", wrong, 0);
+  free(disk);
+}
+
 int main(void) {
   // cts2c stubs abort() the process; buffered stdout would lose everything up to there.
   setvbuf(stdout, NULL, _IONBF, 0);
@@ -1289,6 +1340,7 @@ int main(void) {
   check_save_state_rp2040();
 
   check_usb_host_bounds();
+  check_usb_host_msc();
 
   if (failures > 0) {
     fprintf(stderr, "\n%d check(s) FAILED\n", failures);
