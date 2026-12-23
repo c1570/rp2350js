@@ -167,7 +167,7 @@ export class RPADC<ChipType extends IRPChip = IRPChip>
 
   private set activeChannel(channel: number) {
     this.cs &= ~(CS_AINSEL_MASK << CS_AINSEL_SHIFT);
-    this.cs |= (channel & CS_AINSEL_SHIFT) << CS_AINSEL_SHIFT;
+    this.cs |= (channel & CS_AINSEL_MASK) << CS_AINSEL_SHIFT;
   }
 
   constructor(
@@ -253,10 +253,10 @@ export class RPADC<ChipType extends IRPChip = IRPChip>
     // Round-robin
     const round = (this.cs >> CS_RROBIN_SHIFT) & CS_RROBIN_MASK;
     if (round) {
-      let channel = this.activeChannel + 1;
-      while (!(round & (1 << channel))) {
+      let channel = this.activeChannel;
+      do {
         channel = (channel + 1) % this.numChannels;
-      }
+      } while (!(round & (1 << channel)));
       this.activeChannel = channel;
     }
 
@@ -316,7 +316,7 @@ export class RPADC<ChipType extends IRPChip = IRPChip>
   writeUint32(offset: number, value: number) {
     switch (offset) {
       case CS:
-        this.fcs &= ~(value & CS_ERR_STICKY); // Write-clear bits
+        this.cs &= ~(this.rawWriteValue & CS_ERR_STICKY); // Write-clear bits
         this.cs = (this.cs & ~CS_WRITE_MASK) | (value & CS_WRITE_MASK);
         if (value & CS_EN && !this.busy && (value & CS_START_ONE || value & CS_START_MANY)) {
           this.startADCRead();
