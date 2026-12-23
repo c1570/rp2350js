@@ -71,6 +71,8 @@ const RESETS_ADC = 1 << 0;
 const RESETS_DMA = 1 << 2;
 const RESETS_I2C0 = 1 << 3;
 const RESETS_I2C1 = 1 << 4;
+const RESETS_PIO0 = 1 << 10;
+const RESETS_PIO1 = 1 << 11;
 const RESETS_SPI0 = 1 << 16;
 const RESETS_SPI1 = 1 << 17;
 const RESETS_UART0 = 1 << 22;
@@ -326,12 +328,14 @@ export class RP2040 implements IRPChip {
     this.qspi[1].setInputValue(true);
   }
 
-  /** ADC, DMA, I2C, SPI, UART and USB controller are the blocks whose reset is modelled. */
+  /** ADC, DMA, I2C, PIO, SPI, UART and USB controller are the blocks whose reset is modelled. */
   resetBlocks(blocks: number) {
     if (blocks & RESETS_ADC) this.adc.reset();
     if (blocks & RESETS_DMA) this.dma.reset();
     if (blocks & RESETS_I2C0) this.i2c[0].reset();
     if (blocks & RESETS_I2C1) this.i2c[1].reset();
+    if (blocks & RESETS_PIO0) this.pio[0].reset();
+    if (blocks & RESETS_PIO1) this.pio[1].reset();
     if (blocks & RESETS_SPI0) this.spi[0].reset();
     if (blocks & RESETS_SPI1) this.spi[1].reset();
     if (blocks & RESETS_UART0) this.uart[0].reset();
@@ -414,6 +418,7 @@ export class RP2040 implements IRPChip {
     this.clkSys = clkSys;
     this.ppb.systickTimer.frequency = clkSys;
     this.pwm.clkSysChanged();
+    this.dma.clkSysChanged(oldClkSys);
     for (const listener of this.clockListeners) {
       listener.onClockChange(clkSys, oldClkSys);
     }

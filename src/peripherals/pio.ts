@@ -1153,6 +1153,30 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
     this.setStickyActive(false);
   }
 
+  /** Resets the machine with its registers, which a restart by CTRL leaves alone. */
+  reset() {
+    this.enabled = false;
+    this.restart();
+    this.clkDivRestart();
+    this.x = 0;
+    this.y = 0;
+    this.pc = 0;
+    this.nextPC = 0;
+    this.execOpcode = 0;
+    this.execValid = false;
+    this.outputShiftReg = 0;
+    this.clockDiv = 256;
+    this.execCtrl = 0x1f << 12;
+    this.writeShiftCtrl(0b11 << 18);
+    this.pinCtrl = 0x5 << 26;
+    this.outPinValues = 0;
+    this.outPinDirection = 0;
+    this.waitDelay = -1;
+    this.rxFIFO.reset();
+    this.txFIFO.reset();
+    this.updateFifoStat();
+  }
+
   clkDivRestart() {
     this.curClockPhase = 0;
     this.zeroDivLeft = 0;
@@ -1336,6 +1360,26 @@ export class RPPIO<ChipType extends IRPChip = IRPChip>
     readonly irqFlagCount: number
   ) {
     super(rpchip, name);
+  }
+
+  /** Resets the block; the instruction memory keeps its contents (measured on an RP2350A). */
+  reset() {
+    for (const machine of this.machines) {
+      machine.reset();
+    }
+    this.fdebug = 0;
+    this.inputSyncBypass = 0;
+    this.irq = 0;
+    this.irqNext = 0;
+    this.irq0IntEnable = 0;
+    this.irq0IntForce = 0;
+    this.irq1IntEnable = 0;
+    this.irq1IntForce = 0;
+    this.pinValues = 0;
+    this.pinDirections = 0;
+    this.checkChangedPins();
+    this.gpiobase = 0;
+    this.irqUpdated();
   }
 
   /** The PIO block `delta` positions up (or down) from this one, wrapping around. */

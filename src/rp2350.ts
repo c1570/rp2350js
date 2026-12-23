@@ -104,6 +104,9 @@ const RESETS_ADC = 1 << 0;
 const RESETS_DMA = 1 << 2;
 const RESETS_I2C0 = 1 << 4;
 const RESETS_I2C1 = 1 << 5;
+const RESETS_PIO0 = 1 << 11;
+const RESETS_PIO1 = 1 << 12;
+const RESETS_PIO2 = 1 << 13;
 const RESETS_SHA256 = 1 << 17;
 const RESETS_SPI0 = 1 << 18;
 const RESETS_SPI1 = 1 << 19;
@@ -578,12 +581,15 @@ export class RP2350 implements IRPChip {
     this.timer1.resetSource();
   }
 
-  /** ADC, DMA, I2C, SHA-256, SPI, UART and USB controller are the blocks whose reset is modelled. */
+  /** ADC, DMA, I2C, PIO, SHA-256, SPI, UART and USB controller are the blocks whose reset is modelled. */
   resetBlocks(blocks: number) {
     if (blocks & RESETS_ADC) this.adc.reset();
     if (blocks & RESETS_DMA) this.dma.reset();
     if (blocks & RESETS_I2C0) this.i2c[0].reset();
     if (blocks & RESETS_I2C1) this.i2c[1].reset();
+    if (blocks & RESETS_PIO0) this.pio[0].reset();
+    if (blocks & RESETS_PIO1) this.pio[1].reset();
+    if (blocks & RESETS_PIO2) this.pio[2].reset();
     if (blocks & RESETS_SHA256) this.sha256.reset();
     if (blocks & RESETS_SPI0) this.spi[0].reset();
     if (blocks & RESETS_SPI1) this.spi[1].reset();
@@ -694,6 +700,7 @@ export class RP2350 implements IRPChip {
       this.ppb.setSystickFrequency(clkSys);
     }
     this.pwm.clkSysChanged();
+    this.dma.clkSysChanged(oldClkSys);
     this.timer0.clkSysChanged();
     this.timer1.clkSysChanged();
     for (const listener of this.clockListeners) {
