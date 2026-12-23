@@ -6598,6 +6598,9 @@ function main() {
   try {
     findTsFiles(srcBase);
   } catch (e) {}
+  // Name clashes between files and some inferred types depend on the order of the files, and
+  // readdir's order on the filesystem: sort, so that the same source gives the same C everywhere.
+  allTsFiles.sort();
   // Pass 0: pre-register all type names so forward references resolve
   for (const f of allTsFiles) preRegisterTypes(f);
   // Pass 1: collect full type info
