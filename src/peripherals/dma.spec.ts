@@ -204,6 +204,17 @@ describe('DMA requests, empty transfers and reset', () => {
     expect(chip.readUint32(INTR)).toBe(3);
   });
 
+  it('clears the count on an abort, without an interrupt or the chained channel', () => {
+    const { chip, prepare, trigger, written, busy } = setup();
+    prepare(0, 8, TREQ_PWM_WRAP0, 1);
+    prepare(1, 4, TREQ_PERMANENT);
+    trigger(1);
+    expect(busy(0)).toBe(true);
+    chip.writeUint32(0x50000444, 1); // CHAN_ABORT
+    expect([busy(0), chip.readUint32(CH0_READ_ADDR + 8)]).toEqual([false, 0]);
+    expect([chip.readUint32(INTR), written(1)]).toEqual([0, 0]);
+  });
+
   it('stops and clears the channels on a DMA reset and on a chip reset', () => {
     for (const reset of [
       (chip: RP2040) => chip.writeUint32(RESETS_SET, bit(2)),

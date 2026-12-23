@@ -168,26 +168,19 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
 
   constructor(readonly rpchip: ChipType, readonly pio: RPPIO, readonly index: number) {
     this.irqTargetScratch = { targetPio: pio, irqBit: 0 };
-    this.updateDMARx();
-    this.updateDMATx();
+    this.updateFifoStat();
   }
 
-  private updateDMATx() {
+  /** Each word taken from the TX FIFO requests a new one from the DMA. */
+  private onTxPull() {
     this.updateFifoStat();
-    if (this.txFIFO.full) {
-      this.rpchip.dma_clearDREQ(this.dreqTx);
-    } else {
-      this.rpchip.dma_setDREQ(this.dreqTx);
-    }
+    this.rpchip.dma_requestDREQ(this.dreqTx, 1);
   }
 
-  private updateDMARx() {
+  /** Each word put into the RX FIFO is a request to the DMA. */
+  private onRxPush() {
     this.updateFifoStat();
-    if (this.rxFIFO.empty) {
-      this.rpchip.dma_clearDREQ(this.dreqRx);
-    } else {
-      this.rpchip.dma_setDREQ(this.dreqRx);
-    }
+    this.rpchip.dma_requestDREQ(this.dreqRx, 1);
   }
 
   writeFIFO(value: number) {
@@ -196,7 +189,7 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
       return;
     }
     this.txFIFO.push(value);
-    this.updateDMATx();
+    this.updateFifoStat();
     this.checkWait();
     if (this.txFIFO.full) {
       this.pio.checkInterrupts();
@@ -209,7 +202,7 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
       return 0;
     }
     const result = this.rxFIFO.pull();
-    this.updateDMARx();
+    this.updateFifoStat();
     this.checkWait();
     if (this.rxFIFO.empty) {
       this.pio.checkInterrupts();
@@ -610,10 +603,11 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
 
         if (this.shiftCtrl & SHIFTCTRL_AUTOPUSH && this.inputShiftCount >= this.pushThreshold) {
           if (this.rxRandomAccess) {
-            // No RX FIFO to push to: the word is dropped
+            // No RX FIFO to push to: the word is dropped, but the DMA gets its request
+            this.onRxPush();
           } else if (!this.rxFIFO.full) {
             this.rxFIFO.push(this.inputShiftReg);
-            this.updateDMARx();
+            this.onRxPush();
             this.pio.checkInterrupts();
           } else {
             this.pio.fdebug |= FDEBUG_RXSTALL << this.index;
@@ -632,7 +626,7 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
           this.outputShiftCount = 0;
           if (!this.txFIFO.empty) {
             this.outputShiftReg = this.txFIFO.pull();
-            this.updateDMATx();
+            this.onTxPull();
             this.pio.checkInterrupts();
           } else {
             this.pio.fdebug |= FDEBUG_TXSTALL << this.index;
@@ -664,7 +658,7 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
           }
           if (!this.txFIFO.empty) {
             this.outputShiftReg = this.txFIFO.pull();
-            this.updateDMATx();
+            this.onTxPull();
             this.pio.checkInterrupts();
           } else {
             this.pio.fdebug |= FDEBUG_TXSTALL << this.index;
@@ -681,10 +675,11 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
             break;
           }
           if (this.rxRandomAccess) {
-            // No RX FIFO to push to: the word is dropped
+            // No RX FIFO to push to: the word is dropped, but the DMA gets its request
+            this.onRxPush();
           } else if (!this.rxFIFO.full) {
             this.rxFIFO.push(this.inputShiftReg);
-            this.updateDMARx();
+            this.onRxPush();
             this.pio.checkInterrupts();
           } else {
             this.pio.fdebug |= FDEBUG_RXSTALL << this.index;
@@ -799,7 +794,7 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
     ) {
       this.outputShiftCount = 0;
       this.outputShiftReg = this.txFIFO.pull();
-      this.updateDMATx();
+      this.onTxPull();
       this.pio.checkInterrupts();
     }
   }
@@ -1108,8 +1103,8 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
     this.rxRandomAccess =
       !this.pio.isRp2040 && !!(value & (SHIFTCTRL_FJOIN_RX_PUT | SHIFTCTRL_FJOIN_RX_GET));
     this.shiftCtrl = value;
-    this.updateDMATx();
-    this.updateDMARx();
+    // Requests already sent to the DMA stay as they are when the FIFOs change
+    this.updateFifoStat();
   }
 
   // MOV RXFIFO[index], ISR and MOV OSR, RXFIFO[index] (RP2350). The index is Y (modulo 4) or an immediate.
@@ -1120,13 +1115,14 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
     if (arg & 0x80) {
       this.outputShiftReg = storage[index];
       this.outputShiftCount = 0;
-    } else if (this.shiftCtrl & SHIFTCTRL_FJOIN_RX_PUT) {
-      storage[index] = this.inputShiftReg;
-    } else if (!(this.shiftCtrl & SHIFTCTRL_FJOIN_RX_GET)) {
+    } else if (this.rxRandomAccess) {
+      if (this.shiftCtrl & SHIFTCTRL_FJOIN_RX_PUT) storage[index] = this.inputShiftReg;
+      this.onRxPush();
+    } else {
       // Without PUT it behaves as a push that leaves the ISR alone
       if (!this.rxFIFO.full) {
         this.rxFIFO.push(this.inputShiftReg);
-        this.updateDMARx();
+        this.onRxPush();
         this.pio.checkInterrupts();
       } else {
         this.pio.fdebug |= FDEBUG_RXSTALL << this.index;
@@ -1202,7 +1198,7 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
         if (!this.rxFIFO.full) {
           this.rxFIFO.push(this.waitIndex);
           this.waiting = false;
-          this.updateDMARx();
+          this.onRxPush();
           this.pio.checkInterrupts();
         } else {
           this.pio.fdebug |= FDEBUG_RXSTALL << this.index; // set again every cycle of the stall
@@ -1214,7 +1210,7 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
         if (!this.txFIFO.empty) {
           this.outputShiftReg = this.txFIFO.pull();
           this.waiting = false;
-          this.updateDMATx();
+          this.onTxPull();
           this.pio.checkInterrupts();
         } else {
           this.pio.fdebug |= FDEBUG_TXSTALL << this.index; // set again every cycle of the stall
@@ -1227,7 +1223,7 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
           this.outputShiftReg = this.txFIFO.pull();
           this.outInstruction(this.waitIndex);
           this.waiting = false;
-          this.updateDMATx();
+          this.onTxPull();
           this.pio.checkInterrupts();
         } else {
           this.pio.fdebug |= FDEBUG_TXSTALL << this.index;
@@ -1350,6 +1346,13 @@ export class RPPIO<ChipType extends IRPChip = IRPChip>
 
   get intMask() {
     return (((1 << this.irqFlagCount) - 1) << 8) | 0xff;
+  }
+
+  /** What a DREQ of this block asks for: room in the TX FIFOs (0-3), words in the RX FIFOs (4-7). */
+  dmaRequests(index: number): number {
+    const machine = this.machines[index & 3];
+    if (index & 4) return machine.rxFIFO.itemCount;
+    return machine.txFIFO.capacity - machine.txFIFO.itemCount;
   }
 
   /** The machines the chip has to step: the enabled ones and those with a sticky pin write. */

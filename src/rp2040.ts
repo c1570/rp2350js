@@ -572,8 +572,9 @@ export class RP2040 implements IRPChip {
     this.dma.requestDREQ(dreq, count);
   }
 
-  /** PWM wraps are over once they have been sent. */
-  dma_currentRequests(dreq: number) {
+  /** The PIOs ask for what their FIFOs have or need; PWM wraps are over once sent. */
+  dma_currentRequests(dreq: number): number {
+    if (dreq <= DREQChannel.DREQ_PIO1_RX3) return this.pio[dreq >>> 3].dmaRequests(dreq & 7);
     return 0;
   }
 

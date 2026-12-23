@@ -419,3 +419,121 @@ describe('RP2350 DMA reset', () => {
     expect(busy(0)).toBe(false);
   });
 });
+
+const CHAN_ABORT = 0x464;
+const NEVER = 27; // DREQ_SPI1_RX, which stays idle
+
+describe('RP2350 DMA abort (RP2350-E5)', () => {
+  /** Channel 3 waits for a request, chained to channel 4; `writer` has made the last write. */
+  function abortSetup(writer: number, flags = 0) {
+    const s = dmaSetup();
+    const warnings: string[] = [];
+    s.chip.logger.warn = (_component: string, message: string) => {
+      warnings.push(message);
+    };
+    s.prepare(writer, 1, PERMANENT, writer, 0);
+    s.trigger(1 << writer);
+    s.w(INTR, 0xffff);
+    s.prepare(3, 8, NEVER, 4, INCR_WRITE | flags);
+    s.prepare(4, 4, PERMANENT);
+    s.trigger(1 << 3);
+    const abort = (channels: number) => {
+      s.w(CHAN_ABORT, channels);
+      s.cycles(100);
+    };
+    const left = (ch: number) => s.r(ch * 0x40 + 0x08);
+    return { ...s, warnings, abort, left };
+  }
+
+  it('ends the sequence without an interrupt', () => {
+    const { w, r, abort, busy, left, written, cycles, warnings, trigger } = abortSetup(5);
+    expect([busy(3), left(3)]).toEqual([true, 8]);
+    w(CHAN_ABORT, 1 << 3);
+    expect([r(CHAN_ABORT), busy(3), left(3)]).toEqual([1 << 3, true, 0]);
+    cycles(5);
+    expect([r(CHAN_ABORT), busy(3), left(3)]).toEqual([0, false, 0]);
+    expect([r(INTR), written(4), warnings]).toEqual([0, 0, []]);
+    // The next trigger starts over, and an idle channel ignores an abort
+    trigger(1 << 3);
+    expect([busy(3), left(3)]).toEqual([true, 8]);
+    abort(1 << 3);
+    w(CHAN_ABORT, 1 << 3);
+    expect(r(CHAN_ABORT)).toBe(0);
+  });
+
+  it('triggers the chained channel if the aborted one made the last write', () => {
+    for (const enabled of [true, false]) {
+      const { w, r, abort, busy, written, warnings } = abortSetup(3);
+      if (!enabled) w(3 * 0x40 + AL1_CTRL, r(3 * 0x40 + AL1_CTRL) & ~1);
+      abort(1 << 3);
+      expect([busy(3), busy(4), r(INTR), written(4)]).toEqual([false, false, 1 << 4, 4]);
+      expect(warnings.length).toBe(1);
+      expect(warnings[0]).toContain('RP2350-E5');
+    }
+  });
+
+  it('leaves a disabled chained channel alone', () => {
+    const { w, r, abort, written } = abortSetup(3);
+    w(4 * 0x40 + AL1_CTRL, r(4 * 0x40 + AL1_CTRL) & ~1);
+    abort(1 << 3);
+    expect([r(INTR), written(4)]).toEqual([0, 0]);
+  });
+
+  it('completes at once when triggered in the last cycle of the abort', () => {
+    // Cycles from the abort to the trigger; interrupts of a channel that wrote last and one
+    // that did not; whether the trigger starts a new sequence
+    for (const [delay, own, other, restarted] of [
+      [1, 1 << 4, 0, false],
+      [2, (1 << 3) | (1 << 4), 1 << 3, false],
+      [3, 1 << 4, 0, true],
+    ] as [number, number, number, boolean][]) {
+      for (const [writer, interrupts] of [
+        [3, own],
+        [5, other],
+      ]) {
+        const { chip, w, r, busy, left, trigger } = abortSetup(writer);
+        w(CHAN_ABORT, 1 << 3);
+        chip.clock.tick((delay * 1e9) / chip.clkSys);
+        trigger(1 << 3);
+        expect([delay, r(INTR), busy(3), left(3)]).toEqual([
+          delay,
+          interrupts,
+          restarted,
+          restarted ? 8 : 0,
+        ]);
+      }
+    }
+  });
+
+  it('takes longer while data is moving', () => {
+    const { w, r, cycles, prepare, busy, left, written } = abortSetup(5);
+    prepare(6, 1000, PERMANENT, 7, 0);
+    prepare(7, 2, PERMANENT);
+    w(MULTI_CHAN_TRIGGER, 1 << 6);
+    cycles(20);
+    w(CHAN_ABORT, 1 << 6);
+    cycles(7);
+    expect([r(CHAN_ABORT), busy(6)]).toEqual([1 << 6, true]);
+    cycles(50);
+    expect([r(CHAN_ABORT), busy(6), left(6), written(7)]).toEqual([0, false, 0, 2]);
+  });
+
+  it('does not stop two channels that chain to each other', () => {
+    const { r, abort, prepare, trigger, busy } = abortSetup(5);
+    prepare(6, 1000, PERMANENT, 7, 0);
+    prepare(7, 1000, PERMANENT, 6, 0);
+    trigger(1 << 6);
+    abort((1 << 6) | (1 << 7));
+    expect(busy(6) || busy(7)).toBe(true);
+    expect(r(CHAN_ABORT)).toBe(0);
+  });
+
+  it('keeps the mode bits of TRANS_COUNT', () => {
+    const { prepare, trigger, abort, left } = abortSetup(5);
+    prepare(6, (ENDLESS | 4) >>> 0, NEVER, 6, 0);
+    trigger(1 << 6);
+    expect(left(6)).toBe((ENDLESS | 4) >>> 0);
+    abort(1 << 6);
+    expect(left(6)).toBe(ENDLESS >>> 0);
+  });
+});

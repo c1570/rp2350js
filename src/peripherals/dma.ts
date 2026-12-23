@@ -1,5 +1,6 @@
 import { IRPChip } from '../rpchip';
 import { BasePeripheral, Peripheral } from './peripheral';
+import { dmaTransferCycles } from './dma_bus';
 import { AlarmCallback, IAlarm } from '../clock/clock';
 import { SaveStateStream } from '../utils/save-state';
 import { Float64 } from '../utils/types';
@@ -138,12 +139,18 @@ const DMA_EMPTY_CYCLES = 2;
 /** DBG_CTDREQ is a 6-bit counter that stops at its maximum. */
 const DMA_MAX_REQUESTS = 63;
 
+/** Cycles from a trigger to the first request that the source sends again. */
+const DMA_HANDSHAKE_CYCLES = 2;
+
 /**
  * Whether a source sends requests per event, which each channel counts until it uses them.
  * The other DREQs are levels that a peripheral holds while its FIFO has data or room.
  */
 function countsRequests(treq: number): boolean {
-  return treq >= DREQChannel.DREQ_PWM_WRAP0 && treq <= DREQChannel.DREQ_PWM_WRAP7;
+  return (
+    treq <= DREQChannel.DREQ_PIO1_RX3 ||
+    (treq >= DREQChannel.DREQ_PWM_WRAP0 && treq <= DREQChannel.DREQ_PWM_WRAP7)
+  );
 }
 
 export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCallback {
@@ -160,6 +167,8 @@ export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCa
   private chainTo = 0;
   private ringMask = 0;
   private transferAlarm: IAlarm;
+  /** When the channel's latest transfer is over, in nanoseconds of simulated time. */
+  private transferEnd: Float64 = 0;
 
   constructor(readonly dma: RPDMA, readonly rpchip: ChipType, readonly index: number) {
     this.transferAlarm = rpchip.clock.createAlarm(this);
@@ -172,22 +181,28 @@ export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCa
     }
     this.ctrl |= BUSY;
     this.transCount = this.transCountReload;
-    // A trigger clears the count, then the source sends what it asks for at present
-    this.dreqCounter = this.rpchip.dma_currentRequests(this.treqValue);
+    this.dreqCounter = this.dma.handshake(this);
     this.scheduleTransfer();
   }
 
   /** Takes requests from a source that sends them per event, whether or not the channel runs. */
   request(count: number) {
+    // Idle channels get here often: at reset, all of them select the TX FIFO of PIO0
+    if (this.dreqCounter >= DMA_MAX_REQUESTS) return;
     const idle = this.dreqCounter === 0;
     // Requests arrive one per cycle: a channel that waits for them uses the first ones meanwhile
     const limit = this.active && this.dreqCounter === 0 ? DMA_MAX_REQUESTS + 1 : DMA_MAX_REQUESTS;
     this.dreqCounter += count;
     if (this.dreqCounter > limit) this.dreqCounter = limit;
     // With earlier requests left, a transfer is already scheduled
-    if (this.active && idle) {
+    if (this.waiting && idle) {
       this.scheduleTransfer();
     }
+  }
+
+  /** Running, with transfers left to make. */
+  get waiting(): boolean {
+    return (this.ctrl & EN) !== 0 && (this.ctrl & BUSY) !== 0 && this.transCount > 0;
   }
 
   get treq() {
@@ -242,6 +257,9 @@ export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCa
       if (this.dreqCounter === 0) return;
       this.dreqCounter--;
     }
+    const cycles = dmaTransferCycles(this.readAddr, this.writeAddr);
+    const cycleNanos = 1e9 / this.rpchip.clkSys;
+    this.transferEnd = this.rpchip.clock.getNanos() + cycles * cycleNanos;
     switch (this.transferKind) {
       case TransferKind.Direct16:
         this.transfer16();
@@ -274,8 +292,10 @@ export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCa
     }
     this.transCount--;
     if (this.transCount > 0) {
-      // At most one transfer per cycle, which lets the other channels keep up with this one
-      this.scheduleTransfer(1e9 / this.rpchip.clkSys);
+      this.scheduleTransfer();
+    } else if (cycles > 1) {
+      // Stays busy until the bus has taken the last write
+      this.transferAlarm.schedule((cycles - 1) * cycleNanos);
     } else {
       this.finish();
     }
@@ -296,14 +316,16 @@ export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCa
     }
   }
 
-  scheduleTransfer(delayNanos: Float64 = 0) {
+  scheduleTransfer() {
     if (this.transCount === 0) {
       // Nothing to move, so the DREQ does not matter
       this.transferAlarm.schedule((DMA_EMPTY_CYCLES * 1e9) / this.rpchip.clkSys);
       return;
     }
+    const now = this.rpchip.clock.getNanos();
+    const busNanos: Float64 = this.transferEnd > now ? this.transferEnd - now : 0;
     if (countsRequests(this.treqValue)) {
-      if (this.dreqCounter > 0) this.transferAlarm.schedule(delayNanos);
+      if (this.dreqCounter > 0) this.transferAlarm.schedule(busNanos);
       return;
     }
     // treqValue can also name a timer or the permanent request: no DREQ channel, and
@@ -312,17 +334,19 @@ export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCa
       (this.treqValue < DREQChannel.DREQ_MAX && this.dma.dreq[this.treqValue]) ||
       this.treqValue === TREQ.Permanent
     ) {
-      this.transferAlarm.schedule(delayNanos);
+      this.transferAlarm.schedule(busNanos);
     } else {
-      const delay = this.dma.getTimer(this.treqValue);
-      if (delay) {
-        this.transferAlarm.schedule(delay * 1000);
+      const delay: Float64 = this.dma.getTimer(this.treqValue) * 1000;
+      if (delay > 0) {
+        this.transferAlarm.schedule(delay > busNanos ? delay : busNanos);
       }
     }
   }
 
+  /** Ends the sequence without an interrupt or a chained channel, and clears the count. */
   abort() {
     this.ctrl &= ~BUSY;
+    this.transCount = 0;
     this.transferAlarm.cancel();
   }
 
@@ -409,10 +433,10 @@ export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCa
             this.dataSize = 1;
             this.transferKind = TransferKind.Direct8;
         }
-        if (this.ctrl & EN && this.ctrl & BUSY) {
+        // Without transfers left, the end of the sequence no longer depends on CTRL
+        if (this.waiting) {
           this.scheduleTransfer();
-        }
-        if (!(this.ctrl & EN)) {
+        } else if (this.transCount > 0) {
           this.transferAlarm.cancel();
         }
         break;
@@ -452,6 +476,7 @@ export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCa
     this.transferKind = TransferKind.Direct8;
     this.chainTo = 0;
     this.ringMask = 0;
+    this.transferEnd = 0;
   }
 
   transferState(s: SaveStateStream) {
@@ -466,6 +491,7 @@ export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCa
     this.transferKind = s.i32(this.transferKind) as TransferKind;
     this.chainTo = s.i32(this.chainTo);
     this.ringMask = s.i32(this.ringMask);
+    this.transferEnd = s.f64(this.transferEnd);
   }
 }
 
@@ -500,6 +526,10 @@ export class RPDMA<ChipType extends IRPChip = IRPChip>
 
   readonly dreq: boolean[] = Array(DREQChannel.DREQ_MAX);
 
+  /** The source that answered a trigger last, and when it has sent its requests. */
+  private handshakeTreq = -1;
+  private handshakeEnd: Float64 = 0;
+
   constructor(readonly rpchip: ChipType, name: string, readonly dma_irq_base: number) {
     super(rpchip, name);
   }
@@ -520,6 +550,8 @@ export class RPDMA<ChipType extends IRPChip = IRPChip>
     this.timer1 = 0;
     this.timer2 = 0;
     this.timer3 = 0;
+    this.handshakeTreq = -1;
+    this.handshakeEnd = 0;
     this.checkInterrupts();
   }
 
@@ -632,11 +664,32 @@ export class RPDMA<ChipType extends IRPChip = IRPChip>
     if (!dreq[dreqChannel]) {
       dreq[dreqChannel] = true;
       for (const channel of this.channels) {
-        if (channel.treq === dreqChannel && channel.active) {
+        if (channel.treq === dreqChannel && channel.waiting) {
           channel.scheduleTransfer();
         }
       }
     }
+  }
+
+  /**
+   * On a trigger, the source of the channel sends what it asks for at present, which replaces
+   * the requests the channel had. The other channels that select the source receive it as
+   * well, unless this one interrupts the answer to an earlier trigger.
+   */
+  handshake(channel: RPDMAChannel): number {
+    const { treq } = channel;
+    const count = this.rpchip.dma_currentRequests(treq);
+    if (count > 0) {
+      const now = this.rpchip.clock.getNanos();
+      if (treq !== this.handshakeTreq || now >= this.handshakeEnd) {
+        for (const other of this.channels) {
+          if (other.index !== channel.index && other.treq === treq) other.request(count);
+        }
+      }
+      this.handshakeTreq = treq;
+      this.handshakeEnd = now + ((DMA_HANDSHAKE_CYCLES + count) * 1e9) / this.rpchip.clkSys;
+    }
+    return count;
   }
 
   /** Sends requests to every channel that selects this source (see countsRequests). */
@@ -705,6 +758,8 @@ export class RPDMA<ChipType extends IRPChip = IRPChip>
     this.timer1 = s.i32(this.timer1);
     this.timer2 = s.i32(this.timer2);
     this.timer3 = s.i32(this.timer3);
+    this.handshakeTreq = s.i32(this.handshakeTreq);
+    this.handshakeEnd = s.f64(this.handshakeEnd);
     for (let i = 0; i < DREQChannel.DREQ_MAX; i++) {
       this.dreq[i] = s.bool(this.dreq[i]);
     }

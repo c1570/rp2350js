@@ -69,7 +69,7 @@ function setup(info: ChipInfo) {
     chip.writeUint32(base + 4, to);
     chip.writeUint32(base + 8, count);
     chip.writeUint32(DMA + info.trigger, 1 << ch);
-    cycles(400);
+    cycles(2000);
   };
   const left = (ch: number) => chip.readUint32(DMA + ch * 0x40 + 8);
   const busy = (ch: number) => (chip.readUint32(DMA + ch * 0x40 + 0xc) & info.busy) !== 0;

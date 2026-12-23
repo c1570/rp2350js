@@ -1016,8 +1016,12 @@ export class RP2350 implements IRPChip {
     this.dma.requestDREQ(dreq, count);
   }
 
-  /** The SHA-256 core asks for a block until it gets one; PWM wraps are over once sent. */
-  dma_currentRequests(dreq: number) {
+  /**
+   * The PIOs ask for what their FIFOs have or need, and the SHA-256 core asks for a block
+   * until it gets one; PWM wraps are over once sent.
+   */
+  dma_currentRequests(dreq: number): number {
+    if (dreq <= DREQChannel2350.DREQ_PIO2_RX3) return this.pio[dreq >>> 3].dmaRequests(dreq & 7);
     return dreq === DREQChannel2350.DREQ_SHA256 ? this.sha256.requests : 0;
   }
 
