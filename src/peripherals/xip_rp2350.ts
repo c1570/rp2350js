@@ -1,9 +1,11 @@
+import { AlarmCallback, IAlarm } from '../clock/clock';
 import { IRPChip } from '../rpchip';
+import { DREQChannel2350 } from './dma_rp2350';
 import { BasePeripheral, Peripheral } from './peripheral';
 import { SaveStateStream } from '../utils/save-state';
 import { RPIOQSPI } from './io_qspi_rp2350';
 import { RP2350XIPCache } from './xip_cache_rp2350';
-import { Float64 } from '../utils/types';
+import { Float64, Int53, Uint32 } from '../utils/types';
 
 const QMI_DIRECT_CSR = 0x00;
 const QMI_DIRECT_TX = 0x04;
@@ -48,8 +50,10 @@ const DIRECT_CSR_RESET = 0x01800000;
 const DIRECT_CSR_BUSY = 1 << 1;
 const DIRECT_CSR_TXEMPTY = 1 << 11;
 const DIRECT_CSR_TXFULL = 1 << 10;
+const DIRECT_CSR_TXLEVEL_LSB = 12;
 const DIRECT_CSR_RXEMPTY = 1 << 16;
 const DIRECT_CSR_RXFULL = 1 << 17;
+const DIRECT_CSR_RXLEVEL_LSB = 18;
 const DIRECT_CSR_EN = 1 << 0;
 
 // Numeric rather than `number | null` / a string union, so the parser state is a plain
@@ -82,8 +86,32 @@ function flashSfdpByte(addr: number) {
   return i >= 0 && i < 92 ? FLASH_SFDP_TABLE[i] : 0xff;
 }
 
-/** Depth of the DIRECT_TX FIFO, which holds records written while direct mode is off. */
-const QMI_TX_FIFO_DEPTH = 4;
+/** Entries of the DIRECT_TX and of the DIRECT_RX FIFO. */
+const QMI_FIFO_DEPTH = 4;
+/** Sys cycles from the write of a record to an idle interface until its first bit. */
+const QMI_START_CYCLES = 4;
+
+const TX_DATA_MASK = 0xffff;
+const TX_IWIDTH_LSB = 16;
+const TX_DWIDTH = 1 << 18;
+const TX_NOPUSH = 1 << 20;
+const TX_RECORD_MASK = 0x1fffff;
+
+/** What the serial interface does next, at directTime. */
+enum DirectPhase {
+  /** Nothing: no record to send, or no room for what it would receive. */
+  Idle,
+  /** Completes the first byte of a 16-bit record. */
+  FirstByte,
+  /** Takes the record off the TX FIFO, halfway through its last byte. */
+  Pop,
+  /** Samples the last bit, half a serial clock before the end. */
+  Sample,
+  /** Completes the record. */
+  End,
+  /** Nothing any more: BUSY stays set until the chip is reset. */
+  Hung,
+}
 
 enum QmiReadKind {
   None,
@@ -110,13 +138,14 @@ const QMI_CSR_RW_MASK =
 /**
  * RP2350 QSPI Memory Interface (QMI).
  * Reference: RP2350 datasheet §12.14.
- * Models the direct-mode CSR/TX/RX FIFOs as always-empty/never-busy
- * so the bootrom's polling loops complete. The memory-mapped XIP
- * window (0x10000000+) is handled by the chip's flash array directly.
+ *
+ * In direct mode, records go from the TX FIFO through the serial interface to the RX FIFO,
+ * clocked by CLKDIV (all timing as measured on an RP2350A). The memory-mapped XIP window
+ * (0x10000000+) is handled by the chip's flash array directly.
  */
 export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
   extends BasePeripheral<ChipType>
-  implements Peripheral
+  implements Peripheral, AlarmCallback
 {
   private directCsr = DIRECT_CSR_RESET;
   private directCsrEn = false;
@@ -125,7 +154,7 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
   // Tracks chip-select and interprets each CS-framed byte stream as one SPI
   // transaction; bytes clocked with CS high do not reach the flash. Write-type
   // commands (WREN, erase, program, status write) run at CS deassert, as on a
-  // W25Q. Transfers complete synchronously, so BUSY is never set.
+  // W25Q.
   private csActive = false;
   /** Wired by RP2350 after construction; reads the SS pad override that the
    * bootrom bitbangs for chip-select (cts2c: no dynamic peripheral lookup). */
@@ -160,10 +189,21 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
   /** Bytes clocked in the current CS0 frame. The flash acts on most commands at CS
    * deassert, and only if the frame had the right length. */
   private frameBytes = 0;
-  /** DIRECT_TX records written while direct mode is off. The bootrom queues a command
-   * this way and then asserts CS and enables direct mode in one CSR write. */
-  private txFifo = new Uint32Array(QMI_TX_FIFO_DEPTH);
+  private readonly txFifo = new Uint32Array(QMI_FIFO_DEPTH);
+  private txFifoHead = 0;
+  /** Includes the record being sent, up to the middle of its last byte. */
   private txFifoCount = 0;
+  private readonly rxFifo = new Uint32Array(QMI_FIFO_DEPTH);
+  private rxFifoHead = 0;
+  private rxFifoCount = 0;
+  private directPhase = DirectPhase.Idle;
+  /** In sys cycles, see DirectPhase. */
+  private directTime: Int53 = 0;
+  private readonly directAlarm: IAlarm;
+  /** The record being sent, the first byte it received, and the clock divider of its byte. */
+  private record = 0;
+  private recordFirstByte = 0;
+  private recordClkdiv = 0;
   /** Status register 1 bits 7:2 (block protect etc.); WIP and WEL are not stored here. */
   private sr1 = 0;
   /** Status register 2 (bit 1 = QE). Non-volatile on the chip, so a chip reset keeps it.
@@ -172,12 +212,8 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
   /** Data bytes of the WRITE STATUS (01h / 31h) command in flight. */
   private statusWriteBytes = new Uint8Array(2);
   private statusWriteCount = 0;
-  /** An AUTO_CS0N frame is open: CS0 asserted by the pushes since the CPU last saw
-   * the drained FIFO (the same model as AUTO_CS1N for PSRAM). */
+  /** An AUTO_CS0N frame is open: CS0 stays asserted while BUSY is set. */
   private flashAutoFrameOpen = false;
-  private rxFifo = new Uint8Array(32);
-  private rxFifoHead = 0;
-  private rxFifoCount = 0;
 
   /** M0/M1 TIMING, RFMT, RCMD, WFMT, WCMD and ATRANS0..7, index (offset - 0x0c) / 4. */
   private readonly xipRegs = new Uint32Array(QMI_XIP_REG_COUNT);
@@ -186,12 +222,11 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
   /** When set, program/erase/status writes keep the flash's WIP bit set for their
    * typical duration instead of completing at once. */
   flashBusyTiming = false;
-  /** When set, each direct-mode TX record stalls the CPU for its serial clock time. */
-  directTiming = false;
   private flashBusyUntilNanos: Float64 = 0;
 
   constructor(rpchip: ChipType, name: string) {
     super(rpchip, name);
+    this.directAlarm = rpchip.clock.createAlarm(this);
     for (let i = 0; i < 2; i++) {
       const base = i * 5;
       this.xipRegs[base] = 0x40000004; // TIMING
@@ -205,20 +240,23 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
     }
   }
 
+  /** Resets direct mode. The flash and the XIP-mode registers stay as they are. */
+  reset() {
+    this.directAlarm.cancel();
+    this.directPhase = DirectPhase.Idle;
+    this.txFifoHead = 0;
+    this.txFifoCount = 0;
+    this.rxFifoHead = 0;
+    this.rxFifoCount = 0;
+    this.writeDirectCsr(DIRECT_CSR_RESET);
+  }
+
   /** Recomputes the cache model's transfer costs for chip-select `cs`. */
   private timingChanged(cs: number) {
     if (this.xipCache !== null) {
       const base = cs * 5;
       this.xipCache.updateTiming(cs, this.xipRegs[base], this.xipRegs[base + 1]);
     }
-  }
-
-  /** Sys cycles one direct-mode TX record keeps the serial bus busy. */
-  directTransferCycles(value: number): number {
-    const clkdiv = (this.directCsr >>> 22) & 0xff || 256;
-    const bits = value & 0x40000 ? 16 : 8;
-    const width = (value >>> 16) & 3;
-    return (bits >>> width) * clkdiv;
   }
 
   private startFlashBusy(nanos: Float64) {
@@ -229,35 +267,20 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
 
   readUint32(offset: number) {
     if (offset === QMI_DIRECT_CSR) {
-      // BUSY is never set (we complete transfers synchronously); TX FIFO is
-      // always empty (we consume pushes immediately). RX status is live.
-      // Seeing the TX FIFO drained is what makes AUTO_CS1N drop chip-select.
-      if (!this.cs1Explicit()) {
-        this.psramFrameOpen = false;
-      }
-      if (this.flashAutoFrameOpen) {
-        this.flashAutoFrameOpen = false;
-        this.endTransaction();
-      }
-      const rxEmpty = this.rxFifoCount === 0;
       return (
         ((this.directCsr & QMI_CSR_RW_MASK) |
-          (this.directCsrEn ? DIRECT_CSR_EN : 0) |
-          DIRECT_CSR_TXEMPTY |
-          (rxEmpty ? DIRECT_CSR_RXEMPTY : 0) |
-          ((this.rxFifoCount & 0x7) << 18)) >>>
+          (this.busy ? DIRECT_CSR_BUSY : 0) |
+          (this.txFifoCount === QMI_FIFO_DEPTH ? DIRECT_CSR_TXFULL : 0) |
+          (this.txFifoCount === 0 ? DIRECT_CSR_TXEMPTY : 0) |
+          (this.txFifoCount << DIRECT_CSR_TXLEVEL_LSB) |
+          (this.rxFifoCount === 0 ? DIRECT_CSR_RXEMPTY : 0) |
+          (this.rxFifoCount === QMI_FIFO_DEPTH ? DIRECT_CSR_RXFULL : 0) |
+          (this.rxFifoCount << DIRECT_CSR_RXLEVEL_LSB)) >>>
         0
       );
     }
     if (offset === QMI_DIRECT_RX) {
-      // RX FIFO pop; empty reads return 0 (undefined on real h/w).
-      if (this.rxFifoCount > 0) {
-        const byte = this.rxFifo[this.rxFifoHead];
-        this.rxFifoHead = (this.rxFifoHead + 1) & 31;
-        this.rxFifoCount--;
-        return byte;
-      }
-      return 0;
+      return this.readDirectRx();
     }
     if (offset >= QMI_M0_TIMING && offset <= QMI_ATRANS7) {
       return this.xipRegs[(offset - QMI_M0_TIMING) >>> 2];
@@ -276,54 +299,201 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
       return;
     }
     if (offset === QMI_DIRECT_CSR) {
-      this.directCsr = value & QMI_CSR_RW_MASK;
-      this.directCsrEn = !!(value & DIRECT_CSR_EN);
-      // A PSRAM frame follows the chip-select line: an ASSERT_CS1N edge (either
-      // way) or leaving CS1 selection ends it, while a CSR write that keeps CS1
-      // asserted (e.g. changing CLKDIV) continues it.
-      const explicit = this.cs1Explicit();
-      if (explicit !== this.cs1WasExplicit || !(explicit || this.cs1Auto())) {
-        this.psramFrameOpen = false;
-      }
-      this.cs1WasExplicit = explicit;
-      if (this.flashAutoFrameOpen && !this.cs0Auto()) {
-        this.flashAutoFrameOpen = false;
-        this.endTransaction();
-      }
-      this.syncCs();
-      if (this.directCsrEn) {
-        for (let i = 0; i < this.txFifoCount; i++) {
-          this.clockTxRecord(this.txFifo[i]);
-        }
-        this.txFifoCount = 0;
-      }
+      this.writeDirectCsr(value);
       return;
     }
     if (offset === QMI_DIRECT_TX) {
-      if (!this.directCsrEn) {
-        if (this.txFifoCount < QMI_TX_FIFO_DEPTH) {
-          this.txFifo[this.txFifoCount++] = value;
-        }
-        return;
-      }
-      this.clockTxRecord(value);
+      this.writeDirectTx(value);
       return;
     }
     super.writeUint32(offset, value);
   }
 
-  /** DIRECT_TX record: NOPUSH/OE/DWIDTH/IWIDTH/DATA. Widths only affect the pads; for
-   * flash contents only the clocked bytes matter. */
-  private clockTxRecord(value: number) {
-    const wide = !!(value & 0x40000);
-    const nopush = !!(value & 0x100000);
-    if (this.directTiming) {
-      this.rpchip.chargeXipStall(this.directTransferCycles(value));
+  private writeDirectCsr(value: Uint32) {
+    const wasEnabled = this.directCsrEn;
+    this.directCsr = value & QMI_CSR_RW_MASK;
+    this.directCsrEn = !!(value & DIRECT_CSR_EN);
+    if (this.directCsrEn !== wasEnabled && this.xipCache !== null) {
+      this.xipCache.setDirectMode(this.directCsrEn);
     }
-    const data = value & 0xffff;
-    this.spiByte(data & 0xff, nopush);
-    if (wide) {
-      this.spiByte((data >>> 8) & 0xff, nopush);
+    // A PSRAM frame follows the chip-select line: an ASSERT_CS1N edge (either
+    // way) or leaving CS1 selection ends it, while a CSR write that keeps CS1
+    // asserted (e.g. changing CLKDIV) continues it.
+    const explicit = this.cs1Explicit();
+    if (explicit !== this.cs1WasExplicit || !(explicit || this.cs1Auto())) {
+      this.psramFrameOpen = false;
+    }
+    this.cs1WasExplicit = explicit;
+    if (this.flashAutoFrameOpen && !this.cs0Auto()) {
+      this.flashAutoFrameOpen = false;
+      this.endTransaction();
+    }
+    this.syncCs();
+    if (this.directCsrEn) {
+      this.resumeDirect();
+    } else if (
+      this.directPhase === DirectPhase.FirstByte ||
+      this.directPhase === DirectPhase.Pop ||
+      this.directPhase === DirectPhase.Sample
+    ) {
+      if (this.directPhase !== DirectPhase.Sample) this.popTx();
+      this.hang('direct mode disabled during a transfer');
+    }
+  }
+
+  // --- Direct-mode FIFOs and serial interface ---
+
+  /** Pushes a record to the TX FIFO, also while direct mode is off. A full FIFO ignores it. */
+  writeDirectTx(value: Uint32) {
+    if (this.txFifoCount === QMI_FIFO_DEPTH) return;
+    this.txFifo[(this.txFifoHead + this.txFifoCount) % QMI_FIFO_DEPTH] = value & TX_RECORD_MASK;
+    this.txFifoCount++;
+    this.resumeDirect();
+  }
+
+  /** Takes an entry from the RX FIFO; an empty one returns an old entry. */
+  readDirectRx(): Uint32 {
+    const value = this.rxFifo[this.rxFifoHead];
+    if (this.rxFifoCount > 0) {
+      this.rxFifoHead = (this.rxFifoHead + 1) % QMI_FIFO_DEPTH;
+      this.rxFifoCount--;
+      this.resumeDirect();
+    }
+    return value;
+  }
+
+  /** The records a DMA channel can write at once. */
+  get txRequests() {
+    return QMI_FIFO_DEPTH - this.txFifoCount;
+  }
+
+  /** The entries a DMA channel can read at once. */
+  get rxRequests() {
+    return this.rxFifoCount;
+  }
+
+  private get busy(): boolean {
+    if (this.directPhase !== DirectPhase.Idle) return true;
+    if (!this.directCsrEn) return false;
+    return this.txFifoCount > 0 || (this.xipCache !== null && this.xipCache.busyUntil > this.now());
+  }
+
+  private now(): Int53 {
+    return this.rpchip.core[this.rpchip.currentCore].getCycles();
+  }
+
+  /** Starts to send if the interface is idle and nothing holds it back. */
+  private resumeDirect() {
+    if (this.directPhase !== DirectPhase.Idle) return;
+    const now: Int53 = this.now();
+    let start: Int53 = now + QMI_START_CYCLES;
+    // Direct mode doesn't cut short a memory-mapped transfer
+    if (this.xipCache !== null && this.xipCache.busyUntil > start) start = this.xipCache.busyUntil;
+    this.startRecord(start);
+    this.scheduleDirect(now);
+  }
+
+  /** Starts to send the next record, if there is one and room for what it receives. */
+  private startRecord(time: Int53): boolean {
+    this.directPhase = DirectPhase.Idle;
+    // A full RX FIFO holds back records without RX data, too
+    if (!this.directCsrEn || this.txFifoCount === 0 || this.rxFifoCount === QMI_FIFO_DEPTH) {
+      return false;
+    }
+    this.record = this.txFifo[this.txFifoHead];
+    if (this.record & TX_DWIDTH) {
+      this.sampleClkdiv();
+      this.directPhase = DirectPhase.FirstByte;
+      this.directTime = time + this.byteCycles();
+    } else {
+      this.startLastByte(time);
+    }
+    return true;
+  }
+
+  private startLastByte(time: Int53) {
+    this.sampleClkdiv();
+    this.directPhase = DirectPhase.Pop;
+    this.directTime = time + (this.byteCycles() >>> 1);
+  }
+
+  private sampleClkdiv() {
+    this.recordClkdiv = (this.directCsr >>> 22) & 0xff || 256;
+  }
+
+  private byteCycles(): number {
+    return (8 >>> ((this.record >>> TX_IWIDTH_LSB) & 3)) * this.recordClkdiv;
+  }
+
+  /** The serial interface's next step is due. */
+  fire() {
+    const time: Int53 = this.directTime;
+    const halfClock = this.recordClkdiv >>> 1;
+    switch (this.directPhase) {
+      case DirectPhase.FirstByte:
+        this.recordFirstByte = this.spiByte(this.record & 0xff);
+        this.startLastByte(time);
+        break;
+      case DirectPhase.Pop:
+        this.popTx();
+        if (((this.record >>> TX_IWIDTH_LSB) & 3) === 3) {
+          this.hang('invalid IWIDTH');
+          break;
+        }
+        this.directPhase = DirectPhase.Sample;
+        this.directTime = time + this.byteCycles() - (this.byteCycles() >>> 1) - halfClock;
+        break;
+      case DirectPhase.Sample:
+        this.sampleLastByte();
+        this.directPhase = DirectPhase.End;
+        this.directTime = time + halfClock;
+        break;
+      case DirectPhase.End:
+        if (!this.startRecord(time) && this.txFifoCount === 0) this.endAutoFrames();
+        break;
+    }
+    this.scheduleDirect(time);
+  }
+
+  private scheduleDirect(now: Int53) {
+    if (this.directPhase === DirectPhase.Idle || this.directPhase === DirectPhase.Hung) return;
+    this.directAlarm.schedule(((this.directTime - now) * 1e9) / this.rpchip.clkSys);
+  }
+
+  private popTx() {
+    this.txFifoHead = (this.txFifoHead + 1) % QMI_FIFO_DEPTH;
+    this.txFifoCount--;
+    this.rpchip.dma_requestDREQ(DREQChannel2350.DREQ_XIP_QMITX, 1);
+  }
+
+  private sampleLastByte() {
+    const data = this.record & TX_DATA_MASK;
+    let received = 0;
+    if (this.record & TX_DWIDTH) {
+      received = this.recordFirstByte | (this.spiByte(data >>> 8) << 8);
+    } else {
+      received = this.spiByte(data & 0xff);
+    }
+    if (this.record & TX_NOPUSH) return;
+    this.rxFifo[(this.rxFifoHead + this.rxFifoCount) % QMI_FIFO_DEPTH] = received;
+    this.rxFifoCount++;
+    this.rpchip.dma_requestDREQ(DREQChannel2350.DREQ_XIP_QMIRX, 1);
+  }
+
+  private hang(reason: string) {
+    this.warn(`QMI hangs with BUSY set: ${reason}`);
+    this.directPhase = DirectPhase.Hung;
+    this.directAlarm.cancel();
+  }
+
+  /** BUSY goes low, and the chip selects with AUTO_CS0N/AUTO_CS1N go high. */
+  private endAutoFrames() {
+    if (!this.cs1Explicit()) {
+      this.psramFrameOpen = false;
+    }
+    if (this.flashAutoFrameOpen) {
+      this.flashAutoFrameOpen = false;
+      this.endTransaction();
     }
   }
 
@@ -410,13 +580,6 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
     this.beginFrame();
   }
 
-  private pushRx(byte: number) {
-    if (this.rxFifoCount < 32) {
-      this.rxFifo[(this.rxFifoHead + this.rxFifoCount) & 31] = byte & 0xff;
-      this.rxFifoCount++;
-    }
-  }
-
   private statusByte() {
     const wip =
       this.flashBusyTiming && this.rpchip.clock.getNanos() < this.flashBusyUntilNanos ? 0x01 : 0;
@@ -450,13 +613,11 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
   private psramCmd = 0;
   /** A frame is the span in which CS1 stays asserted; the PSRAM resets its command
    * parser when CS1 deasserts. With ASSERT_CS1N that is assert edge to deassert
-   * edge. With AUTO_CS1N hardware drops CS when the TX FIFO drains, modelled as
-   * the CPU observing the drained FIFO (a DIRECT_CSR read), so a run of pushes
-   * is one frame. */
+   * edge. With AUTO_CS1N it is the time BUSY is set, so a run of pushes is one frame. */
   private psramFrameOpen = false;
   private cs1WasExplicit = false;
 
-  private psramByte(byte: number, nopush: boolean) {
+  private psramByte(byte: number): number {
     const idx = this.psramFrameByte++;
     let reply = 0xff;
     if (idx === 0) {
@@ -471,35 +632,30 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
         reply = PSRAM_EID;
       }
     }
-    if (!nopush) {
-      this.pushRx(reply);
-    }
+    return reply;
   }
 
-  private spiByte(byte: number, nopush: boolean) {
+  /** Clocks a byte out to the selected device; returns the byte clocked in. Widths only
+   * affect the pads; for flash contents only the clocked bytes matter. */
+  private spiByte(byte: number): number {
     this.syncCs();
     if (this.cs1Explicit() || this.cs1Auto()) {
       if (!this.psramFrameOpen) {
         this.psramFrameByte = 0;
         this.psramFrameOpen = true;
       }
-      this.psramByte(byte, nopush);
-      return;
+      return this.psramByte(byte);
     }
     this.psramFrameOpen = false;
     if (this.cs0Auto() && !this.flashAutoFrameOpen) {
       this.flashAutoFrameOpen = true;
       this.beginFrame();
     }
-    let reply = 0xff;
     if (this.csActive || this.flashAutoFrameOpen) {
-      reply = this.flashByte(byte);
+      return this.flashByte(byte);
     }
-    // Every pushed record shifts in one RX byte, chip-select or not; with CS high the
-    // flash leaves MISO undriven.
-    if (!nopush) {
-      this.pushRx(reply);
-    }
+    // With CS high the flash leaves MISO undriven
+    return 0xff;
   }
 
   /** One byte clocked within a CS0 frame; returns the byte the flash drives back. */
@@ -620,16 +776,22 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
     this.dummySkip = s.i32(this.dummySkip);
     this.wel = s.bool(this.wel);
     this.frameBytes = s.i32(this.frameBytes);
-    s.u32array(this.txFifo, QMI_TX_FIFO_DEPTH);
+    s.u32array(this.txFifo, QMI_FIFO_DEPTH);
+    this.txFifoHead = s.i32(this.txFifoHead);
     this.txFifoCount = s.i32(this.txFifoCount);
+    s.u32array(this.rxFifo, QMI_FIFO_DEPTH);
+    this.rxFifoHead = s.i32(this.rxFifoHead);
+    this.rxFifoCount = s.i32(this.rxFifoCount);
+    this.directPhase = s.i32(this.directPhase) as DirectPhase;
+    this.directTime = s.i53(this.directTime);
+    this.record = s.i32(this.record);
+    this.recordFirstByte = s.i32(this.recordFirstByte);
+    this.recordClkdiv = s.i32(this.recordClkdiv);
     this.sr1 = s.i32(this.sr1);
     this.sr2 = s.i32(this.sr2);
     s.u8array(this.statusWriteBytes, 2);
     this.statusWriteCount = s.i32(this.statusWriteCount);
     this.flashAutoFrameOpen = s.bool(this.flashAutoFrameOpen);
-    s.u8array(this.rxFifo, 32);
-    this.rxFifoHead = s.i32(this.rxFifoHead);
-    this.rxFifoCount = s.i32(this.rxFifoCount);
     this.psramFrameByte = s.i32(this.psramFrameByte);
     this.psramCmd = s.i32(this.psramCmd);
     this.psramFrameOpen = s.bool(this.psramFrameOpen);

@@ -52,6 +52,9 @@ const DATA_TRANSFER_CYCLES = 2;
  * in the RP2040 datasheet, and in line with an RP2350A). */
 const STREAM_IDLE_CYCLES = 7;
 
+/** Sys cycles a stream word takes in QMI direct mode, which refuses the transfer. */
+const STREAM_REFUSED_CYCLES = 4;
+
 const LINE_BYTES = 8;
 
 function saturate32(count: Int53): Uint32 {
@@ -105,6 +108,10 @@ export class RP2350XIPCache<ChipType extends IRPChip = IRPChip>
   /** In sys cycles, see StreamState. */
   private streamTime: Int53 = 0;
   private readonly streamAlarm: IAlarm;
+  /** The QMI is in direct mode and refuses new transfers. */
+  private directMode = false;
+  /** The word being read was refused, and reads as 0. */
+  private streamRefused = false;
 
   /** Tag memory, index way * SETS + set. Survives chip reset, like the silicon. */
   private readonly tags = new Int32Array(SETS * WAYS);
@@ -209,6 +216,17 @@ export class RP2350XIPCache<ChipType extends IRPChip = IRPChip>
     super.writeUint32(offset, value);
   }
 
+  /** End of the QMI's last memory-mapped transfer, in sys cycles. */
+  get busyUntil(): Int53 {
+    return this.qmiBusyUntil;
+  }
+
+  /** Direct mode takes the QMI over once the transfer in progress is complete. */
+  setDirectMode(enabled: boolean) {
+    this.directMode = enabled;
+    this.chainNextAddr = -1;
+  }
+
   /** Takes a word from the stream FIFO. */
   readStreamFifo(): Uint32 {
     const word = this.streamFifo[this.streamFifoHead];
@@ -251,9 +269,14 @@ export class RP2350XIPCache<ChipType extends IRPChip = IRPChip>
       const time: Int53 = this.streamTime;
       if (this.streamState === StreamState.Waiting) {
         this.streamState = StreamState.Reading;
-        const cs = this.streamAddr & CS1_BIT ? 1 : 0;
-        this.streamTime =
-          time + this.transfer(this.streamAddr, WORD_BYTES, time, 0, this.streamChainCycles[cs]);
+        this.streamRefused = this.directMode;
+        if (this.streamRefused) {
+          this.streamTime = time + STREAM_REFUSED_CYCLES;
+        } else {
+          const cs = this.streamAddr & CS1_BIT ? 1 : 0;
+          this.streamTime =
+            time + this.transfer(this.streamAddr, WORD_BYTES, time, 0, this.streamChainCycles[cs]);
+        }
       } else {
         this.streamState = StreamState.Idle;
         this.pushStreamWord();
@@ -267,7 +290,7 @@ export class RP2350XIPCache<ChipType extends IRPChip = IRPChip>
 
   private pushStreamWord() {
     const tail = (this.streamFifoHead + this.streamFifoLevel) % STREAM_FIFO_WORDS;
-    this.streamFifo[tail] = this.rpchip.readXipWord(this.streamAddr);
+    this.streamFifo[tail] = this.streamRefused ? 0 : this.rpchip.readXipWord(this.streamAddr);
     this.streamFifoLevel++;
     this.streamAddr = (this.streamAddr + WORD_BYTES) & STREAM_ADDR_MASK;
     this.streamCtr--;
@@ -502,6 +525,8 @@ export class RP2350XIPCache<ChipType extends IRPChip = IRPChip>
     this.streamFifoLevel = s.i32(this.streamFifoLevel);
     this.streamState = s.i32(this.streamState) as StreamState;
     this.streamTime = s.i53(this.streamTime);
+    this.directMode = s.bool(this.directMode);
+    this.streamRefused = s.bool(this.streamRefused);
     s.i32array(this.tags, SETS * WAYS);
     this.lfsr = s.i32(this.lfsr);
     s.i32array(this.headerCycles, 2);

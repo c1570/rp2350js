@@ -158,7 +158,13 @@ const OMIT_BOTH = SAVE_STATE_OMIT_FLASH | SAVE_STATE_OMIT_PSRAM;
 function programFlashByte(chip: RP2350, address: number, byte: number) {
   const frame = (bytes: number[]) => {
     chip.writeUint32(0x400d0000, 0x05); // QMI DIRECT_CSR: ASSERT_CS0N | EN
-    for (const b of bytes) chip.writeUint32(0x400d0004, b);
+    for (const b of bytes) {
+      chip.writeUint32(0x400d0004, b | 0x100000); // DIRECT_TX with NOPUSH
+      while (chip.readUint32(0x400d0000) & 2) {
+        chip.core[0].addCycles(1);
+        chip.stepThings(1);
+      }
+    }
     chip.writeUint32(0x400d0000, 0);
   };
   frame([0x06]); // WREN

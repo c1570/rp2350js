@@ -54,7 +54,8 @@ RISC-V Platform Timer (64-bit mtime/mtimecmp, drives MIP.MTIP and SIO_IRQ_MTIMEC
 PLL_SYS_BASE *
 PLL_USB_BASE
 XIP_CTRL_BASE (including the stream reader, hardware-checked)
-XIP_QMI_BASE *
+XIP_QMI_BASE * (direct-mode FIFOs, timing and DMA requests hardware-checked)
+XIP_AUX_BASE
 WATCHDOG_BASE
 TRNG_BASE
 SHA256_BASE
@@ -92,7 +93,7 @@ QMI address translation
 SIO: secure vs. insecure, SIO_NONSEC_BASE (only the doorbell registers are modelled in the non-secure window)
 TMDS Encoder
 XIP_MAINTENANCE_BASE (cache maintenance writes are handled)
-XIP_AUX_BASE: QMI direct-mode FIFOs (the stream FIFO is there)
+QMI direct mode: bus errors for memory-mapped accesses while it is enabled
 RP2040: XIP_CTRL_BASE (cache control, stream reader)
 XOSC_BASE
 ACCESSCTRL_BASE

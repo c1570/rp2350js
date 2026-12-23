@@ -9,7 +9,7 @@ export const SERIALIZATION_QUIRK_ENDIAN_DEPENDENT = 1 << 5;
 export const SERIALIZATION_QUIRK_PLATFORM_DEPENDENT = 1 << 6;
 
 export const SAVE_STATE_MAGIC = 0x52505353;
-export const SAVE_STATE_VERSION = 14;
+export const SAVE_STATE_VERSION = 15;
 // Header flags. _FLASH/_PSRAM: the image is in the state. _WRITTEN: something had
 // written the image when the state was taken, so it no longer equals the firmware
 // image. An image that is not in the state is left alone by unserialize(), which is

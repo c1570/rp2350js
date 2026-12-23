@@ -185,7 +185,7 @@ const EXEMPT: Record<string, string> = {
   // Saved by SimulationClock.transferState() through the alarm registry.
   ClockAlarm: 'alarm state is saved by its clock',
   RP2350OTPData: 'read-only window onto RP2350OTP.fuse',
-  RP2350XIPAux: 'window onto the stream FIFO of RP2350XIPCache',
+  RP2350XIPAux: 'window onto the FIFOs of RP2350XIPCache and RPXIPQMI',
   InterpolatorConfig: 'scratch, re-decoded from ctrl before every use',
   // Its only mutable field, rawWriteValue, is set and consumed within one MMIO write.
   BasePeripheral: 'no state of its own',
@@ -293,8 +293,8 @@ const CONSTANT_FIELDS: Record<string, string[]> = {
     'xipUnchargedStall',
     'watchdogResetPending',
   ],
-  // Timing options the chip copies in from RP2350Options at construction.
-  RPXIPQMI: ['flashBusyTiming', 'directTiming'],
+  // Timing option the chip copies in from RP2350Options at construction.
+  RPXIPQMI: ['flashBusyTiming'],
   // The device on the USB host port is host-side, plugged in by the embedding program
   // (like USBCDC).
   RPUSBController: ['device', 'deviceAttached'],

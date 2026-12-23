@@ -12,13 +12,39 @@ const QMI_RX = QMI + 0x08;
 const SS_CTRL = 0x40030000 + 0x1c; // GPIO_QSPI_SS_CTRL
 const NOPUSH = 0x100000; // QMI_DIRECT_TX_NOPUSH (bit 20)
 
+const BUSY = 1 << 1;
+const TXFULL = 1 << 10;
+
+/** Lets time pass while direct mode shows one of the flags. */
+function waitWhile(chip: RP2350, flags: number) {
+  for (let i = 0; chip.readUint32(QMI) & flags; i++) {
+    if (i > 10000) throw new Error('QMI does not get ready');
+    chip.core[0].addCycles(1);
+    chip.stepThings(1);
+  }
+}
+
+/** Pushes a record as soon as there is room for it. */
+function push(chip: RP2350, record: number) {
+  waitWhile(chip, TXFULL);
+  chip.writeUint32(QMI_TX, record);
+}
+
+/** Sends a record and returns what it received. */
+function exchange(chip: RP2350, record: number) {
+  push(chip, record);
+  waitWhile(chip, BUSY);
+  return chip.readUint32(QMI_RX);
+}
+
 function setup() {
   const chip = new RP2350();
   const cs = (on: boolean) => {
+    waitWhile(chip, BUSY);
     chip.writeUint32(SS_CTRL, 0x1f | ((on ? 2 : 3) << 12));
     chip.writeUint32(QMI, 0x01); // direct mode on; the model samples CS lazily on QMI writes
   };
-  const tx = (b: number) => chip.writeUint32(QMI_TX, b);
+  const tx = (b: number) => push(chip, b);
   /** One CS frame of NOPUSH records. */
   const frame = (bytes: number[]) => {
     cs(true);
@@ -83,34 +109,19 @@ describe('RP2350 QMI direct-mode flash model', () => {
     chip.flash.fill(0xff, 0x40010, 0x40020);
     wren();
     cs(true);
-    tx(0x02); // PAGE_PROGRAM
-    tx(0x04);
-    tx(0x00);
-    tx(0x10); // addr 0x040010
-    tx(0x0f);
-    tx(0xf0); // data
+    // PAGE_PROGRAM at 0x040010
+    for (const b of [0x02, 0x04, 0x00, 0x10, 0x0f, 0xf0]) tx(b | NOPUSH);
     cs(false);
     expect(chip.flash[0x40010]).toBe(0x0f); // 0xff & 0x0f
     expect(chip.flash[0x40011]).toBe(0xf0);
-    while (((chip.readUint32(QMI) >>> 16) & 1) === 0) {
-      chip.readUint32(QMI_RX); // drain programming dummies (RXEMPTY = bit 16)
-    }
     cs(true);
-    tx(0x03); // READ
-    tx(0x04);
-    tx(0x00);
-    tx(0x10); // addr
-    tx(0x00);
-    tx(0x00); // two data clocks
+    // Every record without NOPUSH receives a byte: opcode, address, 2 data
+    const received = [0x03, 0x04, 0x00, 0x10, 0x00, 0x00].map((b) => exchange(chip, b));
     cs(false);
-    // Every pushed clock shifts in one RX byte: opcode + 3 address + 2 data
-    expect((chip.readUint32(QMI) >>> 18) & 7).toBe(6); // CSR RXLEVEL
-    for (let i = 0; i < 4; i++) expect(chip.readUint32(QMI_RX)).toBe(0xff); // opcode + address
-    expect(chip.readUint32(QMI_RX)).toBe(0x0f);
-    expect(chip.readUint32(QMI_RX)).toBe(0xf0);
+    expect(received).toEqual([0xff, 0xff, 0xff, 0xff, 0x0f, 0xf0]);
   });
 
-  it('RDSR reports WEL after WREN (WIP always 0 — synchronous model)', () => {
+  it('RDSR reports WEL after WREN (WIP always 0 without flashBusyTiming)', () => {
     const { wren, status } = setup();
     wren();
     expect(status()).toBe(0x02); // WEL=1, WIP=0
@@ -177,6 +188,7 @@ describe('RP2350 QMI direct-mode flash model', () => {
     chip.writeUint32(QMI_TX, 0x9f | NOPUSH);
     chip.writeUint32(QMI, 0x05);
     for (let i = 0; i < 3; i++) chip.writeUint32(QMI_TX, 0);
+    waitWhile(chip, BUSY);
     chip.writeUint32(QMI, 0);
     expect([0, 1, 2].map(() => chip.readUint32(QMI_RX))).toEqual([0xef, 0x40, 0x18]);
   });
@@ -207,12 +219,12 @@ describe('RP2350 QMI direct-mode flash model', () => {
   });
 
   // boot2 (boot2_w25q080) runs its status-register cycle in direct mode with
-  // AUTO_CS0N: each run of pushes is one frame, ended when the CPU polls the CSR.
+  // AUTO_CS0N: each run of pushes is one frame, which ends when BUSY goes low.
   const AUTO_CS0N = 0x41; // AUTO_CS0N | EN
 
   function autoFrame(chip: RP2350, bytes: number[]) {
     for (const b of bytes) chip.writeUint32(QMI_TX, b);
-    chip.readUint32(QMI); // wait_qmi_ready: the drained FIFO ends the frame
+    waitWhile(chip, BUSY);
     return bytes.map(() => chip.readUint32(QMI_RX));
   }
 
@@ -282,11 +294,8 @@ describe('RP2350 PSRAM (QMI CS1 + XIP window 0x11000000)', () => {
 
   it('answers the APS6404L READ ID sequence (KGD 0x5d, EID 0x52)', () => {
     const chip = new RP2350();
-    const rx: number[] = [];
     chip.writeUint32(QMI, EN | ASSERT_CS1N);
-    chip.writeUint32(QMI_TX, 0x9f);
-    for (let i = 0; i < 6; i++) chip.writeUint32(QMI_TX, 0xff);
-    for (let i = 0; i < 7; i++) rx.push(chip.readUint32(QMI_RX));
+    const rx = [0x9f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff].map((b) => exchange(chip, b));
     chip.writeUint32(QMI, EN);
     expect(rx[4]).toBe(0x0d); // MFID
     expect(rx[5]).toBe(0x5d);
@@ -295,41 +304,37 @@ describe('RP2350 PSRAM (QMI CS1 + XIP window 0x11000000)', () => {
 
   const AUTO_CS1N = 0x80;
 
-  function readId(chip: RP2350, pushes: number) {
-    chip.writeUint32(QMI_TX, 0x9f);
-    for (let i = 1; i < pushes; i++) chip.writeUint32(QMI_TX, 0xff);
-    const rx: number[] = [];
-    for (let i = 0; i < pushes; i++) rx.push(chip.readUint32(QMI_RX));
-    return rx;
+  /** Opcode and address without RX data, then the three ID bytes, all as one run of pushes. */
+  function readId(chip: RP2350) {
+    for (const b of [0x9f, 0xff, 0xff, 0xff]) push(chip, b | NOPUSH);
+    for (let i = 0; i < 3; i++) push(chip, 0xff);
+    waitWhile(chip, BUSY);
+    return [0, 1, 2].map(() => chip.readUint32(QMI_RX));
   }
 
   it('a CSR write that keeps ASSERT_CS1N set (e.g. CLKDIV change) does not restart the frame', () => {
     const chip = new RP2350();
     chip.writeUint32(QMI, EN | ASSERT_CS1N);
-    chip.writeUint32(QMI_TX, 0x9f);
-    for (let i = 0; i < 3; i++) chip.writeUint32(QMI_TX, 0xff);
+    for (const b of [0x9f, 0xff, 0xff, 0xff]) exchange(chip, b);
     chip.writeUint32(QMI, EN | ASSERT_CS1N | (30 << 22));
-    for (let i = 0; i < 3; i++) chip.writeUint32(QMI_TX, 0xff);
-    const rx: number[] = [];
-    for (let i = 0; i < 7; i++) rx.push(chip.readUint32(QMI_RX));
-    expect(rx.slice(4)).toEqual([0x0d, 0x5d, 0x52]);
+    const rx = [0, 1, 2].map(() => exchange(chip, 0xff));
+    expect(rx).toEqual([0x0d, 0x5d, 0x52]);
   });
 
   it('deasserting and reasserting ASSERT_CS1N starts a fresh frame', () => {
     const chip = new RP2350();
     chip.writeUint32(QMI, EN | ASSERT_CS1N);
-    expect(readId(chip, 7)[5]).toBe(0x5d);
+    expect(readId(chip)[1]).toBe(0x5d);
     chip.writeUint32(QMI, EN);
     chip.writeUint32(QMI, EN | ASSERT_CS1N);
-    expect(readId(chip, 7)[5]).toBe(0x5d);
+    expect(readId(chip)[1]).toBe(0x5d);
   });
 
-  it('AUTO_CS1N: pushes back-to-back form one frame, observing the drained FIFO ends it', () => {
+  it('AUTO_CS1N: pushes back-to-back form one frame, which ends with BUSY', () => {
     const chip = new RP2350();
     chip.writeUint32(QMI, EN | AUTO_CS1N);
-    expect(readId(chip, 7).slice(4)).toEqual([0x0d, 0x5d, 0x52]);
-    chip.readUint32(QMI); // software waits for !BUSY: CS1 deasserts
-    expect(readId(chip, 7).slice(4)).toEqual([0x0d, 0x5d, 0x52]);
+    expect(readId(chip)).toEqual([0x0d, 0x5d, 0x52]);
+    expect(readId(chip)).toEqual([0x0d, 0x5d, 0x52]);
   });
 
   it('maps 8MiB of read/write memory at 0x11000000, separate from flash', () => {

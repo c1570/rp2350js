@@ -155,14 +155,6 @@ describe('RP2350 XIP cache timing model', () => {
     expect(cost(other)).toBe(RESET_UNCACHED);
   });
 
-  it('charges direct-mode TX records for their serial clocks', () => {
-    const { chip } = setup();
-    const before = chip.core[0].getCycles();
-    chip.writeUint32(QMI, (6 << 22) | 0x01); // CLKDIV 6, EN
-    chip.writeUint32(QMI_TX, 0x9f | NOPUSH);
-    expect(chip.core[0].getCycles() - before).toBe(8 * 6);
-  });
-
   it('leaves cores alone when the model is off', () => {
     const chip = new RP2350();
     chip.currentCore = 0;
@@ -176,7 +168,14 @@ describe('RP2350 XIP cache timing model', () => {
 describe('RP2350 flash busy timing', () => {
   function statusAfterErase(flashBusyTiming: boolean, waitNanos: number, cmd = 0x20) {
     const chip = new RP2350({ flashBusyTiming });
+    const waitWhileBusy = () => {
+      while (chip.readUint32(QMI) & 2) {
+        chip.core[0].addCycles(1);
+        chip.stepThings(1);
+      }
+    };
     const cs = (on: boolean) => {
+      waitWhileBusy();
       chip.writeUint32(SS_CTRL, 0x1f | ((on ? 2 : 3) << 12));
       chip.writeUint32(QMI, 0x01);
     };

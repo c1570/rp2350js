@@ -411,7 +411,7 @@ export class RP2350 implements IRPChip {
     0x50200: this.pio[0],
     0x50300: this.pio[1],
     0x50400: this.pio[2],
-    0x50500: new RP2350XIPAux(this, 'XIP_AUX_BASE', this.xipCtrl),
+    0x50500: new RP2350XIPAux(this, 'XIP_AUX_BASE', this.xipCtrl, this.xipQmi),
   };
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars, @typescript-eslint/no-empty-function
@@ -437,7 +437,6 @@ export class RP2350 implements IRPChip {
     this.xipQmi.xipCache = this.xipCtrl;
     this.xipTiming = options.xipTiming ?? false;
     this.xipChargeCores = this.xipTiming;
-    this.xipQmi.directTiming = this.xipTiming;
     this.xipQmi.flashBusyTiming = options.flashBusyTiming ?? false;
     this.coreArch = options.coreArch ?? 'riscv';
     this.isArmCore = this.coreArch === 'arm';
@@ -582,6 +581,7 @@ export class RP2350 implements IRPChip {
     this.timer0.resetSource();
     this.timer1.resetSource();
     this.xipCtrl.reset();
+    this.xipQmi.reset();
   }
 
   /** ADC, DMA, I2C, PIO, SHA-256, SPI, UART and USB controller are the blocks whose reset is modelled. */
@@ -816,13 +816,6 @@ export class RP2350 implements IRPChip {
     this.xipFetching = false;
   }
 
-  /** Stalls the current core for a direct-mode QMI transfer (see RPXIPQMI). */
-  chargeXipStall(cycles: number) {
-    if (this.xipChargeCores) {
-      this.core[this.currentCore].addCycles(cycles);
-    }
-  }
-
   /** True for XIP addresses (0x10000000..0x1fffffff) that hit the CS1 PSRAM window
    * (any alias except the cache-maintenance one). */
   private isPsramAddress(address: Uint32): boolean {
@@ -1040,8 +1033,8 @@ export class RP2350 implements IRPChip {
   }
 
   /**
-   * The PIOs, SPIs, the ADC and the XIP stream reader ask for what their FIFOs have or need, and the SHA-256 core
-   * asks for a block until it gets one; PWM wraps are over once sent.
+   * The PIOs, SPIs, the ADC, the XIP stream reader and the QMI ask for what their FIFOs have or
+   * need, and the SHA-256 core asks for a block until it gets one; PWM wraps are over once sent.
    */
   dma_restartRequests(dreq: number): number {
     if (dreq <= DREQChannel2350.DREQ_PIO2_RX3) return this.pio[dreq >>> 3].dmaRequests(dreq & 7);
@@ -1050,6 +1043,8 @@ export class RP2350 implements IRPChip {
     }
     if (dreq === DREQChannel2350.DREQ_ADC) return this.adc.restartRequests();
     if (dreq === DREQChannel2350.DREQ_XIP_STREAM) return this.xipCtrl.streamRequests;
+    if (dreq === DREQChannel2350.DREQ_XIP_QMITX) return this.xipQmi.txRequests;
+    if (dreq === DREQChannel2350.DREQ_XIP_QMIRX) return this.xipQmi.rxRequests;
     return dreq === DREQChannel2350.DREQ_SHA256 ? this.sha256.requests : 0;
   }
 

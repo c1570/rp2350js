@@ -52,12 +52,6 @@ export interface IRPChip {
    */
   invalidateFlashDecode(address: number, len: number): void;
 
-  /**
-   * Stall the executing core for a direct-mode QMI transfer, when XIP latency is
-   * modelled. RP2040 does not model it and implements it as a no-op.
-   */
-  chargeXipStall(cycles: number): void;
-
   /** The flash or PSRAM word at an offset into the XIP address space, without any timing. */
   readXipWord(offset: number): number;
 
