@@ -2,7 +2,7 @@
 // Runs benchmark firmware on RP2040 / RP2350-ARM / RP2350-RISC-V,
 // captures UART output, measures cycles/sec.
 //
-// Build: gcc -O3 -Wall test/benchmark/run-bench.c -o build/transpile/cpu-bench -lm
+// Build: gcc -O3 -ffp-contract=off -Wall test/benchmark/run-bench.c -o build/transpile/cpu-bench -lm
 //   (run from repo root; the #include path is relative to repo root via -I.)
 // Usage: build/transpile/cpu-bench [--pio] [targetCycles] [hexDir]
 // With --pio the firmware runs its PIO mode (selected by GPIO 28 being pulled high); see run-bench.js.

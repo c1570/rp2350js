@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from 'vitest';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import { join } from 'path';
 
 // Node-vs-C parity smoke test: runs cts2c-ensure-parity.ts for a short 5M cycles on
@@ -54,7 +54,7 @@ function runParity(
   xipTiming = false,
   cycles = CYCLES
 ) {
-  return execFileSync(
+  const result = spawnSync(
     'npx',
     ['tsx', SCRIPT, hexFile, String(cycles), coreArch, ...(restoreAt ? [String(restoreAt)] : [])],
     {
@@ -68,6 +68,17 @@ function runParity(
       },
     }
   );
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    // The script explains the divergence at the end of its output, and vitest shortens
+    // long values: put that end into the message, which it prints in full.
+    const tail = (text: string) => text.trimEnd().split('\n').slice(-40).join('\n');
+    throw new Error(
+      `${SCRIPT} ${hexFile} failed (status ${result.status}, signal ${result.signal}):\n` +
+        `${tail(result.stdout)}\n${tail(result.stderr)}`
+    );
+  }
+  return result.stdout;
 }
 
 describeParity('cts2c Node-vs-C parity (blink_simple, 5M cycles)', () => {

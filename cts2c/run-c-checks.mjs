@@ -48,7 +48,9 @@ const SCHEDULE =
   /small_state step=100000 ok=1[\s\S]*state step=100000 ok=1[\s\S]*rewind step=\d+ ok=1/;
 
 function build(source, binary, flags) {
-  const result = spawnSync('gcc', [...flags, source, '-o', binary, '-lm'], { encoding: 'utf8' });
+  // -ffp-contract=off: round like JavaScript, see cts2c-ensure-parity.ts.
+  const args = ['-ffp-contract=off', ...flags, source, '-o', binary, '-lm'];
+  const result = spawnSync('gcc', args, { encoding: 'utf8' });
   if (result.status !== 0) {
     console.error(`${source}: gcc exited with ${result.status}`);
     console.error((result.stderr || '').split('\n').slice(-15).join('\n'));

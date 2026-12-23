@@ -57,10 +57,13 @@ function ensureCHarness() {
     execSync('npm run cts2c:full', { cwd: ROOT, stdio: 'inherit' });
   }
   console.log('[build] compiling C harness...');
-  execSync(`gcc -O3 -Wall -Ibuild/transpile ${C_HARNESS_SRC} -o ${C_HARNESS_BIN} -lm`, {
-    cwd: ROOT,
-    stdio: 'inherit',
-  });
+  execSync(
+    `gcc -O3 -ffp-contract=off -Wall -Ibuild/transpile ${C_HARNESS_SRC} -o ${C_HARNESS_BIN} -lm`,
+    {
+      cwd: ROOT,
+      stdio: 'inherit',
+    }
+  );
 }
 
 function parseJSON<T>(stdout: string): T {

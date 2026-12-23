@@ -1,5 +1,5 @@
 // C variant of emulator-run.ts, using the cts2c-transpiled emulator.
-// Build: gcc -O3 -o demo/emulator-run demo/emulator-run.c -lm
+// Build: gcc -O3 -ffp-contract=off -o demo/emulator-run demo/emulator-run.c -lm
 // (needs build/transpile/rp2350js-c.h — run `npm run cts2c:full` first)
 
 #include "../build/transpile/rp2350js-c.h"

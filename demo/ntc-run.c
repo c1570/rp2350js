@@ -1,7 +1,7 @@
 // C port of ntc-run.ts: a 5-chip co-simulation driving a Commodore 64 built from
 // RP2040/RP2350 microcontrollers ("cnm64"), wired together via a virtual GPIO bus.
 //
-// Build: gcc -O3 -o demo/ntc-run demo/ntc-run.c -lm
+// Build: gcc -O3 -ffp-contract=off -o demo/ntc-run demo/ntc-run.c -lm
 
 #include "../build/transpile/rp2350js-c.h"
 

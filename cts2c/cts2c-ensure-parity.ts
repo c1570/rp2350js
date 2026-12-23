@@ -22,6 +22,8 @@
 
 import { RP2040, RP2350 } from '../src';
 import { execSync, spawnSync } from 'child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'fs';
+import { cpus, tmpdir } from 'os';
 import { join } from 'path';
 import { SAVE_STATE_HEADER_WORDS } from '../src/utils/save-state';
 
@@ -88,6 +90,8 @@ interface SaveRestoreRun {
   /** The state with both images in, taken one step later. */
   fullState: StateCrc;
   blocks: BlockCrc[];
+  /** The bytes behind `state`; only the Node side has them at hand. */
+  stateBytes?: Uint8Array;
 }
 
 interface RegDump {
@@ -239,6 +243,7 @@ function runNodeSaveRestore(
   const blocks: BlockCrc[] = [];
   let state: StateCrc | undefined;
   let fullState: StateCrc | undefined;
+  let stateBytes: Uint8Array | undefined;
   let saved: Uint8Array | undefined;
   let steps = 0;
 
@@ -259,6 +264,7 @@ function runNodeSaveRestore(
         const smallSaved = new Uint8Array(smallSize);
         const smallOk = mcu.serialize(smallSaved, smallSize);
         state = { ...stateOf(smallSaved), step: steps, ok: smallOk, size: smallSize };
+        stateBytes = smallSaved.subarray(0, state.bytes);
 
         startInflight(mcu);
         const size = mcu.serializeSize();
@@ -293,7 +299,7 @@ function runNodeSaveRestore(
     }
     break;
   }
-  return { state: state!, fullState: fullState!, blocks };
+  return { state: state!, fullState: fullState!, blocks, stateBytes };
 }
 
 // ─── Node register dump ──────────────────────────────────────────────
@@ -335,9 +341,10 @@ function dumpNodeRegs(
 }
 
 // ─── C harness runner ─────────────────────────────────────────────────
-function runHarness(args: string[]): string {
+function runHarness(args: string[], env: Record<string, string> = {}): string {
   const result = spawnSync(HARNESS_BIN, args, {
     cwd: ROOT,
+    env: { ...process.env, ...env },
     encoding: 'utf8',
     maxBuffer: 100 * 1024 * 1024,
   });
@@ -635,6 +642,42 @@ function firstReplayMismatch(blocks: BlockCrc[], rewindBlock: number): BlockCrc 
   return null;
 }
 
+/**
+ * Prints the words in which the two sides' states differ. Most multi-word fields are
+ * doubles, so each word also comes with the doubles it could be the low or high half of.
+ */
+function printStateDifference(node: Uint8Array, harnessArgs: string[]) {
+  const dir = mkdtempSync(join(tmpdir(), 'cts2c-state-'));
+  try {
+    const file = join(dir, 'c.bin');
+    runHarness(harnessArgs, { CTS2C_STATE_DUMP: file });
+    const c = readFileSync(file);
+    const a = new DataView(node.buffer, node.byteOffset, node.byteLength);
+    const b = new DataView(c.buffer, c.byteOffset, c.byteLength);
+    const length = Math.min(a.byteLength, b.byteLength);
+    const differing: number[] = [];
+    for (let i = 0; i + 4 <= length; i += 4) {
+      if (a.getUint32(i, true) !== b.getUint32(i, true)) differing.push(i);
+    }
+    const gcc = spawnSync('gcc', ['--version'], { encoding: 'utf8' }).stdout?.split('\n')[0];
+    console.log(
+      `Node ${process.version}, ${process.arch}, ${cpus()[0]?.model ?? 'unknown CPU'}, ${gcc}`
+    );
+    console.log(`${differing.length} state words differ, at byte offset (Node / C):`);
+    for (const i of differing.slice(0, 20)) {
+      const doubles = [i, i - 4]
+        .filter((at) => at >= 0 && at + 8 <= length)
+        .map((at) => `${a.getFloat64(at, true)} / ${b.getFloat64(at, true)}`);
+      console.log(
+        `  ${i}: ${fmtReg(a.getUint32(i, true))} / ${fmtReg(b.getUint32(i, true))}` +
+          `  as a double's low word ${doubles[0]}, high word ${doubles[1]}`
+      );
+    }
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+}
+
 function checkSaveRestore(
   hexFile: string,
   cycles: number,
@@ -714,6 +757,18 @@ function checkSaveRestore(
       );
     }
   }
+  if (node.state.crc !== c.state.crc && node.stateBytes) {
+    printStateDifference(node.stateBytes, [
+      hexFile,
+      String(cycles),
+      String(blockSize),
+      '0',
+      '0',
+      '100',
+      coreArch,
+      String(restoreAt),
+    ]);
+  }
   if (failed) process.exit(1);
 
   const replayed = c.blocks.filter((b) => b.phase === 1).length;
@@ -757,7 +812,9 @@ async function main() {
   } else {
     console.log('[build] cts2c + gcc...');
     execSync('npm run cts2c:full', { cwd: ROOT, stdio: 'pipe' });
-    execSync(`gcc -O3 -Wall ${HARNESS_SRC} -o ${HARNESS_BIN} -lm`, {
+    // JavaScript rounds a product before adding to it. gcc merges the two into one fused
+    // operation where the target CPU has it, which changes the last bit of clock times.
+    execSync(`gcc -O3 -ffp-contract=off -Wall ${HARNESS_SRC} -o ${HARNESS_BIN} -lm`, {
       cwd: ROOT,
       stdio: 'pipe',
     });

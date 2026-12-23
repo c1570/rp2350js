@@ -30,6 +30,11 @@ The C version achieves 2-4x the speed of the Node/TS version.
 `demo/emulator-run.c` is a C port of `demo/emulator-run.ts` showing how to drive the
 generated emulator: UART output, GPIO listeners, stepping.
 
+Compile with `-ffp-contract=off`. Where the target CPU has fused multiply-add
+(`-march=native`, `-march=x86-64-v3`, 64-bit ARM), gcc otherwise uses it, which rounds
+differently from JavaScript: clock times then differ in the last bit, and save states are no
+longer the same bytes as Node's.
+
 For USB host mode, attach the emulated stick (`check_usb_host_msc()` in `helper-checks.c` is a
 complete example):
 

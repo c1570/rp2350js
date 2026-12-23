@@ -164,6 +164,13 @@ int main(int argc, char** argv) {
         uint32_t smallWords = smallState ? ((uint32_t*)smallState)[5] : 0;
         fprintf(stderr, "small_state step=%ld ok=%d size=%d total_words=%u crc32=0x%08x\n", steps,
                 smallOk, smallSize, smallWords, crc32_bytes(smallState, (8 + (size_t)smallWords) * 4));
+        // For the parity script, which compares the bytes when the CRCs differ.
+        const char* dumpPath = getenv("CTS2C_STATE_DUMP");
+        FILE* dump = dumpPath ? fopen(dumpPath, "wb") : NULL;
+        if (dump) {
+          fwrite(smallState, 4, 8 + (size_t)smallWords, dump);
+          fclose(dump);
+        }
         free(smallState);
 
         if (isRp2040) rp2040_start_inflight(rp2040Mcu); else rp2350_start_inflight(mcu);
