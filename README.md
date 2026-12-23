@@ -18,6 +18,7 @@ This is a much improved fork of Uri Shaked's [rp2040js](https://github.com/wokwi
 - runs **[Connomore64](https://github.com/c1570/Connomore64)** main and video mcu (dual core, PIO, DMA)
 - runs **MicroPython** (both RISC-V and ARM variants)
 - boots **[Linux](https://github.com/Mr-Bossman/pi-pico2-linux)** (RISC-V nommu, from flash + 8MB PSRAM)
+- **USB host mode** with an emulated mass-storage stick (`USBMSCDevice`; runs TinyUSB host firmware, timing close to an RP2350A, see [usb_host_probe](/test/usb_host_probe/README.md))
 - **GDB interface** ("monitor" outputting PIO/GPIO info; memory watch not supported)
 - **MCP server** and **Agent Skill** for interfacing with coding agents (features similar to GDB); register MCP with, e.g., `opencode mcp add` and `npx ts-node demo/mcp-server.ts`; for skill CLI helper see .opencode/.claude
 - built-in cycle profiler using markers in the RP's firmware

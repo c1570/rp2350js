@@ -148,11 +148,29 @@ From the end of one transaction to the end of the next (µs), 120 samples per ru
 | Last data read → CSW in | 17.20 / 17.28 / 80.56 (no NAKs; the maximum is a frame boundary) |
 | Last data written → CSW in (1-block WRITE10) | 323–345 / 386–390 / 128,600–144,600 |
 
-### TinyUSB 0.18.0 MSC (release build, clk_sys 150 MHz)
+### TinyUSB MSC (release build, clk_sys 150 MHz)
+
+The throughput depends on the TinyUSB version. The Pico SDK (up to 2.3.1) comes with 0.18.0, whose
+host driver is slow; the controller itself nearly fills the full-speed bus.
+
+| TinyUSB | READ10, 127 blocks | WRITE10, 64 blocks | Handler, median cycles READ / WRITE | Handler, share of one core READ / WRITE |
+|---|---|---|---|---|
+| 0.18.0 | 63 kB/s | 63 kB/s | 365 / 367 | 0.24 % |
+| 0.21.0 | 1208–1209 kB/s | 1202–1204 kB/s | 855 / 776 | 10.8 % / 9.8 % |
+| 0.21.0, emulator | 1199–1200 kB/s | 1194–1195 kB/s | 834 / 770 | 10.5 % / 9.6 % |
+
+- 0.18.0 runs bulk endpoints on the interrupt endpoints, so it moves one 64-byte packet per frame. 0.20.0 has the same
+  throughput (one run).
+- 0.21.0 runs them on EPX: a packet every 52 µs (median). One of 9 READ10 of 64 blocks took 179 ms instead of 27 ms (S).
+- Both take 8 IRQs per block.
+
+To build with another version: `cmake -DPICO_TINYUSB_PATH=<tinyusb> ...`. The logs of 0.21.0 are
+`results/irqload_tinyusb021_*`.
+
+Details for 0.18.0:
 
 | Fact | Program |
 |---|---|
-| Bulk endpoints run on interrupt endpoints, so one 64-byte packet per frame: 63 kB/s for READ10 and WRITE10 | irqload |
 | 8 IRQs per block (one BUFF_STATUS per packet, plus CBW and CSW per command), 1000 µs apart (median) | irqload |
 | Handler: median 365 cycles READ, 367 WRITE (353–473), without exception entry/exit; 0.24 % of one core | irqload |
 | The same with the handler in scratch X: median 362 for both, so 3–5 cycles are instruction fetches and data accesses colliding on an SRAM bank | irqload, sections renamed |

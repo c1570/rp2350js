@@ -1,0 +1,114 @@
+[     7621] irqload: clk_sys 150000000 Hz, TinyUSB 0.21.0, release build
+[   599284] irqload: enumeration and MSC mount: 591615 us from tuh_init, first IRQ at 150028 us
+[   599372]     49 IRQs; by INTS bit: BUFF_STATUS=33 TRANS_COMPLETE=48 CONN_DIS=1
+[   599500]     BUFF_STATUS bits at entry: bit0=33
+[   599574]     handler cycles: min 264 median 526 max 1049 (n=49)
+[   599622]     time in handler 174 us of 591615 us: 0.02 % of one core
+[   599759]     spacing us: min 14 median 23 max 219311 (n=48)
+[   599804]     spacing histogram (from..to us, 0 = open): 0..20:14 20..100:20 100..500:11 2100..5000:1 100000..0:2
+[   711373] irqload: round 1
+[   743838] irqload: READ10 of 64 blocks: 64 blocks in 27443 us = 1194 kB/s, 8.03 IRQs per block
+[   744077]     514 IRQs; by INTS bit: BUFF_STATUS=514 TRANS_COMPLETE=3
+[   744895]     BUFF_STATUS bits at entry: bit0=514
+[   745138]     handler cycles: min 523 median 855 max 1191 (n=514)
+[   745186]     time in handler 2933 us of 27443 us: 10.68 % of one core
+[   745507]     spacing us: min 28 median 52 max 431 (n=513)
+[   745551]     spacing histogram (from..to us, 0 = open): 20..100:511 100..500:2
+[   745598]     latency us: submit->CBW sent 35, CBW->first data 431, last data->CSW 28, CSW->callback 7
+[   745708]     gaps between data packets over 1500 us: 0 (0 us beyond 1 ms each); longest 115 us before packet 16
+[   804561] irqload: READ10 of 127 blocks: 127 blocks in 53782 us = 1209 kB/s, 8.01 IRQs per block
+[   804962]     1018 IRQs; by INTS bit: BUFF_STATUS=1018 TRANS_COMPLETE=3
+[   806534]     BUFF_STATUS bits at entry: bit0=1018
+[   806909]     handler cycles: min 520 median 855 max 1190 (n=1018)
+[   806958]     time in handler 5811 us of 53782 us: 10.80 % of one core
+[   807493]     spacing us: min 28 median 52 max 255 (n=1017)
+[   807537]     spacing histogram (from..to us, 0 = open): 20..100:1015 100..500:2
+[   807585]     latency us: submit->CBW sent 35, CBW->first data 255, last data->CSW 28, CSW->callback 8
+[   807740]     gaps between data packets over 1500 us: 0 (0 us beyond 1 ms each); longest 115 us before packet 12
+[   921510] irqload: 256 blocks as 4 READ10 of 64: 256 blocks in 108699 us = 1205 kB/s, 8.03 IRQs per block
+[   922248]     2056 IRQs; by INTS bit: BUFF_STATUS=2056 TRANS_COMPLETE=12
+[   925371]     BUFF_STATUS bits at entry: bit0=2056
+[   926476]     handler cycles: min 520 median 855 max 1190 (n=2056)
+[   926525]     time in handler 11733 us of 108699 us: 10.79 % of one core
+[   927548]     spacing us: min 27 median 52 max 254 (n=2055)
+[   927592]     spacing histogram (from..to us, 0 = open): 20..100:2048 100..500:7
+[   959878] irqload: WRITE10 of 64 blocks: 64 blocks in 27238 us = 1203 kB/s, 8.03 IRQs per block
+[   960117]     514 IRQs; by INTS bit: BUFF_STATUS=514 TRANS_COMPLETE=3
+[   960935]     BUFF_STATUS bits at entry: bit0=514
+[   961180]     handler cycles: min 157 median 775 max 782 (n=514)
+[   961228]     time in handler 2657 us of 27238 us: 9.75 % of one core
+[   961554]     spacing us: min 51 median 52 max 188 (n=513)
+[   961597]     spacing histogram (from..to us, 0 = open): 20..100:512 100..500:1
+[   961645]     latency us: submit->CBW sent 90, CBW->first data 67, last data->CSW 188, CSW->callback 8
+[   961755]     gaps between data packets over 1500 us: 0 (0 us beyond 1 ms each); longest 77 us before packet 18
+[   961824] irqload: round 2
+[   994251] irqload: READ10 of 64 blocks: 64 blocks in 27404 us = 1195 kB/s, 8.03 IRQs per block
+[   994489]     514 IRQs; by INTS bit: BUFF_STATUS=514 TRANS_COMPLETE=3
+[   995307]     BUFF_STATUS bits at entry: bit0=514
+[   995513]     handler cycles: min 522 median 854 max 1191 (n=514)
+[   995562]     time in handler 2933 us of 27404 us: 10.70 % of one core
+[   995883]     spacing us: min 27 median 52 max 430 (n=513)
+[   995926]     spacing histogram (from..to us, 0 = open): 20..100:512 100..500:1
+[   995973]     latency us: submit->CBW sent 35, CBW->first data 430, last data->CSW 27, CSW->callback 8
+[   996084]     gaps between data packets over 1500 us: 0 (0 us beyond 1 ms each); longest 78 us before packet 8
+[  1054941] irqload: READ10 of 127 blocks: 127 blocks in 53789 us = 1208 kB/s, 8.01 IRQs per block
+[  1055343]     1018 IRQs; by INTS bit: BUFF_STATUS=1018 TRANS_COMPLETE=3
+[  1056915]     BUFF_STATUS bits at entry: bit0=1018
+[  1057294]     handler cycles: min 523 median 855 max 1191 (n=1018)
+[  1057344]     time in handler 5811 us of 53789 us: 10.80 % of one core
+[  1057922]     spacing us: min 28 median 52 max 255 (n=1017)
+[  1057966]     spacing histogram (from..to us, 0 = open): 20..100:1015 100..500:2
+[  1058014]     latency us: submit->CBW sent 35, CBW->first data 255, last data->CSW 28, CSW->callback 8
+[  1058169]     gaps between data packets over 1500 us: 0 (0 us beyond 1 ms each); longest 102 us before packet 5
+[  1171838] irqload: 256 blocks as 4 READ10 of 64: 256 blocks in 108598 us = 1206 kB/s, 8.03 IRQs per block
+[  1172577]     2056 IRQs; by INTS bit: BUFF_STATUS=2056 TRANS_COMPLETE=12
+[  1175699]     BUFF_STATUS bits at entry: bit0=2056
+[  1176786]     handler cycles: min 521 median 855 max 1192 (n=2056)
+[  1176835]     time in handler 11733 us of 108598 us: 10.80 % of one core
+[  1177849]     spacing us: min 27 median 52 max 255 (n=2055)
+[  1177893]     spacing histogram (from..to us, 0 = open): 20..100:2050 100..500:5
+[  1210166] irqload: WRITE10 of 64 blocks: 64 blocks in 27225 us = 1203 kB/s, 8.03 IRQs per block
+[  1210405]     514 IRQs; by INTS bit: BUFF_STATUS=514 TRANS_COMPLETE=3
+[  1211223]     BUFF_STATUS bits at entry: bit0=514
+[  1211430]     handler cycles: min 157 median 776 max 782 (n=514)
+[  1211478]     time in handler 2657 us of 27225 us: 9.76 % of one core
+[  1211806]     spacing us: min 51 median 52 max 199 (n=513)
+[  1211850]     spacing histogram (from..to us, 0 = open): 20..100:512 100..500:1
+[  1211897]     latency us: submit->CBW sent 35, CBW->first data 67, last data->CSW 199, CSW->callback 8
+[  1212008]     gaps between data packets over 1500 us: 0 (0 us beyond 1 ms each); longest 91 us before packet 13
+[  1212077] irqload: round 3
+[  1395612] irqload: READ10 of 64 blocks: 64 blocks in 178513 us = 183 kB/s, 8.03 IRQs per block
+[  1395851]     514 IRQs; by INTS bit: BUFF_STATUS=514 TRANS_COMPLETE=3
+[  1396669]     BUFF_STATUS bits at entry: bit0=514
+[  1396913]     handler cycles: min 520 median 855 max 1189 (n=514)
+[  1396962]     time in handler 2933 us of 178513 us: 1.64 % of one core
+[  1397282]     spacing us: min 27 median 52 max 151519 (n=513)
+[  1397327]     spacing histogram (from..to us, 0 = open): 20..100:512 100000..0:1
+[  1397375]     latency us: submit->CBW sent 35, CBW->first data 151519, last data->CSW 27, CSW->callback 8
+[  1397488]     gaps between data packets over 1500 us: 0 (0 us beyond 1 ms each); longest 98 us before packet 1
+[  1456303] irqload: READ10 of 127 blocks: 127 blocks in 53746 us = 1209 kB/s, 8.01 IRQs per block
+[  1456704]     1018 IRQs; by INTS bit: BUFF_STATUS=1018 TRANS_COMPLETE=3
+[  1458276]     BUFF_STATUS bits at entry: bit0=1018
+[  1458663]     handler cycles: min 520 median 855 max 1189 (n=1018)
+[  1458713]     time in handler 5811 us of 53746 us: 10.81 % of one core
+[  1459251]     spacing us: min 28 median 52 max 247 (n=1017)
+[  1459296]     spacing histogram (from..to us, 0 = open): 20..100:1016 100..500:1
+[  1459344]     latency us: submit->CBW sent 35, CBW->first data 247, last data->CSW 28, CSW->callback 8
+[  1459500]     gaps between data packets over 1500 us: 0 (0 us beyond 1 ms each); longest 86 us before packet 17
+[  1573303] irqload: 256 blocks as 4 READ10 of 64: 256 blocks in 108733 us = 1205 kB/s, 8.03 IRQs per block
+[  1574041]     2056 IRQs; by INTS bit: BUFF_STATUS=2056 TRANS_COMPLETE=12
+[  1577164]     BUFF_STATUS bits at entry: bit0=2056
+[  1578140]     handler cycles: min 521 median 854 max 1192 (n=2056)
+[  1578189]     time in handler 11733 us of 108733 us: 10.79 % of one core
+[  1579217]     spacing us: min 28 median 52 max 256 (n=2055)
+[  1579261]     spacing histogram (from..to us, 0 = open): 20..100:2047 100..500:8
+[  1611526] irqload: WRITE10 of 64 blocks: 64 blocks in 27216 us = 1203 kB/s, 8.03 IRQs per block
+[  1611765]     514 IRQs; by INTS bit: BUFF_STATUS=514 TRANS_COMPLETE=3
+[  1612584]     BUFF_STATUS bits at entry: bit0=514
+[  1612827]     handler cycles: min 157 median 775 max 782 (n=514)
+[  1612875]     time in handler 2657 us of 27216 us: 9.76 % of one core
+[  1613203]     spacing us: min 51 median 52 max 199 (n=513)
+[  1613247]     spacing histogram (from..to us, 0 = open): 20..100:512 100..500:1
+[  1613294]     latency us: submit->CBW sent 35, CBW->first data 67, last data->CSW 199, CSW->callback 7
+[  1613405]     gaps between data packets over 1500 us: 0 (0 us beyond 1 ms each); longest 84 us before packet 6
+END_OF_TEST
