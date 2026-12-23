@@ -57,6 +57,14 @@ describe('RP2350 XIP cache timing model', () => {
     expect(cost(CACHED + 0x2010)).toBe(RESET_LINE_MISS);
   });
 
+  it('starts over at a chip reset, like the cycle counts of the cores', () => {
+    const { chip, cost } = setup();
+    chip.core[0].addCycles(1e6);
+    expect(cost(CACHED + 0x1000)).toBe(RESET_LINE_MISS);
+    chip.reset();
+    expect(cost(CACHED + 0x2000)).toBe(RESET_LINE_MISS);
+  });
+
   it('uncached reads transfer 4 bytes every time and never allocate', () => {
     const { cost } = setup();
     expect(cost(UNCACHED + 0x3000)).toBe(RESET_UNCACHED);

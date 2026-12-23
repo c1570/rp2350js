@@ -104,6 +104,9 @@ export class RP2040 implements IRPChip {
   /** RP2040 has no fetch-decode cache, so flash invalidation is a no-op. */
   // eslint-disable-next-line @typescript-eslint/no-empty-function
   invalidateFlashDecode(address: number, len: number) {}
+  readXipWord(offset: number): number {
+    return this.flash32[(offset & (this.flash.length - 1)) >>> 2];
+  }
   /** RP2040 does not model QMI timing. */
   takeXipStall() {
     return 0;

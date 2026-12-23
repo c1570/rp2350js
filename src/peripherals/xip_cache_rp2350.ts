@@ -1,4 +1,6 @@
+import { AlarmCallback, IAlarm } from '../clock/clock';
 import { IRPChip } from '../rpchip';
+import { DREQChannel2350 } from './dma_rp2350';
 import { BasePeripheral, Peripheral } from './peripheral';
 import { SaveStateStream } from '../utils/save-state';
 import { Int53, Uint32 } from '../utils/types';
@@ -10,11 +12,16 @@ const XIP_CTR_HIT = 0x0c;
 const XIP_CTR_ACC = 0x10;
 const XIP_STREAM_ADDR = 0x14;
 const XIP_STREAM_CTR = 0x18;
+const XIP_STREAM_FIFO = 0x1c;
 
 const CTRL_RESET = 0x83;
 const CTRL_RW_MASK = 0xfff;
 const CTRL_EN_SECURE = 1 << 0;
+const STAT_ALWAYS_SET = 1 << 0;
 const STAT_FIFO_EMPTY = 1 << 1;
+const STAT_FIFO_FULL = 1 << 2;
+const STREAM_ADDR_MASK = 0x03fffffc;
+const STREAM_FIFO_WORDS = 2;
 
 // Cache geometry: 16 KiB, two ways of 1024 sets, 8-byte lines.
 const SETS = 1024;
@@ -41,12 +48,24 @@ const TRANSFER_OVERHEAD_CYCLES = 10;
  * back to the core. Instruction fetches overlap it with execution. Fitted likewise. */
 const DATA_TRANSFER_CYCLES = 2;
 
+/** Sys cycles the QMI has to be free of core accesses before the stream reader uses it (given
+ * in the RP2040 datasheet, and in line with an RP2350A). */
+const STREAM_IDLE_CYCLES = 7;
+
 const LINE_BYTES = 8;
 
 function saturate32(count: Int53): Uint32 {
   return count > 0xffffffff ? 0xffffffff : count >>> 0;
 }
 const WORD_BYTES = 4;
+
+enum StreamState {
+  Idle,
+  /** The next word is to be requested at streamTime. */
+  Waiting,
+  /** The QMI delivers a word at streamTime. */
+  Reading,
+}
 
 /**
  * RP2350 XIP cache and its XIP_CTRL registers (datasheet §4.4.1, §4.4.5).
@@ -56,10 +75,14 @@ const WORD_BYTES = 4;
  * many sys cycles the QMI transfer takes. The transfer cost follows the QMI's M0/M1
  * TIMING and RFMT registers (handed in via updateTiming), including chained
  * sequential transfers within the COOLDOWN window.
+ *
+ * The stream reader copies a block of flash into a two-word FIFO in the background, for the
+ * DMA. It bypasses the cache and uses the QMI between the accesses of the cores. Its words
+ * take their time on the QMI even if the chip doesn't model XIP latency.
  */
 export class RP2350XIPCache<ChipType extends IRPChip = IRPChip>
   extends BasePeripheral<ChipType>
-  implements Peripheral
+  implements Peripheral, AlarmCallback
 {
   private ctrl = CTRL_RESET;
   // CTR_HIT and CTR_ACC are these plus fastHits, saturated to 32 bits when read.
@@ -75,6 +98,13 @@ export class RP2350XIPCache<ChipType extends IRPChip = IRPChip>
   private readonly lastFetchWord = new Int32Array(2);
   private streamAddr = 0;
   private streamCtr = 0;
+  private readonly streamFifo = new Uint32Array(STREAM_FIFO_WORDS);
+  private streamFifoHead = 0;
+  private streamFifoLevel = 0;
+  private streamState = StreamState.Idle;
+  /** In sys cycles, see StreamState. */
+  private streamTime: Int53 = 0;
+  private readonly streamAlarm: IAlarm;
 
   /** Tag memory, index way * SETS + set. Survives chip reset, like the silicon. */
   private readonly tags = new Int32Array(SETS * WAYS);
@@ -85,16 +115,22 @@ export class RP2350XIPCache<ChipType extends IRPChip = IRPChip>
   // the QMI timing registers by updateTiming().
   private readonly headerCycles = new Int32Array(2);
   private readonly cyclesPerByte = new Int32Array(2);
+  /** How long a transfer can be continued after its end; -1 = not at all. */
   private readonly cooldownCycles = new Int32Array(2);
+  /** Cost of the data path for a stream word that continues the previous transfer. */
+  private readonly streamChainCycles = new Int32Array(2);
   private readonly pagebreakMask = new Int32Array(2);
 
   // The QMI's last transfer, for chaining and for serialising both cores' misses.
   private qmiBusyUntil: Int53 = 0;
   private chainUntil: Int53 = 0;
   private chainNextAddr = -1;
+  /** End of the last transfer made for a core. */
+  private coreTransferEnd: Int53 = 0;
 
   constructor(rpchip: ChipType, name: string) {
     super(rpchip, name);
+    this.streamAlarm = rpchip.clock.createAlarm(this);
     this.forgetLastLines();
     this.lastFetchWord[0] = -1;
     this.lastFetchWord[1] = -1;
@@ -103,20 +139,43 @@ export class RP2350XIPCache<ChipType extends IRPChip = IRPChip>
     this.updateTiming(1, 0x40000004, 0x1000);
   }
 
+  /**
+   * Ends a streaming read, empties its FIFO, and forgets when the QMI was in use: the cores'
+   * cycle counts start again. The cache and its control register stay as they are.
+   */
+  reset() {
+    this.qmiBusyUntil = 0;
+    this.chainUntil = 0;
+    this.chainNextAddr = -1;
+    this.coreTransferEnd = 0;
+    this.streamAddr = 0;
+    this.streamCtr = 0;
+    this.streamFifoHead = 0;
+    this.streamFifoLevel = 0;
+    this.streamState = StreamState.Idle;
+    this.streamAlarm.cancel();
+  }
+
   readUint32(offset: number) {
     switch (offset) {
       case XIP_CTRL:
         return this.ctrl;
       case XIP_STAT:
-        return STAT_FIFO_EMPTY;
+        return (
+          STAT_ALWAYS_SET |
+          (this.streamFifoLevel === 0 ? STAT_FIFO_EMPTY : 0) |
+          (this.streamFifoLevel === STREAM_FIFO_WORDS ? STAT_FIFO_FULL : 0)
+        );
       case XIP_CTR_HIT:
         return saturate32(this.ctrHit + this.fastHits);
       case XIP_CTR_ACC:
         return saturate32(this.ctrAcc + this.fastHits);
       case XIP_STREAM_ADDR:
-        return this.streamAddr >>> 0;
+        return this.streamAddr;
       case XIP_STREAM_CTR:
         return this.streamCtr;
+      case XIP_STREAM_FIFO:
+        return this.readStreamFifo();
     }
     return super.readUint32(offset);
   }
@@ -134,13 +193,90 @@ export class RP2350XIPCache<ChipType extends IRPChip = IRPChip>
         this.ctrAcc = -this.fastHits;
         return;
       case XIP_STREAM_ADDR:
-        this.streamAddr = value & 0xfffffffc;
+        this.streamAddr = value & STREAM_ADDR_MASK;
         return;
       case XIP_STREAM_CTR:
         this.streamCtr = value & 0x3fffff;
+        if (this.streamCtr === 0) {
+          // Drops the word being read, though the QMI still completes its transfer
+          this.streamState = StreamState.Idle;
+          this.streamAlarm.cancel();
+        } else {
+          this.resumeStream();
+        }
         return;
     }
     super.writeUint32(offset, value);
+  }
+
+  /** Takes a word from the stream FIFO. */
+  readStreamFifo(): Uint32 {
+    const word = this.streamFifo[this.streamFifoHead];
+    if (this.streamFifoLevel > 0) {
+      this.streamFifoHead = (this.streamFifoHead + 1) % STREAM_FIFO_WORDS;
+      this.streamFifoLevel--;
+      this.resumeStream();
+    }
+    return word;
+  }
+
+  /** The words a DMA channel can take from the stream FIFO at once. */
+  get streamRequests() {
+    return this.streamFifoLevel;
+  }
+
+  /** Requests the next word if there is one to read and room for it. */
+  private resumeStream() {
+    if (this.streamState !== StreamState.Idle) return;
+    const now: Int53 = this.rpchip.core[this.rpchip.currentCore].getCycles();
+    this.requestStreamWord(now);
+    this.advanceStream(now);
+  }
+
+  private requestStreamWord(time: Int53) {
+    if (this.streamCtr === 0 || this.streamFifoLevel === STREAM_FIFO_WORDS) return;
+    this.streamState = StreamState.Waiting;
+    this.streamTime = time;
+    this.yieldStreamToCores();
+  }
+
+  private yieldStreamToCores() {
+    const free: Int53 = this.coreTransferEnd + STREAM_IDLE_CYCLES;
+    if (this.streamTime < free) this.streamTime = free;
+  }
+
+  /** Does what the stream reader has to do up to `now`, and sets the alarm for its next step. */
+  private advanceStream(now: Int53) {
+    while (this.streamState !== StreamState.Idle && this.streamTime <= now) {
+      const time: Int53 = this.streamTime;
+      if (this.streamState === StreamState.Waiting) {
+        this.streamState = StreamState.Reading;
+        const cs = this.streamAddr & CS1_BIT ? 1 : 0;
+        this.streamTime =
+          time + this.transfer(this.streamAddr, WORD_BYTES, time, 0, this.streamChainCycles[cs]);
+      } else {
+        this.streamState = StreamState.Idle;
+        this.pushStreamWord();
+        this.requestStreamWord(time);
+      }
+    }
+    if (this.streamState !== StreamState.Idle) {
+      this.streamAlarm.schedule(((this.streamTime - now) * 1e9) / this.rpchip.clkSys);
+    }
+  }
+
+  private pushStreamWord() {
+    const tail = (this.streamFifoHead + this.streamFifoLevel) % STREAM_FIFO_WORDS;
+    this.streamFifo[tail] = this.rpchip.readXipWord(this.streamAddr);
+    this.streamFifoLevel++;
+    this.streamAddr = (this.streamAddr + WORD_BYTES) & STREAM_ADDR_MASK;
+    this.streamCtr--;
+    this.rpchip.dma_requestDREQ(DREQChannel2350.DREQ_XIP_STREAM, 1);
+  }
+
+  /** The stream reader's next step is due. */
+  fire() {
+    this.advanceStream(this.streamTime);
   }
 
   /**
@@ -170,11 +306,16 @@ export class RP2350XIPCache<ChipType extends IRPChip = IRPChip>
       TRANSFER_OVERHEAD_CYCLES;
     // Serial clocks per data byte: 8 single, 4 dual, 2 quad (halved again in DTR)
     this.cyclesPerByte[cs] = ((8 >>> dataWidth) >>> dtr || 1) * clkdiv;
-    this.cooldownCycles[cs] = ((timing >>> 30) & 3) * 64;
+    // The serial clock pauses between two words of a stream unless the last bits of a word
+    // leave enough time to ask for the next one (fitted to an RP2350A, exact for all dividers).
+    const pause = 3 + ((rxDelay - clkdiv) >> 1);
+    this.streamChainCycles[cs] = pause > 1 ? pause : 1;
+    const cooldown = (timing >>> 30) & 3;
+    this.cooldownCycles[cs] = cooldown === 0 ? -1 : cooldown * 64;
     const pagebreak = (timing >>> 28) & 3;
-    // 0 = none, 1 = 256 B, 2 = 4 KiB, 3 = 64 KiB pages
+    // 0 = none, 1 = 256 B, 2 = 1 KiB, 3 = 4 KiB pages
     this.pagebreakMask[cs] =
-      pagebreak === 0 ? 0 : pagebreak === 1 ? ~0xff : pagebreak === 2 ? ~0xfff : ~0xffff;
+      pagebreak === 0 ? 0 : pagebreak === 1 ? ~0xff : pagebreak === 2 ? ~0x3ff : ~0xfff;
   }
 
   /**
@@ -260,7 +401,16 @@ export class RP2350XIPCache<ChipType extends IRPChip = IRPChip>
         this.lastLine[core] = address >>> LINE_SHIFT;
       }
     }
-    return this.transfer(address & ~(bytes - 1), bytes, now, fetch);
+    const streaming = this.streamState !== StreamState.Idle;
+    if (streaming) this.advanceStream(now);
+    const dataCycles = fetch ? 0 : DATA_TRANSFER_CYCLES;
+    const stall = this.transfer(address & ~(bytes - 1), bytes, now, dataCycles, dataCycles);
+    this.coreTransferEnd = now + stall;
+    if (streaming && this.streamState === StreamState.Waiting) {
+      this.yieldStreamToCores();
+      this.advanceStream(now);
+    }
+    return stall;
   }
 
   private nextRandomBit(): number {
@@ -269,20 +419,31 @@ export class RP2350XIPCache<ChipType extends IRPChip = IRPChip>
     return bit;
   }
 
-  /** One QMI read of `bytes` at `address`; returns the stall in sys cycles from `now`. */
-  private transfer(address: Uint32, bytes: number, now: Int53, fetch: boolean): number {
+  /**
+   * One QMI read of `bytes` at `address`; returns the sys cycles from `now` to its end. The
+   * data path costs `dataCycles`, or `chainedDataCycles` if it continues the previous transfer.
+   */
+  private transfer(
+    address: Uint32,
+    bytes: number,
+    now: Int53,
+    dataCycles: number,
+    chainedDataCycles: number
+  ): number {
     const cs = address & CS1_BIT ? 1 : 0;
     const offset = address & 0x00ffffff;
     const chainAddr = offset | (cs << 24);
     const start: Int53 = now > this.qmiBusyUntil ? now : this.qmiBusyUntil;
-    let cost = bytes * this.cyclesPerByte[cs] + (fetch ? 0 : DATA_TRANSFER_CYCLES);
+    let cost = bytes * this.cyclesPerByte[cs];
     const pagebreak = this.pagebreakMask[cs];
     const chained =
       chainAddr === this.chainNextAddr &&
       start <= this.chainUntil &&
       (pagebreak === 0 || (offset & pagebreak) === ((offset - 1) & pagebreak));
-    if (!chained) {
-      cost += this.headerCycles[cs];
+    if (chained) {
+      cost += chainedDataCycles;
+    } else {
+      cost += this.headerCycles[cs] + dataCycles;
     }
     const end: Int53 = start + cost;
     this.qmiBusyUntil = end;
@@ -336,14 +497,21 @@ export class RP2350XIPCache<ChipType extends IRPChip = IRPChip>
     s.i32array(this.lastFetchWord, 2);
     this.streamAddr = s.i32(this.streamAddr);
     this.streamCtr = s.i32(this.streamCtr);
+    s.u32array(this.streamFifo, STREAM_FIFO_WORDS);
+    this.streamFifoHead = s.i32(this.streamFifoHead);
+    this.streamFifoLevel = s.i32(this.streamFifoLevel);
+    this.streamState = s.i32(this.streamState) as StreamState;
+    this.streamTime = s.i53(this.streamTime);
     s.i32array(this.tags, SETS * WAYS);
     this.lfsr = s.i32(this.lfsr);
     s.i32array(this.headerCycles, 2);
     s.i32array(this.cyclesPerByte, 2);
     s.i32array(this.cooldownCycles, 2);
+    s.i32array(this.streamChainCycles, 2);
     s.i32array(this.pagebreakMask, 2);
     this.qmiBusyUntil = s.i53(this.qmiBusyUntil);
     this.chainUntil = s.i53(this.chainUntil);
     this.chainNextAddr = s.i32(this.chainNextAddr);
+    this.coreTransferEnd = s.i53(this.coreTransferEnd);
   }
 }

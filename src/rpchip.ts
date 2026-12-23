@@ -58,6 +58,9 @@ export interface IRPChip {
    */
   chargeXipStall(cycles: number): void;
 
+  /** The flash or PSRAM word at an offset into the XIP address space, without any timing. */
+  readXipWord(offset: number): number;
+
   /**
    * The XIP stall cycles accumulated by accesses that no core made (DMA reads), since the
    * last call, and resets them. RP2040 does not model XIP latency and returns 0.

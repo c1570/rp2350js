@@ -197,6 +197,7 @@ function countsRequests(treq: number): boolean {
     treq <= DREQChannel2350.DREQ_SPI1_RX ||
     (treq >= DREQChannel2350.DREQ_PWM_WRAP0 && treq <= DREQChannel2350.DREQ_PWM_WRAP11) ||
     treq === DREQChannel2350.DREQ_ADC ||
+    treq === DREQChannel2350.DREQ_XIP_STREAM ||
     treq === DREQChannel2350.DREQ_SHA256 ||
     (treq >= TREQ_TIMER0 && treq < TREQ_PERMANENT)
   );

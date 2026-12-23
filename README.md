@@ -53,7 +53,7 @@ TIMER1_BASE
 RISC-V Platform Timer (64-bit mtime/mtimecmp, drives MIP.MTIP and SIO_IRQ_MTIMECMP)
 PLL_SYS_BASE *
 PLL_USB_BASE
-XIP_CTRL_BASE
+XIP_CTRL_BASE (including the stream reader, hardware-checked)
 XIP_QMI_BASE *
 WATCHDOG_BASE
 TRNG_BASE
@@ -92,7 +92,8 @@ QMI address translation
 SIO: secure vs. insecure, SIO_NONSEC_BASE (only the doorbell registers are modelled in the non-secure window)
 TMDS Encoder
 XIP_MAINTENANCE_BASE (cache maintenance writes are handled)
-XIP_AUX_BASE
+XIP_AUX_BASE: QMI direct-mode FIFOs (the stream FIFO is there)
+RP2040: XIP_CTRL_BASE (cache control, stream reader)
 XOSC_BASE
 ACCESSCTRL_BASE
 BUSCTRL_BASE

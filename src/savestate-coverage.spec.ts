@@ -185,6 +185,7 @@ const EXEMPT: Record<string, string> = {
   // Saved by SimulationClock.transferState() through the alarm registry.
   ClockAlarm: 'alarm state is saved by its clock',
   RP2350OTPData: 'read-only window onto RP2350OTP.fuse',
+  RP2350XIPAux: 'window onto the stream FIFO of RP2350XIPCache',
   InterpolatorConfig: 'scratch, re-decoded from ctrl before every use',
   // Its only mutable field, rawWriteValue, is set and consumed within one MMIO write.
   BasePeripheral: 'no state of its own',

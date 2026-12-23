@@ -38,6 +38,7 @@ import { RPTimer } from './peripherals/timer';
 import { RPUART } from './peripherals/uart';
 import { RPUSBController } from './peripherals/usb';
 import { RPXIPQMI } from './peripherals/xip_rp2350';
+import { RP2350XIPAux } from './peripherals/xip_aux_rp2350';
 import { RP2350XIPCache } from './peripherals/xip_cache_rp2350';
 import { RPIOQSPI } from './peripherals/io_qspi_rp2350';
 import { RP2350SIO } from './sio_rp2350';
@@ -410,6 +411,7 @@ export class RP2350 implements IRPChip {
     0x50200: this.pio[0],
     0x50300: this.pio[1],
     0x50400: this.pio[2],
+    0x50500: new RP2350XIPAux(this, 'XIP_AUX_BASE', this.xipCtrl),
   };
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars, @typescript-eslint/no-empty-function
@@ -579,6 +581,7 @@ export class RP2350 implements IRPChip {
     this.pwm.reset();
     this.timer0.resetSource();
     this.timer1.resetSource();
+    this.xipCtrl.reset();
   }
 
   /** ADC, DMA, I2C, PIO, SHA-256, SPI, UART and USB controller are the blocks whose reset is modelled. */
@@ -777,6 +780,13 @@ export class RP2350 implements IRPChip {
     } else {
       this.xipUnchargedStall += stall;
     }
+  }
+
+  readXipWord(offset: Uint32): Uint32 {
+    if (this.isPsramAddress(FLASH_START_ADDRESS | offset)) {
+      return this.psram32[(offset & (PSRAM_SIZE - 1)) >>> 2];
+    }
+    return this.flash32[(offset & (FLASH_SIZE - 1)) >>> 2];
   }
 
   /** XIP stall of the accesses made while no core is being charged (see IRPChip). */
@@ -1030,7 +1040,7 @@ export class RP2350 implements IRPChip {
   }
 
   /**
-   * The PIOs, SPIs and the ADC ask for what their FIFOs have or need, and the SHA-256 core
+   * The PIOs, SPIs, the ADC and the XIP stream reader ask for what their FIFOs have or need, and the SHA-256 core
    * asks for a block until it gets one; PWM wraps are over once sent.
    */
   dma_restartRequests(dreq: number): number {
@@ -1039,6 +1049,7 @@ export class RP2350 implements IRPChip {
       return this.spi[dreq <= DREQChannel2350.DREQ_SPI0_RX ? 0 : 1].restartRequests(dreq);
     }
     if (dreq === DREQChannel2350.DREQ_ADC) return this.adc.restartRequests();
+    if (dreq === DREQChannel2350.DREQ_XIP_STREAM) return this.xipCtrl.streamRequests;
     return dreq === DREQChannel2350.DREQ_SHA256 ? this.sha256.requests : 0;
   }
 
