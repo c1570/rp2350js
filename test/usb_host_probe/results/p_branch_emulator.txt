@@ -1,0 +1,35 @@
+[      599] p_branch: ACTLR ffffffff CCR 00000000; cycles per group
+[      652]   narrow4          4.0
+[      686]   w_b_n0           5.0
+[      718]   adds_b           4.0
+[      751]   ldr_b            4.0
+[      784]   str_b            4.0
+[      817]   nop_b            5.0
+[      850]   cmp_beq          5.0
+[      884]   cmp_mov_beq      6.0
+[      917]   cmp_b            4.0
+[      951]   bw_n0            6.0
+[      985]   bw_w2            7.0
+[     1019]   b_ldrw2          5.2
+[     1052]   b_b              4.0
+[     1085]   mov_cbz_mov      5.0
+[     1118]   nop_cbz          4.2
+[     1151]   mov_nop_cbnz     3.0
+[     1183]   cbnz_nop         3.0
+[     1216]   bl_bx            4.0
+[     1250]   mov_bl           6.0
+[     1285]   bl_w2            8.0
+[     1319]   bl_movbx         5.0
+[     1353]   blx_r            7.0
+[     1387]   bl_fn_w2         6.0
+[     1422]   bl_pop1          7.0
+[     1458]   bl_pop1_w2      11.0
+[     1494]   bl_pop_r         9.0
+[     1529]   bl_ldrpc         7.0
+[     1568]   loop4           15.0
+[     1608]   loop4_w         17.0
+[     1645]   loop4_f         12.0
+[     1687]   copyloop        21.0
+END_OF_TEST
+
+emu: done, 0.00 s simulated

@@ -100,10 +100,9 @@ function stall32(hw0: number, hw1: number, r: number): number {
   }
   if (hw0 >>> 8 === 0xfa) return rn === r || rm === r ? 1 : 0; // data processing, register
   if (hw0 >>> 8 === 0xfb) {
-    // Multiplies (two cycles) and divides
-    const ra = hw1 >>> 12;
-    const reads = rn === r || rm === r || ((hw0 & 0x80) === 0 && ra !== 15 && ra === r);
-    if (!reads) return 0;
+    // Multiplies (two cycles) and divides. An accumulator is read late enough not to wait
+    // (test/usb_host_probe, p_alu).
+    if (rn !== r && rm !== r) return 0;
     return (hw0 & 0xffd0) === 0xfb90 ? 1 : 2;
   }
   return 0;

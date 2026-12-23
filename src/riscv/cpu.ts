@@ -600,7 +600,7 @@ export class CPU implements ICpuCore {
       case T_BLTU:
       case T_BGEU:
         this.execBranch(tag, s1, s2, (imm << 19) >> 19); // sx13
-        break;
+        return; // has set the PC
       case T_JALR: {
         // JALR always clears bit 0 of the target
         const target = (this.getRegister(s1) + ((imm << 20) >> 20)) & ~1; // sx12
@@ -673,7 +673,11 @@ export class CPU implements ICpuCore {
     else if (tag === T_LBU) this.setRegister(r, this.chip.readUint8(addr));
     else this.setRegister(r, this.chip.readUint16(addr));
     this.loadDest = r !== 0 ? r : NO_LOAD;
-    if (addr >>> 28 === 4) this.cycles += 2; // APB read
+    if (addr >>> 29 === 2) {
+      if (addr >>> 28 === 4) this.cycles += 2; // APB read
+      // USB RAM read, measured on an RP2350A
+      else if (addr >>> 16 === 0x5010) this.cycles += 1;
+    }
   }
 
   private execStore(tag: number, s1: number, s2: number, imm: number) {
@@ -1020,8 +1024,9 @@ export class CPU implements ICpuCore {
     else if (tag === T_BGE) taken = this.getRegister(s1) >= this.getRegister(s2);
     else if (tag === T_BLTU) taken = this.getRegisterU(s1) < this.getRegisterU(s2);
     else taken = this.getRegisterU(s1) >= this.getRegisterU(s2);
-    if (taken) this.next_pc = this.pc + imm;
-    this.h3_branch_cycles(taken);
+    const target = taken ? this.pc + imm : this.pc + this.inst_length;
+    this.did_just_jump = this.h3_branch_cycles(taken, imm < 0);
+    this.pc = target;
   }
 
   private execSystem(tag: number, r: number, s1: number, imm: number) {
@@ -1429,21 +1434,24 @@ export class CPU implements ICpuCore {
 
   // Hazard3 branch predictor
   private btb: number = -1;
-  public h3_branch_cycles(taken: boolean) {
-    const from_pc = this.pc;
-    const to_pc = this.next_pc;
-    const jumped_back = to_pc < from_pc;
-    if (from_pc === this.btb) {
-      if (taken && jumped_back) return; // predictor hit
+  /**
+   * Charges a branch's extra cycle. Returns whether the fetch restarts: with a correct
+   * prediction it has already gone on at the target, so a target that is not word aligned
+   * costs nothing extra.
+   */
+  private h3_branch_cycles(taken: boolean, backwards: boolean): boolean {
+    if (this.pc === this.btb) {
+      if (taken && backwards) return false; // predictor hit
       // known branch mispredicted
       this.btb = -1;
       this.cycles++;
-      return;
+      return true;
     }
     if (taken) {
       this.cycles++;
-      if (jumped_back) this.btb = from_pc; // new backwards branch
+      if (backwards) this.btb = this.pc; // new backwards branch
     }
+    return taken;
   }
 
   setCSR(csr: number, value: number, raw_write: number) {

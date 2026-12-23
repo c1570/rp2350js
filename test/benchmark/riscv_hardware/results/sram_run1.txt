@@ -1,0 +1,16 @@
+arith                       45152.00
+bitops                      10006.00
+hash                        2394.00
+sort                        2732.09
+total                       60284.08
+checksums                   002569bc d76997cf cfad8c0f dc66c362
+100 loads SRAM              101
+100 stores SRAM             101
+100 loads USB RAM           201
+100 stores USB RAM          101
+100 loads USB regs          101
+100 stores USB regs         101
+10 loops, exit aligned      211
+10 loops, exit halfway      221
+10 loops, target aligned    301
+10 loops, target halfway    311

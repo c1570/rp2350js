@@ -27,6 +27,8 @@ export const EXC_EXTERNAL = 16;
 
 /** No late register from a DCP read or a multiply: matches no register field. */
 export const NO_DCP_REG = 16;
+/** lateHi value: the flags are late along with lateLo. */
+export const LATE_FLAGS = 17;
 
 // Cycles from an interrupt becoming visible to the first handler instruction, from the
 // handler's return to the interrupted code, and from a return to the first instruction of
@@ -35,6 +37,11 @@ export const NO_DCP_REG = 16;
 const INTERRUPT_ENTRY_CYCLES = 16;
 const EXCEPTION_RETURN_CYCLES = 3;
 const TAIL_CHAIN_CYCLES = 6;
+
+/** True for the 16-bit encodings that set the flags outside an IT block. */
+function setsFlags16(opcode: number): boolean {
+  return opcode < 0x4400 || opcode >> 8 === 0x45;
+}
 const CONTROL_FPCA = 1 << 2;
 const FPCCR_LSPEN = 1 << 30;
 const FPCCR_LSPACT = 1 << 0;
@@ -86,7 +93,7 @@ export class CortexM33Core implements ICpuCore {
   loadDest = NO_LOAD_DEST;
   /** The previous instruction wrote the DCP: a read of it takes one cycle more. */
   dcpWritten = false;
-  /** Registers the previous instruction left late: a DCP read's, or a multiply's result. */
+  /** Registers the previous instruction left late: a DCP read's, a multiply's or a shift's. */
   lateLo = NO_DCP_REG;
   lateHi = NO_DCP_REG;
   /**
@@ -100,10 +107,11 @@ export class CortexM33Core implements ICpuCore {
   /** Cycle until which the FPU is occupied by a VDIV or VSQRT. */
   fpBusyUntil: Int53 = 0;
 
-  /** The previous instruction was a NOP, IT or branch that dual-issued for free. */
+  /** The previous instruction issued together with its neighbour. */
   lastFolded = false;
-  /** The previous instruction was a 32-bit one. */
-  lastWide = false;
+  /** Address and first halfword of the previous instruction. */
+  lastPC = 0;
+  lastOpcode = 0;
 
   /** True while parked in WFI. */
   waiting = false;
@@ -229,7 +237,8 @@ export class CortexM33Core implements ICpuCore {
     for (let i = 0; i < 32; i++) this.fpReady[i] = 0;
     this.fpBusyUntil = 0;
     this.lastFolded = false;
-    this.lastWide = false;
+    this.lastPC = 0;
+    this.lastOpcode = 0;
     this.currentMode = ExecutionModeM33.Thread;
     this.secure = true;
 
@@ -273,7 +282,8 @@ export class CortexM33Core implements ICpuCore {
     for (let i = 0; i < 32; i++) this.fpReady[i] = s.i53(this.fpReady[i]);
     this.fpBusyUntil = s.i53(this.fpBusyUntil);
     this.lastFolded = s.bool(this.lastFolded);
-    this.lastWide = s.bool(this.lastWide);
+    this.lastPC = s.u32(this.lastPC);
+    this.lastOpcode = s.u32(this.lastOpcode);
     this.breakRewind = s.i32(this.breakRewind);
     this.currentInstrAddr = s.i32(this.currentInstrAddr);
     this.pendingSVCall = s.bool(this.pendingSVCall);
@@ -803,14 +813,33 @@ export class CortexM33Core implements ICpuCore {
           loadUseStall(opcode, opcode2, wide, this.lateHi) !== 0)
       ) {
         stall += 1;
+      } else if (
+        this.lateHi === LATE_FLAGS &&
+        !wide &&
+        ((opcode >> 8 === 0xbf && (opcode & 0xf) !== 0) ||
+          (opcode >> 12 === 0xd && ((opcode >> 8) & 0xf) < 0xe))
+      ) {
+        stall += 1; // IT or B<cond>
       }
       this.lateLo = NO_DCP_REG;
       this.lateHi = NO_DCP_REG;
     }
 
-    const wasFolded = this.lastFolded || this.lastWide;
+    // Measured branch and pairing costs: test/usb_host_probe, p_branch
+    const lastOpcode = this.lastOpcode;
+    const lastFolded = this.lastFolded;
+    const lastPC = this.lastPC;
+    // Branching to a wide instruction that straddles two words takes a second fetch
+    if (
+      wide &&
+      (opcodePC & 2) !== 0 &&
+      ((opcodePC - lastPC) | 0) !== (isThumb32(lastOpcode) ? 4 : 2)
+    ) {
+      stall += 1;
+    }
     this.lastFolded = false;
-    this.lastWide = wide;
+    this.lastPC = opcodePC;
+    this.lastOpcode = opcode;
     let deltaCycles: number;
     if (pass) {
       if (wide) {
@@ -845,16 +874,29 @@ export class CortexM33Core implements ICpuCore {
           deltaCycles = result;
           // A NOP, IT, or branch that is not taken (or goes to the next instruction) issues
           // together with its neighbour on the M33, so every other one is free
-          // (measured on an RP2350A).
+          // (measured on an RP2350A). CBZ and CBNZ do not.
           const foldable =
             deltaCycles === 1 &&
             (opcode === 0xbf00 ||
               (opcode >> 8 === 0xbf && (opcode & 0xf) !== 0) ||
-              (opcode & 0xf500) === 0xb100 ||
               (opcode >> 12 === 0xd && ((opcode >> 8) & 0xf) < 0xe));
-          if (foldable && !wasFolded) {
+          if (foldable && !lastFolded && !isThumb32(lastOpcode)) {
             deltaCycles = 0;
             this.lastFolded = true;
+          } else if (deltaCycles === 2) {
+            // A taken B, B<cond> or BX pairs with the narrow instruction before it, unless
+            // it was itself branched to. B<cond> cannot if that instruction sets the flags.
+            const conditional = opcode >> 12 === 0xd;
+            if (
+              !lastFolded &&
+              !isThumb32(lastOpcode) &&
+              ((opcodePC - lastPC) | 0) === 2 &&
+              (conditional || opcode >> 11 === 0b11100 || (opcode & 0xff87) === 0x4700) &&
+              !(conditional && setsFlags16(lastOpcode))
+            ) {
+              deltaCycles = 1;
+              this.lastFolded = true;
+            }
           }
         }
       }

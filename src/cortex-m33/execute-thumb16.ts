@@ -57,7 +57,11 @@ export function cyclesIO(core: CortexM33Core, addr: number, write = false): numb
   // APB peripherals: back-to-back loads take 3 cycles each and stores 4 (measured on an RP2350A
   // with 16-bit and 32-bit encodings), so 2 and 3 on top of the instruction's own cycle. PIO,
   // SIO and the other AHB targets take the plain 1 cycle.
-  if (addr >= 0x40000000 && addr < 0x50000000) return write ? 3 : 2;
+  // The USB RAM adds one cycle to a load (test/usb_host_probe, p_access).
+  if (addr >= 0x40000000 && addr < 0x50110000) {
+    if (addr < 0x50000000) return write ? 3 : 2;
+    return addr >= 0x50100000 && !write ? 1 : 0;
+  }
   void chip;
   // Other memory: a load's second cycle overlaps the next instruction and stores
   // retire through the write buffer, so a plain access costs one cycle in total.
@@ -334,8 +338,7 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
     if (take) {
       regs.pc = (regs.pc + imm + 2) >>> 0;
       // (the +2 reflects that PC at this point is opcodePC+2 per ARM ARM.)
-      // A branch to the next instruction costs nothing extra.
-      if (imm !== 0) deltaCycles++;
+      deltaCycles++;
     }
   }
   // CMN (register)
@@ -697,7 +700,7 @@ export function executeThumb16(core: CortexM33Core, opcodePC: number, opcode: nu
       // location.
       regs.sp = newSp;
       bxWritePC(core, poppedPc);
-      deltaCycles += 2;
+      deltaCycles += 3;
     } else {
       regs.sp = address >>> 0;
     }

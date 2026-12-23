@@ -15,7 +15,7 @@
  * Reference: ARMv8-M Architecture Reference Manual §A6.3 (Thumb-32 encodings)
  */
 
-import { CortexM33Core, NO_DCP_REG, NO_PENDING_FAULT } from './core';
+import { CortexM33Core, LATE_FLAGS, NO_DCP_REG, NO_PENDING_FAULT } from './core';
 import { conditionPassed } from './conditions';
 import { fpuExecute } from './execute-fpu';
 import { testTarget } from './security-attribution';
@@ -345,7 +345,7 @@ export function executeThumb32(
       }
       if (!isLoad || list === 0) return cycles > 0 ? cycles : 1;
       // Loading PC branches, with the same refill cost as the 16-bit POP
-      if (list & 0x8000) return cycles + 2;
+      if (list & 0x8000) return cycles + 3;
       core.loadDest = 31 - Math.clz32(list);
       return cycles;
     }
@@ -848,6 +848,14 @@ function dispatchDpShiftedReg(core: CortexM33Core, hw0: number, hw1: number): nu
   const rnVal = rn === 15 ? (regs.pc & ~3) >>> 0 : regs.r[rn]; // PC read aligns, ARMv8-M
   const rmVal = regs.r[rm];
 
+  // Shifting an operand makes the result late by a cycle, but for LSL #1 to #3 and plain
+  // shifts (MOV); measured with test/usb_host_probe, p_alu.
+  if ((shiftType !== 0 || shiftAmt > 3) && !(op === 0b0010 && rn === 15)) {
+    core.lateLo = rd;
+    core.lateHi = setFlags ? LATE_FLAGS : NO_DCP_REG;
+    core.lateSkipsDcp = false;
+  }
+
   // Apply the immediate-specified barrel shift to Rm, tracking the shifter
   // carry-out (ARMv8-M Shift_C / DecodeImmShift). An encoded amount of 0 means
   // LSR/ASR #32 and ROR → RRX.
@@ -1112,7 +1120,10 @@ function dispatchLoadStoreSingle(
   }
 
   if (wbAddr >= 0 && rn !== 15) regs.r[rn] = wbAddr >>> 0;
-  if (isLoad && rt !== 15) core.loadDest = rt;
+  if (isLoad) {
+    if (rt === 15) return 4 + cyclesIO(core, addr); // loading PC branches, as in POP
+    core.loadDest = rt;
+  }
   // Same cost as the 16-bit loads and stores: one cycle, plus the APB wait states
   return 1 + cyclesIO(core, addr, !isLoad);
 }

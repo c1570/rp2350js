@@ -1,0 +1,41 @@
+[      599] p_alu: ACTLR ffffffff CCR 00000000; cycles per group
+[      650]   sh_indep         2.0
+[      683]   sh_use_rn        3.0
+[      716]   sh_use_sh        3.0
+[      748]   sh_use_adds      3.0
+[      781]   sh_use_lsls      3.0
+[      813]   sh_use_data      2.0
+[      846]   sh_use_addr      2.0
+[      878]   lsl1             2.0
+[      910]   lsr1             3.0
+[      942]   ubfx             2.0
+[      975]   mul_use          3.0
+[     1007]   mla_acc          2.0
+[     1039]   mls_acc          2.0
+[     1073]   sh_sh_chain      5.8
+[     1106]   lsl2             2.0
+[     1138]   lsl3             2.0
+[     1171]   lsl4             3.0
+[     1203]   lsl5             3.0
+[     1236]   lsl31            3.0
+[     1268]   eor_lsl2         2.0
+[     1300]   sub_lsl2         2.0
+[     1333]   sub_lsr2         3.0
+[     1366]   rrx              3.0
+[     1398]   mvn_lsl4         3.0
+[     1430]   mvn_lsl2         2.0
+[     1463]   sh_addr          3.0
+[     1496]   sh_addrb         3.0
+[     1530]   eors_beq         4.4
+[     1562]   ands_bne         3.0
+[     1595]   adds_it          3.0
+[     1628]   eors_it          4.0
+[     1661]   cmp_it_w         3.0
+[     1693]   ldr_mla_acc      2.0
+[     1726]   mla_mul          3.0
+[     1759]   umull_acc        2.0
+[     1791]   mul_str          2.0
+[     1823]   sh_mla_acc       2.0
+END_OF_TEST
+
+emu: done, 0.00 s simulated

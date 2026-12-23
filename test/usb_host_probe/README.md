@@ -50,6 +50,9 @@ recovery time). Therefore:
 | `p_first` | first transaction after a pause, after a connect, after a timeout |
 | `p_timing` | transaction durations, back-to-back packets, NAK retry spacing, stick latency |
 | `irqload` | interrupt load and throughput of TinyUSB MSC transfers |
+| `p_access` | cycles per CPU load and store: USB RAM and registers, SRAM, DMA, PIO, SIO, APB (no stick needed) |
+| `p_branch` | cycles per branch, call and return (no stick needed) |
+| `p_alu` | latency of ALU and multiply results (no stick needed) |
 | `revive` | recovery attempts for a hung device |
 
 `host.h` is the shared register-level helper (controller, transactions, BOT, and a recorder on
@@ -152,9 +155,25 @@ From the end of one transaction to the end of the next (µs), 120 samples per ru
 | Bulk endpoints run on interrupt endpoints, so one 64-byte packet per frame: 63 kB/s for READ10 and WRITE10 | irqload |
 | 8 IRQs per block (one BUFF_STATUS per packet, plus CBW and CSW per command), 1000 µs apart (median) | irqload |
 | Handler: median 365 cycles READ, 367 WRITE (353–473), without exception entry/exit; 0.24 % of one core | irqload |
+| The same with the handler in scratch X: median 362 for both, so 3–5 cycles are instruction fetches and data accesses colliding on an SRAM bank | irqload, sections renamed |
 | Enumeration and MSC mount: 658 ms from `tuh_init`, 25 IRQs, first at 150 ms | irqload |
 | Stick latency under 1 ms is hidden by the frame pacing | irqload |
 | `tuh_msc_read10` takes at most 127 blocks: the data-stage length is 16 bits wide | source |
+
+### Cortex-M33 cycles
+
+| Fact | Program |
+|---|---|
+| USB RAM: a load takes 2 cycles, a store 1. USB, DMA, PIO and SIO registers: 1. APB: load 3, store 4 | p_access |
+| Code in striped SRAM: up to 0.5 cycles more per pair of data accesses to striped SRAM; none for other targets or code in scratch X | p_access |
+| Taken B, B\<cond\>, BX: 2 cycles, or 1 directly after a narrow instruction that has not itself paired (for B\<cond\>: and does not set the flags). B.W, BL, BLX: 2 | p_branch |
+| Branch or return to a wide instruction at a halfword address: 1 more | p_branch |
+| CBZ, CBNZ: 2 taken, 1 not taken, no pairing | p_branch |
+| Loading PC (POP, LDM, LDR): 3 more than loading another register | p_branch |
+| ALU instruction with a shifted operand: the result is late by 1 for the next instruction; not for LSL #1 to #3, plain shifts, or when it is only stored or accumulated. Flags it sets are late for IT and B\<cond\> | p_alu |
+| MLA accumulator: no wait for a multiply or load just before | p_alu |
+
+The Hazard3 cores take the same extra cycle for a USB RAM load (`test/benchmark/riscv_hardware`).
 
 ## Differences in the emulator
 
@@ -172,7 +191,7 @@ RP2040, the emulator assumes the behaviour measured on the RP2350.
 | NAK_POLL resets to 0x00100010, no retry count | 0x00104010 read after traffic |
 | The stick has fixed latencies (READ 640 µs, write commit 390 µs, no 130 ms outliers) and otherwise never NAKs, so NAK_REC is rarer; it does not hang after traffic to a halted endpoint | varies |
 | The stick's status after a write can come up to 34 µs before the latency is over | |
-| `irqload` handler: median 332 cycles for a READ10 (cause unknown; the image runs from SRAM) | 365 |
+| `irqload` handler: median 357 cycles for a READ10, 358 for a WRITE10. SRAM bank collisions are not modelled; another 4–5 cycles are unexplained | 365, 367 |
 
 Not measured, so the emulator keeps its own behaviour: unplugging a device (disconnect with
 CONN_DIS).
