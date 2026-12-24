@@ -1220,7 +1220,7 @@ export class CPU implements ICpuCore {
     // called on MEINEXT.UPDATE write
     let meicontext = this.csrs[0xbe5];
     const meinext = this.csrs[0xbe4] >>> 0;
-    const noirq = meinext >> 31;
+    const noirq = meinext >>> 31;
     // clear NOIRQ, IRQ, and PREEMPT
     meicontext &= ~((0b1 << 15) | (0x1ff << 4) | (0x1f << 16));
     // update NOIRQ
@@ -1263,13 +1263,15 @@ export class CPU implements ICpuCore {
     // called on potential priority restore (mret)
     let meicontext = this.csrs[0xbe5];
     if (!(meicontext & 1)) return; // only proceed if MRETEIRQ is set
-    // clear PPP/PP/PREEMPT/MRETEIRQ
-    meicontext &= 0b111111111111110;
+    // clear PPP/PP/PREEMPT/MRETEIRQ; NOIRQ and IRQ stay, only software changes those
+    meicontext &= 0b1111111111111110;
     // set PPREEMPT from old PPPREEMPT
     meicontext |= (this.csrs[0xbe5] >>> 28) << 24;
     // set PREEMPT from old PPREEMPT
     meicontext |= ((this.csrs[0xbe5] >>> 24) & 0b1111) << 16;
     this.csrs[0xbe5] = meicontext;
+    // the lower PPREEMPT can make a pending interrupt visible again
+    this.updateMEINEXT();
   }
 
   /** Drives the machine timer interrupt line (MIP.MTIP, bit 7). */

@@ -476,6 +476,53 @@ describe('Xh3irq interrupt controller', () => {
       expect((cpu.csrs[MEICONTEXT] >>> 16) & 0x1f).toBe(16);
     });
 
+    test('meinext.update without a pending interrupt leaves the priority stack alone', () => {
+      csrWrite(MEICONTEXT, (2 << 28) | (3 << 24) | (4 << 16) | (7 << 4));
+      csrWrite(MEINEXT, 1);
+      // noirq=1, irq=0, preempt=16; pppreempt and ppreempt as before
+      expect(cpu.csrs[MEICONTEXT] >>> 0).toBe((2 << 28) | (3 << 24) | (16 << 16) | (1 << 15));
+    });
+
+    test('mret shows interrupts in meinext that the old ppreempt had hidden', () => {
+      const MRET = 0x30200073;
+      enableIrqs(0);
+      setPriorities([0, 3]);
+      forceIrq(0);
+      setupInterrupts({ mstatus_mie: false });
+      csrWrite(MEICONTEXT, (8 << 24) | (9 << 16) | 1); // ppreempt=8, preempt=9, mreteirq=1
+      expect(csrRead(MEINEXT)).toBe(0x80000000); // noirq
+
+      chip.writeUint32(SCRATCH, MRET);
+      cpu.csrs[MEPC] = SCRATCH + 0x100;
+      cpu.pc = SCRATCH;
+      cpu.executeInstruction();
+
+      expect(csrRead(MEINEXT)).toBe(0); // irq 0
+    });
+
+    test('noirq and irq survive external interrupt entry and mret', () => {
+      // Firmware tells from noirq whether it runs inside an interrupt handler
+      // (the SDK's __get_current_exception()).
+      const MRET = 0x30200073;
+      enableIrqs(0);
+      setPriorities([0, 5]);
+      csrWrite(MEICONTEXT, (1 << 15) | (7 << 4)); // noirq=1, irq=7
+      setupInterrupts();
+      chip.writeUint32(SCRATCH, NOP);
+      chip.writeUint32(TRAPHANDLER, MRET);
+      cpu.pc = SCRATCH;
+      forceIrq(0);
+      cpu.checkForInterrupts();
+      expect(cpu.pc).toBe(TRAPHANDLER);
+      expect(cpu.csrs[MEICONTEXT] & 1).toBe(1); // mreteirq
+      expect(cpu.csrs[MEICONTEXT] & 0xfff0).toBe((1 << 15) | (7 << 4));
+
+      cpu.executeInstruction();
+
+      expect(cpu.pc).toBe(SCRATCH);
+      expect(cpu.csrs[MEICONTEXT] >>> 0).toBe((1 << 15) | (7 << 4));
+    });
+
     test('mreteirq set on external interrupt trap entry', () => {
       enableIrqs(0);
       setPriorities([0, 0]);
