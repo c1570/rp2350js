@@ -120,6 +120,8 @@ const T_MRET = 94;
 const T_ECALL = 95;
 const T_EBREAK = 96;
 const T_WFI = 97;
+const LAST_IRQ = 51; // the RP2350 has IRQs 0 to 51
+const MIP_MEIP = 1 << 11;
 const MIP_MTIP = 1 << 7;
 const MIP_MSIP = 1 << 3;
 // Cycles a divide keeps the core busy after its first one.
@@ -1203,16 +1205,19 @@ export class CPU implements ICpuCore {
   }
 
   updateMEINEXT() {
-    // updates MEINEXT and MIE.MEIP
-    const meicontext_ppreempt = (this.csrs[0xbe5] >>> 24) & 0b1111;
-    if (this.candidateCount > 0 && this.candidatePriority[0] >= meicontext_ppreempt) {
-      // note that we're looking at *PP*REEMPT here - interrupts with equal or higher priority than that ARE visible in MEINEXT
-      // but might still NOT trigger a trap in case their priority is lower than *P*REEMPT.
+    // Updates MEINEXT and MIP.MEIP, which have separate thresholds: MEINEXT shows interrupts from
+    // *PP*REEMPT up, MEIP (and with it the trap) needs one from *P*REEMPT up.
+    const priority = this.candidateCount > 0 ? this.candidatePriority[0] : -1;
+    const meicontext = this.csrs[0xbe5];
+    if (priority >= ((meicontext >>> 24) & 0b1111)) {
       this.csrs[0xbe4] = this.candidateIrq[0] << 2;
-      this.csrs[0x344] |= 1 << 11;
     } else {
       this.csrs[0xbe4] = (1 << 31) >>> 0;
-      this.csrs[0x344] &= ~(1 << 11);
+    }
+    if (priority >= ((meicontext >>> 16) & 0b11111)) {
+      this.csrs[0x344] |= MIP_MEIP;
+    } else {
+      this.csrs[0x344] &= ~MIP_MEIP;
     }
   }
 
@@ -1257,6 +1262,7 @@ export class CPU implements ICpuCore {
     }
     meicontext |= 1; // set MEICONTEXT.MRETEIRQ
     this.csrs[0xbe5] = meicontext;
+    this.updateMEINEXT();
   }
 
   updateMEICONTEXT_priority_restore() {
@@ -1286,14 +1292,7 @@ export class CPU implements ICpuCore {
 
   /** An enabled external interrupt at or above the current preemption level. */
   private externalInterruptPending(): boolean {
-    if (!(this.csrs[0x304] & 0b100000000000)) return false;
-    const meinext = this.csrs[0xbe4] >>> 0;
-    const meinext_noirq = meinext >> 31;
-    const meinext_irq_number = (meinext >>> 2) & 511;
-    const meinext_irq_prio = this.meipra[meinext_irq_number];
-    const meicontext_preempt = (this.csrs[0xbe5] >>> 16) & 0b11111;
-    // ...and the interrupt visible in MEINEXT has at least PREEMPT priority.
-    return !meinext_noirq && meinext_irq_prio >= meicontext_preempt;
+    return (this.csrs[0x304] & this.csrs[0x344] & MIP_MEIP) !== 0;
   }
 
   /** Drives the machine software interrupt line (MIP.MSIP, bit 3). */
@@ -1336,8 +1335,10 @@ export class CPU implements ICpuCore {
     const external = this.externalInterruptPending();
     const software = this.softwareInterruptPending();
     if (!external && !software && !this.timerInterruptPending()) return false;
-    if (this.privilege === 0 || this.csrs[0x300] & 0b1000) {
-      // ...and MSTATUS.MIE is set (M-mode interrupts are always enabled below M)...
+    // MSTATUS.MIE counts in U-mode too. The RISC-V privileged spec has M-mode interrupts always
+    // enabled there, and so does Hazard3 since a84742a, but the RP2350 has the older 86fc4e3f
+    // (its MIMPID).
+    if (this.csrs[0x300] & 0b1000) {
       const timer = !external && !software;
       if (this.divStall > 0) this.abandonDivide();
       if (timer && !wasWaiting) this.cycles += TIMER_IRQ_ENTRY_EXTRA_CYCLES;
@@ -1467,8 +1468,8 @@ export class CPU implements ICpuCore {
         if (value & ~this.csrs[csr] & 0b1000) this.interruptsUpdated = true; // MSTATUS.MIE has been set
         this.csrs[csr] = value;
         return;
-      case 0x305: // MTVEC
-        this.csrs[csr] = value;
+      case 0x305: // MTVEC: bit 1 is reserved
+        this.csrs[csr] = (value & ~0b10) >>> 0;
         return;
       case 0x320: // MCOUNTINHIBIT: only CY (bit 0) and IR (bit 2) are RW; rest reserved
         this.csrs[csr] = value & 0x5;
@@ -1486,6 +1487,7 @@ export class CPU implements ICpuCore {
         this.minstret = int53Pack(this.minstret >>> 0, value);
         return;
       case 0x304: // MIE
+        value &= MIP_MEIP | MIP_MTIP | MIP_MSIP;
         if (value & ~this.csrs[csr]) this.interruptsUpdated = true; // any bit in MIE has been set
         this.csrs[csr] = value;
         return;
@@ -1533,17 +1535,21 @@ export class CPU implements ICpuCore {
       case 0x3be:
       case 0x3bf:
         return;
-      case 0x340:
-      case 0x341:
-      case 0x342:
+      case 0x340: // MSCRATCH
         this.csrs[csr] = value;
+        return;
+      case 0x341: // MEPC: instructions are halfword aligned
+        this.csrs[csr] = (value & ~1) >>> 0;
+        return;
+      case 0x342: // MCAUSE: the interrupt flag and a 4-bit code
+        this.csrs[csr] = (value & 0x8000000f) >>> 0;
         return;
       //TODO
       case 0xbe0: {
         // MEIEA
         let state = value >>> 16;
         for (let irq = (raw_write & 0b11111) * 16; irq < (raw_write & 0b11111) * 16 + 16; irq++) {
-          this.setInterruptEnabled(irq, !!(state & 1));
+          if (irq <= LAST_IRQ) this.setInterruptEnabled(irq, !!(state & 1));
           state >>= 1;
         }
         return;
@@ -1554,9 +1560,10 @@ export class CPU implements ICpuCore {
         // MEIFA
         let state = value >>> 16;
         for (let irq = (raw_write & 0b11111) * 16; irq < (raw_write & 0b11111) * 16 + 16; irq++) {
-          const forced = state & 1;
-          this.meifa[irq] = forced;
-          this.updatePending(irq);
+          if (irq <= LAST_IRQ) {
+            this.meifa[irq] = state & 1;
+            this.updatePending(irq);
+          }
           state >>= 1;
         }
         return;
@@ -1565,7 +1572,7 @@ export class CPU implements ICpuCore {
         // MEIPRA
         let state = value >>> 16;
         for (let irq = (raw_write & 0b11111) * 4; irq < (raw_write & 0b11111) * 4 + 4; irq++) {
-          this.meipra[irq] = state & 0b1111;
+          if (irq <= LAST_IRQ) this.meipra[irq] = state & 0b1111;
           if (this.meipa[irq]) {
             // re-sort the candidate list with the new priority
             this.removeCandidate(irq);
@@ -1588,7 +1595,8 @@ export class CPU implements ICpuCore {
         return;
       }
       case 0xbe5: // MEICONTEXT
-        this.csrs[csr] = value & ~0b0010; // CLEARTS is write-only
+        // Reserved bits stay 0, and so do the CLEARTS and MTIESAVE/MSIESAVE commands
+        this.csrs[csr] = (value & 0xff1f9ff1) >>> 0;
         // MTIESAVE/MSIESAVE restore MIE.MTIE/MSIE, CLEARTS clears them
         // (hazard3_csr.v: mie[7] <= (mie[7] || wdata[3]) && !clearts).
         if (value & 0b0010) {

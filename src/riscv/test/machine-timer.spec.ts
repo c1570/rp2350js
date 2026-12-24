@@ -55,12 +55,19 @@ describe('Hazard3 machine timer interrupt (MIP.MTIP)', () => {
     expect(cpu.pc).toBe(SCRATCH + 4);
   });
 
-  it('traps in U-mode even with MSTATUS.MIE clear, recording MPP=U', () => {
+  it('traps from U-mode only with MSTATUS.MIE set, recording MPP=U', () => {
+    // Measured on an RP2350A. Newer Hazard3 versions ignore MSTATUS.MIE in U-mode.
     const { cpu } = setup();
     cpu.privilege = 0;
     cpu.csrs[0x304] = MTIP;
     cpu.csrs[0x300] = 0;
     cpu.setTimerInterrupt(true);
+    cpu.checkForInterrupts();
+    expect(cpu.pc).toBe(SCRATCH);
+    expect(cpu.privilege).toBe(0);
+
+    cpu.csrs[0x300] = MSTATUS_MIE;
+    cpu.interruptsUpdated = true;
     cpu.checkForInterrupts();
     expect(cpu.csrs[0x342]).toBe(0x80000007);
     expect((cpu.csrs[0x300] >>> 11) & 3).toBe(0);
@@ -106,6 +113,18 @@ describe('Hazard3 MEICONTEXT timer-enable save/restore', () => {
     cpu.executeInstruction();
     expect(cpu.getRegisterU(6) & 0b1100).toBe(0b1100); // MTIESAVE | MSIESAVE
     expect(cpu.csrs[0x304] & (MTIP | (1 << 3))).toBe(0);
+  });
+
+  it('later MEICONTEXT accesses do not see or restore the enables CLEARTS saved', () => {
+    const { chip, cpu } = setup();
+    cpu.csrs[0x304] = MTIP | (1 << 11);
+    chip.writeUint32(SCRATCH, csrrsi(6, 0xbe5, 2));
+    chip.writeUint32(SCRATCH + 4, csrrsi(7, 0xbe5, 1)); // set MRETEIRQ
+    cpu.executeInstruction();
+    cpu.executeInstruction();
+    expect(cpu.getRegisterU(6)).toBe(0x8008); // NOIRQ | MTIESAVE
+    expect(cpu.getRegisterU(7)).toBe(0x8000);
+    expect(cpu.csrs[0x304]).toBe(1 << 11);
   });
 });
 

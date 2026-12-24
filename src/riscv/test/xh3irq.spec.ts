@@ -386,13 +386,13 @@ describe('Xh3irq interrupt controller', () => {
     });
 
     test('removing a middle-priority candidate preserves the order of the rest', () => {
-      // Three distinct windows (46/16=2, 63/16=3, 80/16=5) so each can be cleared
+      // Three distinct windows (46/16=2, 50/16=3, 20/16=1) so each can be cleared
       // independently.
-      enableIrqs(46, 63, 80);
-      setPriorities([46, 5], [63, 9], [80, 2]);
+      enableIrqs(46, 50, 20);
+      setPriorities([46, 5], [50, 9], [20, 2]);
       forceIrq(46);
-      forceIrq(63);
-      forceIrq(80);
+      forceIrq(50);
+      forceIrq(20);
       setupInterrupts({ mstatus_mie: false });
 
       // Remove the middle-priority entry (irq46, prio 5) via clearForceIrq
@@ -400,11 +400,11 @@ describe('Xh3irq interrupt controller', () => {
       // IRQ and would corrupt this test.
       clearForceIrq(46);
 
-      // Order should now be irq63 (prio 9) > irq80 (prio 2). Draining both via
+      // Order should now be irq50 (prio 9) > irq20 (prio 2). Draining both via
       // sequential reads proves removeCandidate()'s shift-compaction didn't corrupt
       // the relative order of the surviving entries.
-      expect((csrRead(MEINEXT) >> 2) & 0x1ff).toBe(63);
-      expect((csrRead(MEINEXT) >> 2) & 0x1ff).toBe(80);
+      expect((csrRead(MEINEXT) >> 2) & 0x1ff).toBe(50);
+      expect((csrRead(MEINEXT) >> 2) & 0x1ff).toBe(20);
     });
 
     test('removing the last remaining candidate sets noirq', () => {
@@ -498,6 +498,32 @@ describe('Xh3irq interrupt controller', () => {
       cpu.executeInstruction();
 
       expect(csrRead(MEINEXT)).toBe(0); // irq 0
+    });
+
+    // Measured on an RP2350A, with a forced interrupt of priority 3
+    test.each([
+      [9, 0, 0],
+      [3, 0, 1 << 11],
+      [0, 8, 1 << 11],
+    ])('mip with preempt %i and ppreempt %i is %i', (preempt, ppreempt, mip) => {
+      enableIrqs(51);
+      setPriorities([51, 3]);
+      csrWrite(MEICONTEXT, (ppreempt << 24) | (preempt << 16) | (1 << 15));
+      forceIrq(51);
+      expect(csrRead(MIP)).toBe(mip);
+    });
+
+    test('an interrupt between preempt and ppreempt traps, and only then shows in meinext', () => {
+      enableIrqs(51);
+      setPriorities([51, 3]);
+      setupInterrupts();
+      csrWrite(MEICONTEXT, (8 << 24) | (1 << 15)); // ppreempt=8, preempt=0, noirq=1
+      forceIrq(51);
+      expect(csrRead(MEINEXT)).toBe(0x80000000); // noirq
+      step();
+      expect(csrRead(MCAUSE)).toBe(0x8000000b);
+      expect(csrRead(MEICONTEXT)).toBe(0x80108001); // as measured on an RP2350A
+      expect(csrRead(MEINEXT)).toBe(51 << 2);
     });
 
     test('noirq and irq survive external interrupt entry and mret', () => {
@@ -823,6 +849,35 @@ describe('Xh3irq interrupt controller', () => {
 
       // External should win (cause 11)
       expect(cpu.csrs[MCAUSE] & 0xf).toBe(11);
+    });
+  });
+
+  // =====================================================================
+  // Implemented bits, as measured on an RP2350A
+  // =====================================================================
+
+  describe('implemented bits', () => {
+    test.each([
+      { name: 'mepc', csr: MEPC, expected: 0xfffffffe },
+      { name: 'mie', csr: MIE, expected: 0x888 },
+      { name: 'mtvec', csr: MTVEC, expected: 0xfffffffd },
+      { name: 'mcause', csr: MCAUSE, expected: 0x8000000f },
+      { name: 'meicontext', csr: MEICONTEXT, expected: 0xff1f9ff1 },
+    ])('$name keeps only its implemented bits', ({ csr, expected }) => {
+      csrWrite(csr, 0xffffffff);
+      expect(csrRead(csr)).toBe(expected);
+    });
+
+    test.each([
+      { name: 'meiea', csr: MEIEA, window: 3, expected: 0x000f0000 },
+      { name: 'meiea', csr: MEIEA, window: 4, expected: 0 },
+      { name: 'meifa', csr: MEIFA, window: 3, expected: 0x000f0000 },
+      { name: 'meifa', csr: MEIFA, window: 4, expected: 0 },
+      { name: 'meipra', csr: MEIPRA, window: 12, expected: 0xffff0000 },
+      { name: 'meipra', csr: MEIPRA, window: 13, expected: 0 },
+    ])('$name window $window has no IRQs above 51', ({ csr, window, expected }) => {
+      csrWrite(csr, 0xffff0000 | window);
+      expect(csrRead(csr, window)).toBe(expected);
     });
   });
 });
