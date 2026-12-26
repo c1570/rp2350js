@@ -302,13 +302,16 @@ process.on('SIGINT', () => {
   got_sigint = true;
 });
 
-async function run_mcus() {
-  let mcu_cycles_behind = new Array(hex_files.length).fill(0);
-  let pio_cycles_behind = new Array(hex_files.length).fill(0);
+// Cycles each chip still has to catch up with MAIN. They carry over between run_mcus() calls:
+// the chips would shift against each other otherwise.
+const mcu_cycles_behind = new Array(hex_files.length).fill(0);
+const pio_cycles_behind = new Array(hex_files.length).fill(0);
 
+let logs: string[] = [];
+let pTags: string[] = ['', '', '', '']; // tags in the previous line of logs
+
+async function run_mcus() {
   const colLen = 18;
-  let logs: string[] = [];
-  let pTags: string[] = ['', '', '', ''];
   const tagContinue = '...'.padEnd(colLen);
 
   function log_state() {

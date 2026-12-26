@@ -76,6 +76,12 @@ static void on_trace(void* ctx, int32_t coreNumber, int32_t pc, const char* tag)
   size_t n = sizeof(c->tag[0]) - 1;
   strncpy(c->tag[coreNumber], tag, n);
   c->tag[coreNumber][n] = '\0';
+  if (tag[0] == '!') {
+    int64_t cycles = c->isRp2040 ? (int64_t)c->u.rp2040->core[coreNumber]->cycles
+                                 : chip_riscv_core(c, coreNumber)->cycles;
+    printf("cycle_tag %s on mcu %d core %d cycle %" PRId64 "\n", tag, (int)(c - chips), coreNumber,
+           cycles);
+  }
 }
 
 // ─── GPIO bus model ─────────────────────────────────────────────────────
@@ -307,7 +313,7 @@ static void log_state(void) {
     snprintf(plus, sizeof plus, "+%" PRId64, main_c0->cycles - main_cycle_start_at);
     snprintf(cycleTag, sizeof cycleTag, "%10s", plus);
   }
-  char busTag[8];
+  char busTag[24];
   snprintf(busTag, sizeof busTag, "%3" PRId64, main_c0->cycles - bus_cycle_start_at);
   const char* bus_state_str = bus_state >= 0 ? bus_state_labels[bus_state] : "---";
 
@@ -450,8 +456,7 @@ int main(void) {
   }
   for (int mcu_id = 0; mcu_id < NUM_CHIPS; mcu_id++) {
     Chip* c = &chips[mcu_id];
-    int gpioCount = c->isRp2040 ? 30 : 48;
-    for (int i = 11; i < gpioCount; i++) chip_gpio_setInputValue(c, i, true);
+    for (int i = 11; i < 30; i++) chip_gpio_setInputValue(c, i, true);
     chip_gpio_setInputValue(c, 0, true);
     chip_gpio_setInputValue(c, 1, true);
   }
@@ -527,7 +532,7 @@ int main(void) {
       if (cur_clock_pin_state != clock_pin_state) {
         if (cur_clock_pin_state == 1) {
           bus_state = (bus_state + 1) % 5;
-          if (bus_state == 0) bus_cycle_start_at = main_cycles_now;
+          if (bus_state == 0) bus_cycle_start_at = main_cycles_now + pCycles;
         }
         clock_pin_state = cur_clock_pin_state;
       }
