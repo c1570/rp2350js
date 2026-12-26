@@ -1,9 +1,14 @@
 // C port of cnm-run.ts: a 5-chip co-simulation driving a Commodore 64 built from
 // RP2040/RP2350 microcontrollers ("cnm64"), wired together via a virtual GPIO bus.
 //
-// Build: gcc -O3 -ffp-contract=off -o demo/cnm-run demo/cnm-run.c -lm
+// Build: gcc -O3 -ffp-contract=off -o demo/cnm-run demo/cnm-run.c -lm -lz
+//
+// demo/cnm-run --record <file> [--seconds 10] [--interval-ms 1]
+// writes a recording for the debug page (demo/cnm_web/FORMAT.md): firmware, snapshots and video
+// frames. Ctrl-C ends it early; --seconds 0 stores just the firmware.
 
 #include "../build/transpile/rp2350js-c.h"
+#include "cnm-recording.h"
 
 #include <inttypes.h>
 #include <signal.h>
@@ -14,6 +19,11 @@
 #define MAIN_LOOP_STATS_CAP 1000
 #define VIC_LOOP_STATS_CAP 1000
 #define LOG_RING_CAP 5000
+
+#define RP2350_ENTRY_PC 0x10000036u
+#define RP2040_ENTRY_PC 0x10000000u
+#define MAIN_HZ 400000000.0
+#define FULL_SNAPSHOT_EVERY 50 // the snapshots in between are stored as changes
 
 #define RP2350_SRAM_BYTES ((256 * 2 + 8) * 1024)
 
@@ -243,6 +253,15 @@ static int vic_h = 0, vic_l = 0;
 static int64_t cycles_6510 = 0;
 static char pTags[8][32];
 
+static double mcu_cycles_behind[NUM_CHIPS];
+static double pio_cycles_behind[NUM_CHIPS];
+static int64_t main_idle_cycles = 0, main_idle2_cycles = 0;
+static int64_t vic_idle_cycles = 0, render_idle_cycles = 0;
+static int64_t vic_cycle_start_at = 0;
+static int vic_cycle_state = -1;
+static int clock_pin_state = 0;
+static int32_t main_cycle_start_off = 0;
+
 // Mirrors cnm-run.ts's log_state(): one formatted diagnostic line per call, only used
 // when do_tracing is on.
 static void log_state(void) {
@@ -358,7 +377,154 @@ static void sigint_handler(int sig) {
   got_sigint = 1;
 }
 
+// ─── Recording ──────────────────────────────────────────────────────────
+static Recording recording;
+static double record_interval, record_until;
+static double next_snapshot = 0;
+static long snapshot_count = 0;
+static int last_vic_l = 0;
+
+typedef struct {
+  int32_t version, bus_state, clock_pin_state, vic_h, vic_l, vic_cycle_state, main_cycle_start_off,
+    zero;
+  double bus_cycle_start_at, main_cycle_start_at, vic_cycle_start_at, cycles_6510;
+  double main_idle_cycles, main_idle2_cycles, vic_idle_cycles, render_idle_cycles;
+  double mcu_cycles_behind[NUM_CHIPS], pio_cycles_behind[NUM_CHIPS];
+  int32_t pin_state_inp[NUM_CHIPS][PIN_COUNT], pin_state_res[PIN_COUNT];
+  char tag[NUM_CHIPS][2][32];
+} RunnerState;
+_Static_assert(sizeof(RunnerState) == 712, "layout of FORMAT.md");
+
+static void record_header(void) {
+  char meta[2048];
+  int n = snprintf(meta, sizeof meta,
+                   "{\"saveStateVersion\":%d,\"mainHz\":%.0f,\"intervalCycles\":%.0f,"
+                   "\"cpuAddrOffset\":%ld,\"frameBufferOffset\":%ld,\"chips\":[",
+                   (int)SAVE_STATE_VERSION, MAIN_HZ, record_interval, cpu_addr_off, framebuffer_off);
+  char* hex[NUM_CHIPS];
+  size_t hexSize[NUM_CHIPS];
+  for (int i = 0; i < NUM_CHIPS; i++) {
+    hex[i] = rec_read_file(chips[i].hexPath, &hexSize[i]);
+    if (!hex[i]) rec_fail(chips[i].hexPath);
+    n += snprintf(meta + n, sizeof meta - (size_t)n,
+                  "%s{\"name\":\"%s\",\"type\":\"%s\",\"entryPc\":%u,\"hexSize\":%zu,\"hexCrc32\":%lu}",
+                  i ? "," : "", chips[i].name, chips[i].isRp2040 ? "rp2040" : "rp2350",
+                  chips[i].isRp2040 ? RP2040_ENTRY_PC : RP2350_ENTRY_PC, hexSize[i],
+                  crc32(0, (const Bytef*)hex[i], (uInt)hexSize[i]));
+  }
+  n += snprintf(meta + n, sizeof meta - (size_t)n, "]}");
+  rec_chunk(&recording, "META", meta, (size_t)n, NULL, 0);
+
+  for (uint32_t i = 0; i < NUM_CHIPS; i++) {
+    rec_chunk_zlib(&recording, "FIRM", &i, sizeof i, hex[i], hexSize[i], 9);
+    free(hex[i]);
+    char path[512];
+    int stem = (int)strlen(chips[i].hexPath) - 4; // without ".hex"
+    size_t size, symsSize;
+    snprintf(path, sizeof path, "%.*s.elf.map", stem, chips[i].hexPath);
+    char* map = rec_read_file(path, &size);
+    if (map) {
+      char* syms = rec_symbols_from_map(map, &symsSize);
+      rec_chunk_zlib(&recording, "SYMS", &i, sizeof i, syms, symsSize, 9);
+      free(syms);
+      free(map);
+    } else {
+      fprintf(stderr, "No %s: recording without symbols for %s\n", path, chips[i].name);
+    }
+    snprintf(path, sizeof path, "%.*s.dis", stem, chips[i].hexPath);
+    char* dis = rec_read_file(path, &size);
+    if (dis) {
+      size = rec_strip_home_paths(dis);
+      rec_chunk_zlib(&recording, "DISA", &i, sizeof i, dis, size, 9);
+      free(dis);
+    }
+  }
+}
+
+static void record_snapshot(int64_t main_cycles_now) {
+  static uint8_t* state[NUM_CHIPS];
+  static int32_t stateCap[NUM_CHIPS];
+  RunnerState rs = {.version = 1,
+                    .bus_state = bus_state,
+                    .clock_pin_state = clock_pin_state,
+                    .vic_h = vic_h,
+                    .vic_l = vic_l,
+                    .vic_cycle_state = vic_cycle_state,
+                    .main_cycle_start_off = main_cycle_start_off,
+                    .bus_cycle_start_at = (double)bus_cycle_start_at,
+                    .main_cycle_start_at = (double)main_cycle_start_at,
+                    .vic_cycle_start_at = (double)vic_cycle_start_at,
+                    .cycles_6510 = (double)cycles_6510,
+                    .main_idle_cycles = (double)main_idle_cycles,
+                    .main_idle2_cycles = (double)main_idle2_cycles,
+                    .vic_idle_cycles = (double)vic_idle_cycles,
+                    .render_idle_cycles = (double)render_idle_cycles};
+  memcpy(rs.mcu_cycles_behind, mcu_cycles_behind, sizeof mcu_cycles_behind);
+  memcpy(rs.pio_cycles_behind, pio_cycles_behind, sizeof pio_cycles_behind);
+  memcpy(rs.pin_state_inp, pin_state_inp, sizeof pin_state_inp);
+  memcpy(rs.pin_state_res, pin_state_res, sizeof pin_state_res);
+
+  const uint8_t* parts[REC_PARTS] = {(const uint8_t*)&rs};
+  uint32_t sizes[REC_PARTS] = {sizeof rs};
+  for (int i = 0; i < NUM_CHIPS; i++) {
+    Chip* c = &chips[i];
+    for (int core = 0; core < 2; core++) strncpy(rs.tag[i][core], c->tag[core], 31);
+    if (!state[i]) {
+      stateCap[i] = c->isRp2040 ? RP2040_serializeSize(c->u.rp2040, 0) : RP2350_serializeSize(c->u.rp2350, 0);
+      state[i] = calloc((size_t)stateCap[i], 1);
+      if (!state[i]) rec_fail("out of memory");
+    }
+    bool ok = c->isRp2040 ? RP2040_serialize(c->u.rp2040, state[i], stateCap[i], 0)
+                          : RP2350_serialize(c->u.rp2350, state[i], stateCap[i], 0);
+    if (!ok) rec_fail("serialize");
+    uint32_t bodyWords;
+    memcpy(&bodyWords, state[i] + 5 * 4, 4);
+    parts[i + 1] = state[i];
+    sizes[i + 1] = (SAVE_STATE_HEADER_WORDS + bodyWords) * 4;
+  }
+  rec_snapshot(&recording, (double)main_cycles_now, parts, sizes,
+               snapshot_count++ % FULL_SNAPSHOT_EVERY == 0);
+}
+
+static void record_frame(int64_t main_cycles_now) {
+  static uint8_t pixels[(PIC_WIDTH / 2) * (PIC_HEIGHT / 2)];
+  uint8_t* dst = pixels;
+  for (int y = 0; y < PIC_HEIGHT; y += 2)
+    for (int x = 0; x < PIC_WIDTH; x += 2)
+      *dst++ = (uint8_t)RP2040_readUint8(chips[2].u.rp2040,
+                                         (uint32_t)(framebuffer_off + y * PIC_WIDTH + x));
+  rec_frame(&recording, (double)main_cycles_now, PIC_WIDTH / 2, PIC_HEIGHT / 2, pixels);
+}
+
+static void record_end(const char* reason, const char* message) {
+  rec_close(&recording, (double)chip_cycles(&chips[0]), reason, message);
+  printf("Recorded %ld snapshots up to cycle %" PRId64 ", %.1f MB\n", snapshot_count,
+         (int64_t)chip_cycles(&chips[0]), recording.offset / 1e6);
+}
+
+// Called at the start of every main loop step.
+static inline void record_step(int64_t main_cycles_now) {
+  if (main_cycles_now >= record_until) {
+    record_end("finished", "");
+    exit(0);
+  }
+  if (main_cycles_now >= next_snapshot) {
+    record_snapshot(main_cycles_now);
+    next_snapshot = (floor((double)main_cycles_now / record_interval) + 1) * record_interval;
+  }
+  if (vic_l != last_vic_l) {
+    if (vic_l == 0) record_frame(main_cycles_now);
+    last_vic_l = vic_l;
+  }
+}
+
 static void dump_and_exit(void) {
+  if (recording.f)
+    record_end(stop_reason == STOP_SIGINT     ? "interrupted"
+               : stop_reason == STOP_QUIT_TAG ? "quit"
+               : stop_reason == STOP_DEBUG_CYCLE_LIMIT ? "finished"
+                                                       : "error",
+               stop_message);
   log_line("*** Exception %s - try running with CNM64_RUN_TO_CYCLE=%" PRId64 " ***", stop_message,
            chip_cycles(&chips[0]));
   log_state();
@@ -407,7 +573,34 @@ static void dump_and_exit(void) {
 }
 
 // ─── Main ───────────────────────────────────────────────────────────────
-int main(void) {
+static void usage(const char* program) {
+  fprintf(stderr, "Usage: %s [--record <file> [--seconds 10] [--interval-ms 1]]\n", program);
+  exit(2);
+}
+
+static double number_arg(const char* program, const char* text, double min) {
+  char* end;
+  double v = strtod(text, &end);
+  if (end == text || *end || !(v >= min)) usage(program);
+  return v;
+}
+
+int main(int argc, char** argv) {
+  const char* record_path = NULL;
+  double record_seconds = 10, record_interval_ms = 1;
+  for (int i = 1; i < argc; i += 2) {
+    if (i + 1 >= argc) usage(argv[0]);
+    if (strcmp(argv[i], "--record") == 0)
+      record_path = argv[i + 1];
+    else if (strcmp(argv[i], "--seconds") == 0)
+      record_seconds = number_arg(argv[0], argv[i + 1], 0);
+    else if (strcmp(argv[i], "--interval-ms") == 0)
+      record_interval_ms = number_arg(argv[0], argv[i + 1], 0.001);
+    else
+      usage(argv[0]);
+  }
+  if (argc > 1 && !record_path) usage(argv[0]);
+
   static const char* cnm_names[NUM_CHIPS] = {"MAIN", "VIC", "OUTPUT", "CIA1", "CIA2"};
   static const char* cnm_files[NUM_CHIPS] = {
     "../cnm/cnm64_main.hex", "../cnm/cnm64_vic.hex", "../cnm/cnm64_output.hex",
@@ -421,7 +614,7 @@ int main(void) {
     if (c->isRp2040) {
       RP2040Options options = {.loadFirmware = NULL};
       c->u.rp2040 = RP2040_new(&options);
-      LoadFirmwareOptions lfo = {.entryPc = 0x10000000};
+      LoadFirmwareOptions lfo = {.entryPc = RP2040_ENTRY_PC};
       RP2040_loadFirmware(c->u.rp2040, c->hexPath, &lfo);
       c->u.rp2040->core[1]->waiting = true;
       c->u.rp2040->uart[0]->onByte_fn = on_uart_byte;
@@ -433,8 +626,8 @@ int main(void) {
       char* hexText = readFileSync(c->hexPath, "utf-8");
       loadFirmwareFromHex__RP2350(c->u.rp2350, hexText, c->hexPath);
       RP2350_reset(c->u.rp2350, false);
-      chip_riscv_core(c, 0)->pc = 0x10000036;
-      chip_riscv_core(c, 1)->pc = 0x10000036;
+      chip_riscv_core(c, 0)->pc = RP2350_ENTRY_PC;
+      chip_riscv_core(c, 1)->pc = RP2350_ENTRY_PC;
       c->u.rp2350->uart[0]->onByte_fn = on_uart_byte;
       c->u.rp2350->onTrace_fn = on_trace;
       c->u.rp2350->onTrace_ctx = c;
@@ -464,17 +657,16 @@ int main(void) {
   cpu_addr_off = get_var_offset("../cnm/cnm64_main.elf.map", ".sbss.addr");
   framebuffer_off = get_var_offset("../cnm/cnm64_output.elf.map", ".bss.frame_buffer");
 
+  if (record_path) {
+    record_interval = floor(record_interval_ms * MAIN_HZ / 1000);
+    record_until = record_seconds * MAIN_HZ;
+    rec_open(&recording, record_path);
+    record_header();
+  }
+
   signal(SIGINT, sigint_handler);
 
-  double mcu_cycles_behind[NUM_CHIPS] = {0};
-  double pio_cycles_behind[NUM_CHIPS] = {0};
-  int64_t main_idle_cycles = 0, main_idle2_cycles = 0;
-  int64_t vic_idle_cycles = 0, render_idle_cycles = 0;
-  int64_t vic_cycle_start_at = 0;
-  int vic_cycle_state = -1;
-  int clock_pin_state = 0;
   int64_t next_cycle_time_output = 0;
-  int32_t main_cycle_start_off = 0;
   bool do_tracing = false;
   const char* env;
   int64_t debug_crash_cycle = (env = getenv("CNM64_RUN_TO_CYCLE")) ? atol(env) : 0;
@@ -483,6 +675,7 @@ int main(void) {
 
   for (;;) {
     int64_t main_cycles_now = chip_cycles(&chips[0]);
+    if (recording.f) record_step(main_cycles_now);
     if (main_cycles_now > next_cycle_time_output) {
       write_pic("/tmp/cnm64.bmp");
       next_cycle_time_output += 4000000;

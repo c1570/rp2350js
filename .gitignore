@@ -6,3 +6,6 @@ build/
 *.uf2
 *.img
 .claude/settings.local.json
+# Connomore64 firmware and recordings (which contain the firmware) are not public
+cnm64_*
+*.cnmrec
