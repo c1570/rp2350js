@@ -419,6 +419,40 @@ static void check_timer_alarm_overflow(void) {
   checkU32("timer >2.1s alarm fired", RP2350_readUint32(mcu, timer + 0x3c) & 1u, 1);
 }
 
+// ─── times and counts beyond int32, dividers with a fraction ─────────────
+// Each of these is right in JS whatever its type says, and wrong in C when one step of the
+// calculation is an int32_t.
+static void check_pwm_counter(void) {
+  RP2350Options options = {.coreArch = "arm", .loadFirmware = NULL};
+  RP2350* mcu = RP2350_new(&options);
+  const uint32_t slice0 = 0x400a8000u;
+  RP2350_writeUint32(mcu, slice0 + 0x04, 0x18); // DIV 1.5: 100 MHz from the 150 MHz clock
+  RP2350_writeUint32(mcu, slice0 + 0x10, 0xfffe); // TOP: a period that is no power of two
+  RP2350_writeUint32(mcu, slice0 + 0x00, 1); // CSR: enable
+  SimulationClock_tick(mcu->clock, 6670);
+  checkU32("PWM counter with a fractional divider", RP2350_readUint32(mcu, slice0 + 0x08), 667);
+  SimulationClock_tick(mcu->clock, 30e9);
+  checkU32("PWM counter after 3e9 counts", RP2350_readUint32(mcu, slice0 + 0x08), 3000000667u % 65535u);
+}
+
+static void check_powman_time(void) {
+  RP2350Options options = {.coreArch = "arm", .loadFirmware = NULL};
+  RP2350* mcu = RP2350_new(&options);
+  const uint32_t powman = 0x40100000u;
+  const uint32_t password = 0x5afe0000u;
+  // 0x1_ffff_fff0 ms: both halves have to stay unsigned, and a carry goes up
+  RP2350_writeUint32(mcu, powman + 0x64, password | 0x0001);
+  RP2350_writeUint32(mcu, powman + 0x60, password | 0x0000);
+  RP2350_writeUint32(mcu, powman + 0x68, password | 0xffff);
+  RP2350_writeUint32(mcu, powman + 0x6c, password | 0xfff0);
+  checkU32("POWMAN time, low half", RP2350_readUint32(mcu, powman + 0x74), 0xfffffff0u);
+  checkU32("POWMAN time, high half", RP2350_readUint32(mcu, powman + 0x70), 1);
+  RP2350_writeUint32(mcu, powman + 0x88, password | 2); // run
+  SimulationClock_tick(mcu->clock, 32e6);
+  checkU32("POWMAN time after 32 ms, low half", RP2350_readUint32(mcu, powman + 0x74), 0x10);
+  checkU32("POWMAN time after 32 ms, high half", RP2350_readUint32(mcu, powman + 0x70), 2);
+}
+
 // ─── mtimecmp halves must be unsigned ────────────────────────────────────
 // cts2c used to infer number[] as int32_t[], so 0xffffffff (and any low word
 // with bit 31 set) became negative; mtime >= mtimecmp then looked already
@@ -1330,6 +1364,8 @@ int main(void) {
 
   // ─── Timer alarm scheduling past INT32_MAX ns ──────────────────────────
   check_timer_alarm_overflow();
+  check_pwm_counter();
+  check_powman_time();
   check_mtimecmp_unsigned();
 
   // ─── save states ──────────────────────────────────────────────────────

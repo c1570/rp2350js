@@ -1,7 +1,7 @@
 import { IRPChip } from '../rpchip';
 import { BasePeripheral, Peripheral } from './peripheral';
 import { SaveStateStream } from '../utils/save-state';
-import { Float64 } from '../utils/types';
+import { Float64, Uint32 } from '../utils/types';
 
 const BADPASSWD = 0x00;
 const SET_TIME_63TO48 = 0x60;
@@ -39,7 +39,7 @@ export class RP2350POWMAN<ChipType extends IRPChip = IRPChip>
   private readonly setWords = new Uint16Array(4);
   private readonly regs = new Uint32Array(REG_WORDS);
 
-  private nowMs(): number {
+  private nowMs(): Float64 {
     if (!this.running) return this.baseMs;
     return this.baseMs + (this.rpchip.clock.getNanos() - this.runStartNanos) / 1e6;
   }
@@ -114,8 +114,8 @@ export class RP2350POWMAN<ChipType extends IRPChip = IRPChip>
 
   private applySet(index: number, data: number) {
     this.setWords[index] = data & 0xffff;
-    const lo = (this.setWords[0] | (this.setWords[1] << 16)) >>> 0;
-    const hi = (this.setWords[2] | (this.setWords[3] << 16)) >>> 0;
+    const lo: Uint32 = (this.setWords[0] | (this.setWords[1] << 16)) >>> 0;
+    const hi: Uint32 = (this.setWords[2] | (this.setWords[3] << 16)) >>> 0;
     this.baseMs = hi * TWO32 + lo;
     if (this.running) this.runStartNanos = this.rpchip.clock.getNanos();
   }

@@ -1,6 +1,7 @@
 import { IRPChip } from '../rpchip';
 import { FIFO } from '../utils/fifo';
 import { SaveStateStream } from '../utils/save-state';
+import { Float64 } from '../utils/types';
 import { BasePeripheral, Peripheral } from './peripheral';
 
 const UARTDR = 0x0;
@@ -108,7 +109,7 @@ export class RPUART<ChipType extends IRPChip = IRPChip>
     }
   }
 
-  get baudDivider() {
+  get baudDivider(): Float64 {
     return this.intDivisor + this.fracDivisor / 64;
   }
 

@@ -145,7 +145,7 @@ export class RPADC<ChipType extends IRPChip = IRPChip>
     return this.cs & CS_EN;
   }
 
-  get divider() {
+  get divider(): Float64 {
     return (
       1 +
       ((this.clockDiv >> DIV_INT_SHIFT) & DIV_INT_MASK) +

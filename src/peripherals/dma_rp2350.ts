@@ -335,7 +335,7 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
     return (this.ctrl & HIGH_PRIORITY) !== 0;
   }
 
-  get pendingAt() {
+  get pendingAt(): Float64 {
     return this.readyAt;
   }
 

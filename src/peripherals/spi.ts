@@ -3,6 +3,7 @@ import { FIFO } from '../utils/fifo';
 import { DMAHandshake } from './dma_handshake';
 import { BasePeripheral, Peripheral } from './peripheral';
 import { SaveStateStream } from '../utils/save-state';
+import { Float64 } from '../utils/types';
 
 const SSPCR0 = 0x000; // Control register 0, SSPCR0 on page 3-4
 const SSPCR1 = 0x004; // Control register 1, SSPCR1 on page 3-5
@@ -114,7 +115,7 @@ export class RPSPI<ChipType extends IRPChip = IRPChip>
     return cpol ? (cpha ? 3 : 2) : cpha ? 1 : 0;
   }
 
-  get clockFrequency() {
+  get clockFrequency(): Float64 {
     if (!this.clockDivisor) {
       return 0;
     }

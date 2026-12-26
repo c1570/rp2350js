@@ -3,7 +3,7 @@ import { SimulationClock } from '../clock/simulation-clock';
 import { IRPChip } from '../rpchip';
 import { Timer32, Timer32PeriodicAlarm, TimerMode } from '../utils/timer32';
 import { BasePeripheral, Peripheral } from './peripheral';
-import { Uint32 } from '../utils/types';
+import { Float64, Uint32 } from '../utils/types';
 import { SaveStateStream } from '../utils/save-state';
 
 /** Control and status register */
@@ -99,7 +99,7 @@ class PWMChannel {
   countingUp = true;
   ccUpdated = false;
   topUpdated = false;
-  tickCounter = 0;
+  tickCounter: Float64 = 0;
   divMode = PWMDivMode.FreeRunning;
 
   // GPIO pin indices: Table 525. Mapping of PWM channels to GPIO pins on RP2040
@@ -163,7 +163,7 @@ class PWMChannel {
         const fracValue = value & 0xf;
         // Measured on an RP2350A: an integer part of 0 means 256, and with a fraction the
         // divider is 16 * fraction counts shorter (256 + fraction / 16 - 16 * fraction)
-        let prescaler = 256;
+        let prescaler: Float64 = 256;
         if (intValue) {
           prescaler = intValue + fracValue / 16;
         } else if (fracValue) {
@@ -333,7 +333,7 @@ class PWMChannel {
     this.countingUp = s.bool(this.countingUp);
     this.ccUpdated = s.bool(this.ccUpdated);
     this.topUpdated = s.bool(this.topUpdated);
-    this.tickCounter = s.i32(this.tickCounter);
+    this.tickCounter = s.f64(this.tickCounter);
     this.divMode = s.i32(this.divMode) as PWMDivMode;
     this.timer.transferState(s);
     this.alarmA.transferState(s);

@@ -7,10 +7,8 @@ import { SaveStateStream } from './save-state';
 const FREQ = 1e6;
 const US = 1000; // nanos
 
-// top+1 cycles for a full-width timer — mathematically 0x100000000, but schedule()'s
-// "already at target" bump uses 0xffffffff (one short) since 2**32 doesn't fit a 32-bit
-// type in the C transpile. See schedule()'s comment.
-const FULL_PERIOD = 0xffffffff;
+// top+1 cycles for a full-width timer
+const FULL_PERIOD = 2 ** 32;
 
 function setup(mode: TimerMode, top = 0xffffffff) {
   const clock = new SimulationClock();
@@ -53,7 +51,6 @@ describe('Timer32PeriodicAlarm.schedule', () => {
     alarm.enable = true;
     clock.tick(1);
     expect(fireCount()).toBe(0); // a 0ns-refire bug would have fired instantly
-    // "already at target" waits FULL_PERIOD cycles (one short of 2**32).
     const periodNanos = FULL_PERIOD * US;
     clock.tick(periodNanos - 1 - 2);
     expect(fireCount()).toBe(0);
@@ -209,6 +206,42 @@ describe('Timer32PeriodicAlarm.schedule', () => {
     expect(fireCount()).toBe(0);
     clock.tick(1 * US);
     expect(fireCount()).toBe(1);
+  });
+
+  test('a late alarm still hits its next target when the period is no power of two', () => {
+    const { clock, timer, alarm, fireCount } = setup(TimerMode.Increment, 9);
+    timer.set(6);
+    alarm.target = 5;
+    alarm.enable = true;
+    clock.tick(9 * US - 1);
+    expect(fireCount()).toBe(0);
+    clock.tick(1);
+    expect(fireCount()).toBe(1);
+  });
+
+  test('keeps counting after more than 2**32 ticks', () => {
+    const { clock, timer, alarm, fireCount } = setup(TimerMode.Increment, 9);
+    clock.tick((2 ** 32 + 7) * US); // 4294967303 % 10
+    expect(timer.counter).toBe(3);
+    alarm.target = 5;
+    alarm.enable = true;
+    clock.tick(US);
+    expect(fireCount()).toBe(0);
+    clock.tick(US);
+    expect(fireCount()).toBe(1);
+  });
+
+  test('counts with a fractional prescaler, also after a restore', () => {
+    const { clock, timer } = setup(TimerMode.Increment, 0xffff);
+    timer.prescaler = 1.5;
+    clock.tick(300 * US);
+    expect(timer.counter).toBe(200);
+    const data = new Uint8Array(64);
+    timer.transferState(new SaveStateStream(true, false).attach(data, data.length));
+    timer.prescaler = 4;
+    timer.transferState(new SaveStateStream(false, false).attach(data, data.length));
+    clock.tick(300 * US);
+    expect(timer.counter).toBe(400);
   });
 });
 

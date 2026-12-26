@@ -1230,7 +1230,7 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
   }
 
   // Time the bits of a data field take, including the stuffed bit after six ones.
-  private hostDataNanos(data: Uint8Array, length: number): number {
+  private hostDataNanos(data: Uint8Array, length: number): Float64 {
     let bits = 8 * length;
     let ones = 0;
     for (let i = 0; i < length; i++) {
@@ -1409,7 +1409,7 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
     const reachable = this.hostDeviceReachable(devAddr);
     const now: Float64 = this.rpchip.clock.getNanos();
     let result = HOST_TIMEOUT;
-    let duration = 0;
+    let duration: Float64 = 0;
     if (this.epxIsOut) {
       let base = this.epxFollows ? HOST_NEXT_PACKET_NANOS : HOST_OUT_NANOS;
       if (isSetup) {
@@ -1680,7 +1680,7 @@ export class RPUSBController<ChipType extends IRPChip = IRPChip>
     const reachable = this.hostDeviceReachable(devAddr);
     const now: Float64 = this.rpchip.clock.getNanos();
     let result = HOST_TIMEOUT;
-    let duration = 0;
+    let duration: Float64 = 0;
     if (isOut) {
       this.hostReadBuffer(bufferOffset, length);
       duration = HOST_OUT_NANOS + this.hostDataNanos(this.hostBuf, length);

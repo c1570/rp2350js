@@ -11,11 +11,17 @@ export enum TimerMode {
   ZigZag,
 }
 
+/** Euclidean modulo of whole numbers of any size: the result is never negative. */
+function modulo(value: Float64, divisor: Float64): Float64 {
+  return value - Math.floor(value / divisor) * divisor;
+}
+
 export class Timer32 {
   private baseValue = 0;
   private baseNanos: Float64 = 0;
   private topValue: Uint32 = 0xffffffff;
-  private prescalerValue = 1;
+  /** Can have a fraction. */
+  private prescalerValue: Float64 = 1;
   private timerMode = TimerMode.Increment;
   private enabled = true;
   readonly listeners: AlarmCallback[] = [];
@@ -44,35 +50,28 @@ export class Timer32 {
     this.baseValue += delta;
   }
 
-  get rawCounter() {
+  /** Counts per period of the timer. */
+  get period(): Float64 {
+    // Float64: 2**32 for a full-width timer doesn't fit a 32-bit integer in C
+    const top: Float64 = this.topValue;
+    return this.timerMode == TimerMode.ZigZag ? top * 2 + 2 : top + 1;
+  }
+
+  /** Position within the period; in ZigZag mode, the second half counts down. */
+  get rawCounter(): Float64 {
     const { baseFreq, prescalerValue, baseNanos, baseValue, enabled, timerMode } = this;
     if (!baseFreq || !prescalerValue || !enabled) {
-      return this.baseValue;
+      return baseValue;
     }
-    const zigzag = timerMode == TimerMode.ZigZag;
+    // Float64 throughout: the ticks since `baseNanos` exceed 32 bits after some seconds, and
+    // rounding has to see their fraction.
     const ticks: Float64 = ((this.clock.nanos - baseNanos) / 1e9) * (baseFreq / prescalerValue);
-    const topModulo = zigzag ? this.topValue * 2 + 2 : this.topValue + 1;
-    // Float64 throughout: an int32_t in the transpiled C build would truncate the
-    // sub-tick fraction that JS rounds, skewing counter reads by one tick.
-    // `Math.floor(ticks) % m` plus the fraction equals `ticks % m`, in a shape cts2c emits as fmod().
-    const delta: Float64 =
-      timerMode == TimerMode.Decrement
-        ? // Guard against division by zero in the transpiled C build: `topModulo` wraps
-          // to 0 when `topValue === 0xffffffff`, but remains nonzero in JS. This branch
-          // is unreachable in JS execution; it exists only to prevent C division by zero.
-          topModulo === 0
-          ? -ticks
-          : topModulo - ((Math.floor(ticks) % topModulo) + (ticks - Math.floor(ticks)))
-        : ticks;
-    let currentValue = Math.round(baseValue + delta);
-    if (this.topValue != 0xffffffff) {
-      currentValue %= topModulo;
-    }
-    return currentValue;
+    const count: Float64 = timerMode == TimerMode.Decrement ? baseValue - ticks : baseValue + ticks;
+    return modulo(Math.floor(count + 0.5), this.period);
   }
 
   get counter() {
-    let currentValue = this.rawCounter;
+    let currentValue: Float64 = this.rawCounter;
     if (this.timerMode == TimerMode.ZigZag && currentValue > this.topValue) {
       currentValue = this.topValue * 2 + 1 - currentValue;
     }
@@ -100,11 +99,11 @@ export class Timer32 {
     this.updated();
   }
 
-  get prescaler() {
+  get prescaler(): Float64 {
     return this.prescalerValue;
   }
 
-  set prescaler(value: number) {
+  set prescaler(value: Float64) {
     this.baseValue = this.counter;
     this.baseNanos = this.clock.nanos;
     this.enabled = this.prescalerValue !== 0;
@@ -112,13 +111,7 @@ export class Timer32 {
     this.updated();
   }
 
-  // Uint32 param: int32_t would reinterpret cycles >= 2**31 as negative. Float64
-  // return: the result isn't always a whole number, and can exceed int32 range.
-  // nanosPerCycle explicitly Float64 too (a real double in C, not an int32_t
-  // literal): `cycles * nanosPerCycle` then promotes to double via C's usual
-  // arithmetic conversions, matching JS's double math exactly — `cycles * 1e9`
-  // directly would multiply as native 32-bit integers first and overflow.
-  toNanos(cycles: Uint32): Float64 {
+  toNanos(cycles: Float64): Float64 {
     const { baseFreq, prescalerValue } = this;
     const nanosPerCycle: Float64 = 1e9 / (baseFreq / prescalerValue);
     return cycles * nanosPerCycle;
@@ -162,7 +155,7 @@ export class Timer32 {
     this.baseValue = s.i32(this.baseValue);
     this.baseNanos = s.f64(this.baseNanos);
     this.topValue = s.u32(this.topValue);
-    this.prescalerValue = s.i32(this.prescalerValue);
+    this.prescalerValue = s.f64(this.prescalerValue);
     this.timerMode = s.i32(this.timerMode) as TimerMode;
     this.enabled = s.bool(this.enabled);
     this.baseFreq = s.i32(this.baseFreq);
@@ -183,7 +176,6 @@ export class Timer32PeriodicAlarm implements AlarmCallback {
   private targetValue = 0;
   private enabled = false;
   private clockAlarm: IAlarm;
-  private warnedZeroInterval = false;
 
   constructor(readonly label: string, readonly timer: Timer32, readonly callback: AlarmCallback) {
     this.clockAlarm = this.timer.clock.createAlarm(this);
@@ -236,66 +228,34 @@ export class Timer32PeriodicAlarm implements AlarmCallback {
 
   private schedule() {
     const { timer, targetValue } = this;
-    const { top, mode, rawCounter } = timer;
-    // Uint32 type: int32_t would wrap unsigned differences back to negative
-    // on assignment, breaking the unbounded-timer (top=0xffffffff) branch.
-    let cycleDelta: Uint32;
-    if (mode === TimerMode.ZigZag) {
-      // A phase-correct counter passes the target twice per 2*(top+1) period: it reaches it
-      // on the way up (at count `target`) and has dropped below it on the way down (at
-      // count `period - target`; for target 0 that is the same count as the up slope's).
-      // Schedule whichever comes first. A distance of 0 means "firing right now" and wraps
-      // to the next one.
-      const period = top * 2 + 2;
-      const distance = (crossing: number) => {
-        const d = (crossing - rawCounter) % period;
-        return d <= 0 ? d + period : d;
-      };
-      const up = distance(targetValue);
-      const down = distance(period - targetValue);
-      cycleDelta = up < down ? up : down;
-    } else {
-      // Delta in the counter's own direction of travel. rawCounter is
-      // unwrapped for full-width (top=0xffffffff) timers and biased +period
-      // in Decrement mode, so the raw delta can be off by whole periods in
-      // either direction; normalize with a Euclidean modulo (a `>>> 0` just
-      // reinterprets the sign bit). A delta of 0 (already at target) means a
-      // full period, not a 0ns refire loop.
-      cycleDelta =
-        mode === TimerMode.Decrement ? rawCounter - targetValue : targetValue - rawCounter;
-      // Unbounded timer (top=0xffffffff): `period` wraps to 0 in C but is 2**32 in JS.
-      // Use `>>> 0` to reinterpret as unsigned (Euclidean modulo 2**32), avoiding the
-      // zero-division issue that would leave cycleDelta unnormalized and negative.
-      if (top === 0xffffffff) {
-        cycleDelta = cycleDelta >>> 0;
-        if (cycleDelta === 0) {
-          // Already at target: use one cycle short of a full period (0xffffffff)
-          // since 2**32 doesn't fit in any 32-bit C type.
-          cycleDelta = 0xffffffff;
-        }
-      } else {
-        const period = top + 1;
-        cycleDelta = ((cycleDelta % period) + period) % period;
-        if (cycleDelta === 0) {
-          cycleDelta = period;
-        }
-      }
-    }
-    if (targetValue > top) {
-      // Skip alarm
+    if (targetValue > timer.top) {
       return;
     }
-    // Uint32 type: bare `const x = cycleDelta` would re-infer int32_t in C,
-    // wrapping values >= 2**31 back to negative.
-    const cyclesToAlarm: Uint32 = cycleDelta;
-    const nanosToAlarm: Float64 = timer.toNanos(cyclesToAlarm);
-    if (nanosToAlarm <= 0 && !this.warnedZeroInterval) {
-      this.warnedZeroInterval = true;
-      console.warn(
-        `Timer32PeriodicAlarm(${this.label}): scheduling with a ${nanosToAlarm}ns interval (target=${targetValue}, rawCounter=${rawCounter}); this may cause an infinite reschedule loop`
-      );
+    const period: Float64 = timer.period;
+    const position: Float64 = timer.rawCounter;
+    let cycles: Float64;
+    if (timer.mode === TimerMode.ZigZag) {
+      // A phase-correct counter passes the target twice per period: it reaches it on the way
+      // up (at count `target`) and has dropped below it on the way down (at count
+      // `period - target`; for target 0 that is the same count as the up slope's).
+      const up: Float64 = this.distance(targetValue - position, period);
+      const down: Float64 = this.distance(period - targetValue - position, period);
+      cycles = up < down ? up : down;
+    } else if (timer.mode === TimerMode.Decrement) {
+      cycles = this.distance(position - targetValue, period);
+    } else {
+      cycles = this.distance(targetValue - position, period);
     }
-    this.clockAlarm.schedule(nanosToAlarm);
+    this.clockAlarm.schedule(timer.toNanos(cycles));
+  }
+
+  /**
+   * Counts until the next crossing, given its offset from the position in the direction of
+   * travel. An offset of 0 means "firing right now" and wraps to the next period.
+   */
+  private distance(offset: Float64, period: Float64): Float64 {
+    const counts: Float64 = modulo(offset, period);
+    return counts === 0 ? period : counts;
   }
 
   private cancel() {
@@ -305,6 +265,5 @@ export class Timer32PeriodicAlarm implements AlarmCallback {
   transferState(s: SaveStateStream) {
     this.targetValue = s.i32(this.targetValue);
     this.enabled = s.bool(this.enabled);
-    this.warnedZeroInterval = s.bool(this.warnedZeroInterval);
   }
 }
