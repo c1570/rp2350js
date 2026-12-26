@@ -519,6 +519,35 @@ describe('save state contract', () => {
     expect(digest(fresh)).toBe(digest(chip));
   });
 
+  it.each([
+    { join: 'TX', shiftCtrl: 1 << 30, items: [1, 2, 3, 4, 5, 6] },
+    { join: 'RX', shiftCtrl: 1 << 31, items: [] },
+    { join: 'neither', shiftCtrl: 0, items: [1, 2, 3, 4] },
+  ])('restores PIO FIFOs whatever sizes the chip has ($join joined)', ({ shiftCtrl, items }) => {
+    const TXF1 = 0x14;
+    const SM1_SHIFTCTRL = 0xe8;
+    for (const create of [() => new RP2040(), () => new RP2350()]) {
+      const saved = create();
+      saved.pio[0].writeUint32(SM1_SHIFTCTRL, shiftCtrl);
+      for (const item of items) saved.pio[0].writeUint32(TXF1, item);
+      const data = new Uint8Array(saved.serializeSize());
+      expect(saved.serialize(data, data.length)).toBe(true);
+
+      for (const before of [0, 1 << 30, 1 << 31]) {
+        const chip = create();
+        chip.pio[0].writeUint32(SM1_SHIFTCTRL, before);
+        expect(chip.unserialize(data, data.length)).toBe(true);
+        const { rxFIFO, txFIFO } = chip.pio[0].machines[1];
+        expect(txFIFO.items).toEqual(items);
+        expect(rxFIFO.capacity).toBe(saved.pio[0].machines[1].rxFIFO.capacity);
+        const again = new Uint8Array(chip.serializeSize());
+        expect(chip.serialize(again, again.length)).toBe(true);
+        expect(usedBytes(again)).toBe(usedBytes(data));
+        expect(Buffer.compare(again, data)).toBe(0);
+      }
+    }
+  });
+
   it('keeps ARM and RISC-V states apart', () => {
     const arm = newChip(armBlink);
     const riscv = newChip(blinkSimple);

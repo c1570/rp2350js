@@ -1071,13 +1071,10 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
   // The storage is the buffer of rxFIFO, which stays empty.
   rxRandomAccess = false;
 
-  private writeShiftCtrl(value: number) {
-    if (!this.pio.isRp2040 && value & (SHIFTCTRL_FJOIN_RX_PUT | SHIFTCTRL_FJOIN_RX_GET)) {
-      // Setting PUT or GET clears the FIFO joins
-      value &= ~(SHIFTCTRL_FJOIN_RX | SHIFTCTRL_FJOIN_TX);
-    }
-    const joinRx = !!(value & SHIFTCTRL_FJOIN_RX);
-    const joinTx = !!(value & SHIFTCTRL_FJOIN_TX);
+  /** Gives the FIFOs the sizes for a SHIFTCTRL value. Returns true if that replaced them. */
+  private resizeFifos(shiftCtrl: number): boolean {
+    const joinRx = !!(shiftCtrl & SHIFTCTRL_FJOIN_RX);
+    const joinTx = !!(shiftCtrl & SHIFTCTRL_FJOIN_TX);
     let rxSize = 4;
     let txSize = 4;
     if (joinRx && joinTx && !this.pio.isRp2040) {
@@ -1090,12 +1087,24 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
       rxSize = 0;
       txSize = 8;
     }
-    if (rxSize !== this.rxFIFO.capacity || txSize !== this.txFIFO.capacity) {
-      this.rxFIFO = new FIFO(rxSize);
-      this.txFIFO = new FIFO(txSize);
-    } else if (
+    if (rxSize === this.rxFIFO.capacity && txSize === this.txFIFO.capacity) {
+      return false;
+    }
+    this.rxFIFO = new FIFO(rxSize);
+    this.txFIFO = new FIFO(txSize);
+    return true;
+  }
+
+  private writeShiftCtrl(value: number) {
+    if (!this.pio.isRp2040 && value & (SHIFTCTRL_FJOIN_RX_PUT | SHIFTCTRL_FJOIN_RX_GET)) {
+      // Setting PUT or GET clears the FIFO joins
+      value &= ~(SHIFTCTRL_FJOIN_RX | SHIFTCTRL_FJOIN_TX);
+    }
+    const resized = this.resizeFifos(value);
+    if (
+      !resized &&
       (value ^ this.shiftCtrl) &
-      (SHIFTCTRL_FJOIN_RX | SHIFTCTRL_FJOIN_TX | SHIFTCTRL_FJOIN_RX_PUT | SHIFTCTRL_FJOIN_RX_GET)
+        (SHIFTCTRL_FJOIN_RX | SHIFTCTRL_FJOIN_TX | SHIFTCTRL_FJOIN_RX_PUT | SHIFTCTRL_FJOIN_RX_GET)
     ) {
       // The RX storage keeps its contents when switching between PUT, GET and neither
       this.rxFIFO.reset();
@@ -1284,6 +1293,7 @@ export class StateMachine<ChipType extends IRPChip = IRPChip> {
     this.remainingDelay = s.i32(this.remainingDelay);
     this.execCtrl = s.i32(this.execCtrl);
     this.shiftCtrl = s.i32(this.shiftCtrl);
+    this.resizeFifos(this.shiftCtrl); // the FIFO contents below need the size they were saved with
     this.rxRandomAccess =
       !this.pio.isRp2040 && !!(this.shiftCtrl & (SHIFTCTRL_FJOIN_RX_PUT | SHIFTCTRL_FJOIN_RX_GET));
     this.pinCtrl = s.i32(this.pinCtrl);
