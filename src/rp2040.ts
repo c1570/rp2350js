@@ -1,5 +1,5 @@
 import { IRPChip } from './rpchip';
-import { Uint32, Float64 } from './utils/types';
+import { Float64, Int53, Uint32 } from './utils/types';
 import { SimulationClock } from './clock/simulation-clock';
 import { CortexM0Core } from './cortex-m0-core';
 import { GPIOPin, FUNCTION_PWM, FUNCTION_SIO, FUNCTION_PIO0, FUNCTION_PIO1 } from './gpio-pin';
@@ -594,7 +594,7 @@ export class RP2040 implements IRPChip {
     return 0;
   }
 
-  get cycles(): number {
+  get cycles(): Int53 {
     return this.core[0].getCycles();
   }
 

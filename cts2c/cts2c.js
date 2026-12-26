@@ -1013,6 +1013,25 @@ function assignInterfaceSelfVtableFields() {
   }
 }
 
+// Module-private functions share one namespace in C, where one definition would silently
+// replace the other. Copies with the same code are fine.
+const functionSources = new Map();
+function checkFunctionNameClash(name, fn, filepath) {
+  const code = JSON.stringify([fn.params, fn.body], (key, value) =>
+    ['start', 'end', 'loc', 'extra', 'typeAnnotation'].includes(key) || /Comments$/.test(key)
+      ? undefined
+      : value
+  );
+  const other = functionSources.get(name);
+  if (other && other.filepath !== filepath && other.code !== code) {
+    throw new Error(
+      `function ${name} has different code in ${other.filepath} and ${filepath}. ` +
+        `They would become one function in C: rename one of them.`
+    );
+  }
+  functionSources.set(name, { code, filepath });
+}
+
 // When a function/method has no explicit return-type annotation, see if every return
 // statement's argument agrees on a real type — `new Foo(...)` for a known class, or a
 // bare identifier that's one of the function's own params with a known type — instead
@@ -2007,6 +2026,7 @@ function collectTypes(filepath) {
       const fn = node.type === 'FunctionDeclaration' ? node : node.declaration;
       const name = fn.id?.name;
       if (!name) continue;
+      checkFunctionNameClash(name, fn, filepath);
       freeFunctions.set(name, collectFreeFunctionSignature(fn));
 
       // ChipType-generic free function (e.g. `loadFirmware<ChipType extends IRPChip =

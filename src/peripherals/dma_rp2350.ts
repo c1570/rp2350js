@@ -192,7 +192,7 @@ const DMA_HANDSHAKE_CYCLES = 2;
  * A channel doesn't wait for the permanent request, so that one is left out here.
  * The other DREQs are levels that a peripheral holds while its FIFO has data or room.
  */
-function countsRequests(treq: number): boolean {
+function countsRequests2350(treq: number): boolean {
   return (
     treq <= DREQChannel2350.DREQ_SPI1_RX ||
     (treq >= DREQChannel2350.DREQ_PWM_WRAP0 && treq <= DREQChannel2350.DREQ_PWM_WRAP11) ||
@@ -291,7 +291,7 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
       this.ticksTaken++; // always there, so this needs no look at the time
       return true;
     }
-    if (!countsRequests(this.treqValue)) return true;
+    if (!countsRequests2350(this.treqValue)) return true;
     if (this.dreqCounter === 0 && this.treqValue >= TREQ_TIMER0) this.countTicks();
     if (this.dreqCounter === 0) return false;
     this.dreqCounter--;
@@ -523,7 +523,7 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
       return;
     }
     let when: Float64 = this.earliest > now ? this.earliest : now;
-    if (countsRequests(this.treqValue)) {
+    if (countsRequests2350(this.treqValue)) {
       if (this.dreqCounter === 0) {
         this.pending = false;
         if (this.treqValue < TREQ_TIMER0) return;
@@ -831,7 +831,11 @@ export class RP2350DMA<ChipType extends IRPChip = IRPChip>
     const myDistance = (channel.index - this.lastChannel - 1 + CHANNEL_COUNT) % CHANNEL_COUNT;
     let earliest: Float64 = -1;
     for (const other of this.channels) {
-      if (other.index === channel.index || !other.isPending || other.pendingAt > time + DMA_TIME_EPSILON) {
+      if (
+        other.index === channel.index ||
+        !other.isPending ||
+        other.pendingAt > time + DMA_TIME_EPSILON
+      ) {
         continue;
       }
       let defer = false;
@@ -989,7 +993,7 @@ export class RP2350DMA<ChipType extends IRPChip = IRPChip>
     return count;
   }
 
-  /** Sends requests to every channel that selects this source (see countsRequests). */
+  /** Sends requests to every channel that selects this source (see countsRequests2350). */
   requestDREQ(dreqChannel: DREQChannel2350, count: number) {
     for (const channel of this.channels) {
       if (channel.treq === dreqChannel) {
