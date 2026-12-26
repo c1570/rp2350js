@@ -623,9 +623,7 @@ int main(int argc, char** argv) {
     } else {
       RP2350Options options = {.loadFirmware = NULL};
       c->u.rp2350 = RP2350_new(&options);
-      char* hexText = readFileSync(c->hexPath, "utf-8");
-      loadFirmwareFromHex__RP2350(c->u.rp2350, hexText, c->hexPath);
-      RP2350_reset(c->u.rp2350, false);
+      RP2350_loadFirmware(c->u.rp2350, c->hexPath, NULL);
       chip_riscv_core(c, 0)->pc = RP2350_ENTRY_PC;
       chip_riscv_core(c, 1)->pc = RP2350_ENTRY_PC;
       c->u.rp2350->uart[0]->onByte_fn = on_uart_byte;
