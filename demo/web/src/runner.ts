@@ -2,7 +2,7 @@
  * Emulation runner: owns the chip, the timeline, snapshots, serial log and the
  * rewind/seek machinery.
  *
- * Stepping model (ntc-run order): each step unit runs ONE core0 CPU instruction
+ * Stepping model (cnm-run order): each step unit runs ONE core0 CPU instruction
  * (core1 catch-up happens inside stepCores()), then ticks the PIO one cycle at a
  * time, recording a logic-analyzer sample per cycle. A seek stops the PIO at
  * exactly the selected cycle: the final CPU instruction is split, and the leftover

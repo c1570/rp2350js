@@ -81,7 +81,7 @@ branch's root.
 
 ## How the rewind works
 
-- **Stepping order** (ntc-run style): each step runs one core0 CPU instruction
+- **Stepping order** (cnm-run style): each step runs one core0 CPU instruction
   (`stepCores()`, core1 catching up internally), then ticks the PIO **one cycle
   at a time**, recording a logic-analyzer sample per cycle.
 - **Seek(T)**: unserialize the nearest snapshot at/before T, truncate the serial

@@ -1,7 +1,7 @@
-// C port of ntc-run.ts: a 5-chip co-simulation driving a Commodore 64 built from
+// C port of cnm-run.ts: a 5-chip co-simulation driving a Commodore 64 built from
 // RP2040/RP2350 microcontrollers ("cnm64"), wired together via a virtual GPIO bus.
 //
-// Build: gcc -O3 -ffp-contract=off -o demo/ntc-run demo/ntc-run.c -lm
+// Build: gcc -O3 -ffp-contract=off -o demo/cnm-run demo/cnm-run.c -lm
 
 #include "../build/transpile/rp2350js-c.h"
 
@@ -137,7 +137,7 @@ static void exact_pin_tick(void) {
   }
 }
 
-// ─── Symbol offset lookup (see ntc-run.ts getVarOffs) ──────────────
+// ─── Symbol offset lookup (see cnm-run.ts getVarOffs) ──────────────
 static long get_var_offset(const char* elfMapPath, const char* varName) {
   FILE* f = fopen(elfMapPath, "r");
   if (!f) {
@@ -243,7 +243,7 @@ static int vic_h = 0, vic_l = 0;
 static int64_t cycles_6510 = 0;
 static char pTags[8][32];
 
-// Mirrors ntc-run.ts's log_state(): one formatted diagnostic line per call, only used
+// Mirrors cnm-run.ts's log_state(): one formatted diagnostic line per call, only used
 // when do_tracing is on.
 static void log_state(void) {
   int32_t cpu_addr = RP2350_readUint16(chips[0].u.rp2350, (uint32_t)cpu_addr_off);
@@ -338,7 +338,7 @@ static void log_state(void) {
     wTags[7], vic_h, (uint32_t)cpu_addr, bus_pins_full, (unsigned)bus_bin);
 }
 
-// ─── Stop / control-flow handling (replaces ntc-run.ts's throw/catch dance) ────────────
+// ─── Stop / control-flow handling (replaces cnm-run.ts's throw/catch dance) ────────────
 typedef enum {
   STOP_NONE = 0,
   STOP_SIGINT,
