@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connomore64 debugger</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header>
+  <h1>Connomore64 <span>debugger</span></h1>
+  <div id="message" role="status" aria-live="polite"></div>
+  <div class="actions">
+    <button id="save" disabled>Save recording</button>
+    <button id="open">Open…</button>
+    <input id="files" type="file" multiple hidden>
+  </div>
+</header>
+
+<section class="board" aria-label="Chip selection">
+  <svg id="board" viewBox="0 0 1024 312" role="radiogroup" aria-label="Chip">
+    <image href="/*BOARD*/" width="1024" height="312"/>
+  </svg>
+</section>
+
+<section id="welcome">
+  <h2>Open a recording or the firmware</h2>
+  <p>Drop files anywhere on this page, or use the Open button:</p>
+  <ul>
+    <li>a <code>.cnmrec</code> recording made with <code>cnm-run --record</code>, or</li>
+    <li>the five <code>cnm64_*.hex</code> files with the <code>.map</code> files of MAIN and OUTPUT.
+      The page then runs the firmware itself, several hundred times slower than the real thing.</li>
+  </ul>
+  <p>Files stay on this computer. <code>.dis</code> listings are optional and can be added later.</p>
+</section>
+
+<main id="debugger" hidden>
+  <section class="timeline">
+    <div id="thumbs" aria-hidden="true"></div>
+    <input id="slider" type="range" min="0" max="1" value="0" step="1" aria-label="Position in time">
+    <div class="transport">
+      <div class="buttons">
+        <button data-move="frame" data-dir="-1" title="Previous video frame (Page Up)">⏮ frame</button>
+        <button data-move="cycle6510" data-dir="-1" title="Previous 6510 cycle (Shift+Left)">◀ 6510</button>
+        <button data-move="step" data-dir="-1" title="Previous MAIN instruction (Left)">◀ step</button>
+        <button id="run" class="primary" title="Run or pause (Space)">Run</button>
+        <button data-move="step" data-dir="1" title="Next MAIN instruction (Right)">step ▶</button>
+        <button data-move="cycle6510" data-dir="1" title="Next 6510 cycle (Shift+Right)">6510 ▶</button>
+        <button data-move="frame" data-dir="1" title="Next video frame (Page Down)">frame ⏭</button>
+      </div>
+      <form id="goto">
+        <label for="cycles">MAIN cycle</label>
+        <input id="cycles" inputmode="numeric" autocomplete="off" size="13">
+      </form>
+      <output id="position"></output>
+    </div>
+  </section>
+
+  <div class="columns">
+    <section class="panel screen">
+      <h2>Screen</h2>
+      <canvas id="screen" width="400" height="300"></canvas>
+      <dl id="c64"></dl>
+      <h2>Bus <small id="busOwner"></small></h2>
+      <table id="bus"></table>
+    </section>
+    <section class="panel" id="core0"></section>
+    <section class="panel" id="core1"></section>
+    <section class="panel" id="pios"></section>
+    <section class="panel" id="trace">
+      <h2>Trace <small>one line per MAIN instruction; click a line to go there</small></h2>
+      <div id="lines" tabindex="0" aria-label="Trace"></div>
+    </section>
+  </div>
+</main>
+<div id="drop" hidden>Drop to open</div>
+<script>/*SCRIPT*/</script>
+</body>
+</html>

@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { describe, expect, it, vi } from 'vitest';
 import { BUS_GPIO, Cosim, CosimFirmware, RUNNER_STATE_SIZE, RunnerState } from '../src/cosim';
-import { GPIOPinState } from '../../../src/gpio-pin';
+import { GPIOPinState } from '../../../../src/gpio-pin';
 
 // The chips report every access to an unimplemented register.
 for (const level of ['info', 'warn', 'error'] as const) {
@@ -127,7 +127,7 @@ describe('Cosim with idle chips', () => {
   });
 });
 
-const cnmDir = path.join(__dirname, '../../../../cnm');
+const cnmDir = path.join(__dirname, '../../../../../cnm');
 
 describe.skipIf(!fs.existsSync(cnmDir))('Cosim with the cnm64 firmware', () => {
   function symbolAddress(chip: string, section: string): number {

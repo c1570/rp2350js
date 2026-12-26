@@ -1,0 +1,61 @@
+# Connomore64 runner and debugger
+
+Runs the firmware of the five Connomore64 chips (MAIN, VIC, OUTPUT, CIA1, CIA2) together, wired
+through an emulated bus, and lets you look at any point in time in the browser.
+
+| | |
+|---|---|
+| `cnm-run.ts` | command line runner in JavaScript, the reference |
+| `cnm-run.c`, `cnm-recording.h` | the same in C, about three times faster; can write recordings |
+| `FORMAT.md` | the recording format |
+| `web/` | the debugger page |
+
+The firmware is not part of this repository. The runners expect it in `../cnm`, next to the
+repository: `cnm64_{main,vic,output,cia1,cia2}.hex`, their `.elf.map` files and, optionally, `.dis`
+listings. Run everything from the root of the repository.
+
+## Make a recording
+
+```sh
+npm run cts2c:full
+gcc -O3 -ffp-contract=off -o demo/cnm/cnm-run demo/cnm/cnm-run.c -lm -lz
+mkdir -p ~/cnm_snapshots
+demo/cnm/cnm-run --record ~/cnm_snapshots/test.cnmrec --seconds 10
+```
+
+One emulated second takes over a minute. Ctrl-C ends the recording early and keeps what is there.
+`--interval-ms` sets the distance between snapshots (default 1). `--seconds 0` stores just the
+firmware.
+
+**A recording contains the firmware.** Think of that before you pass one on or put it online.
+
+## The page
+
+```sh
+node demo/cnm/web/build.mjs
+```
+
+This writes `demo/cnm/web/dist/index.html`, a single file that works from disk or any web server.
+Drop one of these on it:
+
+- a recording. The whole timeline is there at once, and Run continues past its end.
+- the five `.hex` files with the `.map` files of MAIN and OUTPUT. The page then runs the firmware
+  itself, and the timeline grows as it goes. "Save recording" keeps the result.
+- `.dis` listings, at any time, to see the code around each core's program counter.
+
+`index.html?rec=<url>` opens a recording from a web server.
+
+Click a chip on the board to see its cores and running PIO state machines. Time is counted in cycles
+of MAIN's core 0 (400 MHz), and the smallest step is one of its instructions; the other chips follow
+along.
+
+| Key | |
+|---|---|
+| Left, Right | one MAIN instruction |
+| Shift+Left, Shift+Right | one 6510 cycle |
+| Page Up, Page Down | one video frame |
+| Space | run, pause |
+
+## Tests
+
+`npx vitest run demo/cnm`. Tests that need the firmware are skipped without it.

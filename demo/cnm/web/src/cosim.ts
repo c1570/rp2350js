@@ -3,13 +3,13 @@
  *
  * Has no Node dependencies: the caller passes the firmware as text and gets everything that
  * leaves the simulation through hooks and return values. The layout of the runner state and the
- * order of a restore are defined in ../FORMAT.md.
+ * order of a restore are defined in ../../FORMAT.md.
  */
-import { GPIOPinState } from '../../../src/gpio-pin';
-import { RP2040 } from '../../../src/rp2040';
-import { RP2350 } from '../../../src/rp2350';
-import { loadFirmwareFromHex } from '../../../src/utils/load-firmware';
-import { SAVE_STATE_HEADER_WORDS } from '../../../src/utils/save-state';
+import { GPIOPinState } from '../../../../src/gpio-pin';
+import { RP2040 } from '../../../../src/rp2040';
+import { RP2350 } from '../../../../src/rp2350';
+import { loadFirmwareFromHex } from '../../../../src/utils/load-firmware';
+import { SAVE_STATE_HEADER_WORDS } from '../../../../src/utils/save-state';
 
 export interface ChipInfo {
   readonly name: string;

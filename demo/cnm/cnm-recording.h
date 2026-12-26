@@ -1,4 +1,4 @@
-// Writes cnm recordings (demo/cnm_web/FORMAT.md). Needs zlib (-lz).
+// Writes cnm recordings (FORMAT.md). Needs zlib (-lz).
 #pragma once
 
 #include <ctype.h>

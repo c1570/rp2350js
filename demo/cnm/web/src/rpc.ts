@@ -1,0 +1,29 @@
+/** Messages between the page and the worker that runs the session. */
+import { FirmwareSet } from './firmware-files';
+import { RecordingFrame } from './recording';
+import { MoveUnit, SessionView, TimelineInfo } from './session';
+
+export interface SessionApi {
+  openRecording(file: Blob): Promise<void>;
+  openFirmware(firmware: FirmwareSet): Promise<void>;
+  setListing(chipId: number, text: string): Promise<void>;
+  selectChip(chipId: number): Promise<void>;
+  seek(cycles: number): Promise<void>;
+  move(unit: MoveUnit, direction: 1 | -1): Promise<void>;
+  run(): Promise<void>;
+  pause(): Promise<void>;
+  loadFrame(index: number): Promise<RecordingFrame>;
+  exportRecording(): Promise<BlobPart[]>;
+}
+
+export interface Request {
+  id: number;
+  method: keyof SessionApi;
+  args: unknown[];
+}
+
+export type Message =
+  | { type: 'result'; id: number; value: unknown }
+  | { type: 'error'; id: number; message: string }
+  | { type: 'view'; view: SessionView }
+  | { type: 'timeline'; timeline: TimelineInfo };

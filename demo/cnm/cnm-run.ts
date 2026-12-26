@@ -13,9 +13,9 @@ const readline = require('readline');
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { BUS_LABELS, Cosim, FRAME_HEIGHT, FRAME_WIDTH, LoopStats } from './cnm_web/src/cosim';
+import { BUS_LABELS, Cosim, FRAME_HEIGHT, FRAME_WIDTH, LoopStats } from './web/src/cosim';
 
-const cnmDir = path.join(__dirname, '..', '..', 'cnm');
+const cnmDir = path.join(__dirname, '..', '..', '..', 'cnm');
 
 const hex_files = [
   ['MAIN', path.join(cnmDir, 'cnm64_main.hex')],

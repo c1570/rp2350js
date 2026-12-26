@@ -1,13 +1,13 @@
 // C port of cnm-run.ts: a 5-chip co-simulation driving a Commodore 64 built from
 // RP2040/RP2350 microcontrollers ("cnm64"), wired together via a virtual GPIO bus.
 //
-// Build: gcc -O3 -ffp-contract=off -o demo/cnm-run demo/cnm-run.c -lm -lz
+// Build: gcc -O3 -ffp-contract=off -o demo/cnm/cnm-run demo/cnm/cnm-run.c -lm -lz
 //
-// demo/cnm-run --record <file> [--seconds 10] [--interval-ms 1]
-// writes a recording for the debug page (demo/cnm_web/FORMAT.md): firmware, snapshots and video
+// demo/cnm/cnm-run --record <file> [--seconds 10] [--interval-ms 1]
+// writes a recording for the debug page (FORMAT.md): firmware, snapshots and video
 // frames. Ctrl-C ends it early; --seconds 0 stores just the firmware.
 
-#include "../build/transpile/rp2350js-c.h"
+#include "../../build/transpile/rp2350js-c.h"
 #include "cnm-recording.h"
 
 #include <inttypes.h>

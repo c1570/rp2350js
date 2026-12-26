@@ -100,6 +100,37 @@ export function blobSource(blob: Blob): RecordingSource {
   };
 }
 
+/** Collects what a writer produces and lets a reader use it at the same time. */
+export class MemoryRecording implements RecordingSource {
+  readonly pieces: Uint8Array[] = [];
+  private readonly offsets: number[] = [];
+  size = 0;
+
+  readonly sink: RecordingSink = (bytes) => {
+    this.pieces.push(bytes);
+    this.offsets.push(this.size);
+    this.size += bytes.length;
+  };
+
+  async read(offset: number, length: number): Promise<Uint8Array> {
+    const result = new Uint8Array(length);
+    let low = 0;
+    let high = this.offsets.length;
+    while (high - low > 1) {
+      const middle = (low + high) >>> 1;
+      if (this.offsets[middle] <= offset) low = middle;
+      else high = middle;
+    }
+    for (let done = 0; done < length; low++) {
+      const start = offset + done - this.offsets[low];
+      const part = this.pieces[low].subarray(start, start + length - done);
+      result.set(part, done);
+      done += part.length;
+    }
+    return result;
+  }
+}
+
 /** Index of the last item at or before `mainCycles`, -1 if there is none. */
 export function findAtOrBefore(
   items: readonly { mainCycles: number }[],
@@ -326,6 +357,8 @@ export class RecordingReader {
   /** Chunks other than SNAP and FRAM, by type and (if it has one) chip number. */
   private readonly chunks = new Map<string, { offset: number; end: number }>();
   private last: { index: number; snapshot: RecordingSnapshot } | null = null;
+  /** Up to here the file has been walked; only for files without an index. */
+  private walked = FILE_HEADER_SIZE;
 
   private constructor(source: RecordingSource) {
     this.source = new CachedSource(source);
@@ -335,6 +368,11 @@ export class RecordingReader {
     const reader = new RecordingReader(source);
     await reader.readStructure();
     return reader;
+  }
+
+  /** Finds the chunks added since the last call, for a recording that is still being written. */
+  async refresh() {
+    this.walked = await this.walk(this.walked, this.source.size);
   }
 
   /** Intel HEX text of a chip's firmware. */
@@ -442,7 +480,7 @@ export class RecordingReader {
 
     const indexOffset = await this.findIndex();
     if (indexOffset === null) {
-      await this.walk(FILE_HEADER_SIZE, source.size);
+      await this.refresh();
     } else {
       await this.readIndexed(indexOffset);
     }
@@ -512,8 +550,8 @@ export class RecordingReader {
     }
   }
 
-  /** Registers the chunks between two offsets. */
-  private async walk(offset: number, limit: number) {
+  /** Registers the chunks between two offsets. Returns where the next chunk would start. */
+  private async walk(offset: number, limit: number): Promise<number> {
     while (offset + CHUNK_HEADER_SIZE <= limit) {
       // Enough for the chunk header and the time and mask of a SNAP.
       const bytes = await this.source.readAhead(offset, Math.min(20, limit - offset));
@@ -528,7 +566,7 @@ export class RecordingReader {
         if (limit < this.source.size) {
           throw corrupt(`${type} chunk at offset ${offset} is too long`);
         }
-        return;
+        return offset;
       }
       if (type === 'SNAP' || type === 'FRAM') {
         if (size < (type === 'SNAP' ? SNAP_HEADER_SIZE : FRAM_HEADER_SIZE)) {
@@ -546,6 +584,7 @@ export class RecordingReader {
       }
       offset = end + (-size & 3);
     }
+    return offset;
   }
 
   private addEntry(type: string, entry: RecordingEntry) {
