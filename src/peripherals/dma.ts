@@ -297,7 +297,7 @@ export class RPDMAChannel<ChipType extends IRPChip = IRPChip> implements AlarmCa
       return;
     }
     const cycles = dmaTransferCycles(this.readAddr, this.writeAddr);
-    const cycleNanos = 1e9 / this.rpchip.clkSys;
+    const cycleNanos: Float64 = 1e9 / this.rpchip.clkSys;
     this.transferEnd = this.rpchip.clock.getNanos() + cycles * cycleNanos;
     // The channel can write to its own registers, or cause a request
     this.transCount--;

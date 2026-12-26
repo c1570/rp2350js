@@ -34,7 +34,7 @@ export class RP2350PLL<ChipType extends IRPChip = IRPChip>
    * follow `set_sys_clock_khz()` and friends.
    */
   get frequency(): Float64 {
-    const refFreq = this.rpchip.xoscFreq / (this.reg[0x0] & PLL_CS_REFDIV_MASK || 1);
+    const refFreq: Float64 = this.rpchip.xoscFreq / (this.reg[0x0] & PLL_CS_REFDIV_MASK || 1);
     if (this.reg[0x0] & PLL_CS_BYPASS) {
       return refFreq;
     }

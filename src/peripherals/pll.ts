@@ -62,7 +62,7 @@ export class RPPLL<ChipType extends IRPChip = IRPChip>
 
   /** PLL output frequency, in Hz, derived from the current register values. */
   get frequency(): Float64 {
-    const refFreq = this.rpchip.xoscFreq / (this.refdiv || 1);
+    const refFreq: Float64 = this.rpchip.xoscFreq / (this.refdiv || 1);
     if (this.cs & PLL_CS_BYPASS) {
       return refFreq;
     }

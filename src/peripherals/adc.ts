@@ -3,6 +3,7 @@ import { IRPChip } from '../rpchip';
 import { FIFO } from '../utils/fifo';
 import { DMAHandshake } from './dma_handshake';
 import { BasePeripheral, Peripheral } from './peripheral';
+import { Float64 } from '../utils/types';
 import { SaveStateStream } from '../utils/save-state';
 
 const CS = 0x00; // ADC Control and Status
@@ -266,7 +267,7 @@ export class RPADC<ChipType extends IRPChip = IRPChip>
       const sampleTicks = clockMHZ * this.sampleTime;
       if (this.divider > sampleTicks) {
         // clock runs at 48MHz, subtract 2uS
-        const micros = (this.divider - sampleTicks) / clockMHZ;
+        const micros: Float64 = (this.divider - sampleTicks) / clockMHZ;
         this.multiShotAlarm.schedule(micros * 1000);
       } else {
         this.startADCRead();
