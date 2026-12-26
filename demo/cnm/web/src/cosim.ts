@@ -5,11 +5,12 @@
  * leaves the simulation through hooks and return values. The layout of the runner state and the
  * order of a restore are defined in ../../FORMAT.md.
  */
+import { CortexM0Core } from '../../../../src/cortex-m0-core';
 import { GPIOPinState } from '../../../../src/gpio-pin';
 import { RP2040 } from '../../../../src/rp2040';
 import { RP2350 } from '../../../../src/rp2350';
 import { loadFirmwareFromHex } from '../../../../src/utils/load-firmware';
-import { SAVE_STATE_HEADER_WORDS } from '../../../../src/utils/save-state';
+import { SAVE_STATE_HEADER_WORDS, SaveStateStream } from '../../../../src/utils/save-state';
 
 export interface ChipInfo {
   readonly name: string;
@@ -57,7 +58,7 @@ const BUS_LATENCY = 7; // measured at 400MHz
 // TODO implement pullup etc.
 const DRIVE_BITS = [0b01, 0b10, 0b00, 0b00, 0b00];
 
-const BUS_STATE_LABELS = ['p1 ', 'p2a', 'p2b', 'p3 ', 'p4 '];
+export const BUS_STATE_LABELS = ['p1 ', 'p2a', 'p2b', 'p3 ', 'p4 '];
 
 export const RUNNER_STATE_VERSION = 1;
 export const RUNNER_STATE_SIZE = 712;
@@ -219,6 +220,92 @@ export interface CosimStop {
   readonly message: string;
 }
 
+/** SRAM or flash from an address on, up to its end, without side effects; empty elsewhere. */
+export function peek(chip: RP2040 | RP2350, address: number, length: number): Uint8Array {
+  const offset = address & 0xffffff;
+  const region = address >>> 24;
+  const memory = region === 0x20 ? chip.sram : region === 0x10 ? chip.flash : null;
+  return memory ? memory.subarray(offset, offset + length) : new Uint8Array(0);
+}
+
+/** The 16 bits at an address in SRAM or flash; -1 elsewhere. */
+export function peek16(chip: RP2040 | RP2350, address: number): number {
+  const bytes = peek(chip, address, 2);
+  return bytes.length === 2 ? bytes[0] | (bytes[1] << 8) : -1;
+}
+
+/** Looks out for an event while the simulation runs. */
+export interface Watch {
+  /** To be called after every step: whether the event happened in it. */
+  done(): boolean;
+  /** Has to be called in the end. There can only be one watch at a time. */
+  remove(): void;
+}
+
+/** The latest write of a pixel. */
+export interface PixelWatch extends Watch {
+  core: number;
+  pc: number;
+}
+
+/** Sees every instruction of a chip right before it is executed. */
+interface Probe {
+  chipId: number;
+  onInstruction(core: number, pc: number): void;
+}
+
+/**
+ * Whether an instruction is a store that covers `address`. Leaves out the ones relative to the
+ * stack pointer.
+ */
+function storesTo(registers: Uint32Array, opcode: number, address: number): boolean {
+  const base = registers[(opcode >> 3) & 7];
+  const offset = (opcode >> 6) & 31;
+  let start: number;
+  let size: number;
+  switch (opcode >> 11) {
+    case 0b01010: // STR, STRH, STRB, LDRSB with a register as offset
+      start = base + registers[offset & 7];
+      size = [4, 2, 1, 0][(opcode >> 9) & 3];
+      break;
+    case 0b01100: // STR
+      start = base + offset * 4;
+      size = 4;
+      break;
+    case 0b01110: // STRB
+      start = base + offset;
+      size = 1;
+      break;
+    case 0b10000: // STRH
+      start = base + offset * 2;
+      size = 2;
+      break;
+    case 0b11000: // STM
+      start = registers[(opcode >> 8) & 7];
+      size = 0;
+      for (let list = opcode & 0xff; list; list >>= 1) size += (list & 1) * 4;
+      break;
+    default:
+      return false;
+  }
+  start = start >>> 0;
+  return start <= address && address < start + size;
+}
+
+/** Measures where the SRAM is in a serialized state. */
+class SramFinder extends SaveStateStream {
+  at = -1;
+
+  constructor(private readonly sram32: Uint32Array) {
+    super(true, true);
+  }
+
+  u32array(a: Uint32Array, len: number) {
+    if (a === this.sram32) this.at = this.pos;
+    super.u32array(a, len);
+  }
+}
+
 /** What RP2040/RP2350.loadFirmware() does with an entry PC, for a firmware text. */
 function loadChip(chip: RP2040 | RP2350, hex: string, entryPc: number) {
   loadFirmwareFromHex(chip, hex);
@@ -260,6 +347,8 @@ export class Cosim {
   private readonly frameBufferOffset: number;
   private debugTags = ['', '', '', '']; // the tags in the previous debug line
   private snapshotBuffer: Uint8Array | null = null;
+  private probe: Probe | null = null;
+  private onTag: ((chip: number, core: number, tag: string) => void) | null = null;
 
   constructor(firmware: CosimFirmware, private readonly hooks: CosimHooks = {}) {
     if (firmware.hex.length !== NUM_CHIPS) {
@@ -275,6 +364,7 @@ export class Cosim {
       const tags = this.runner.tags[id];
       chip.onTrace = (core, _pc, tag) => {
         tags[core] = tag;
+        if (this.onTag) this.onTag(id, core, tag);
         if (tag.startsWith('!')) {
           this.hooks.onEventTag?.(id, core, tag, core == 0 ? chip.core0.cycles : chip.core1.cycles);
         }
@@ -326,7 +416,7 @@ export class Cosim {
 
     // run MAIN for one step, take note of how many cycles that took...
     const startCycle = main.core0.cycles;
-    const consumed = main.stepCores();
+    const consumed = this.stepCores(MAIN);
     pioCyclesBehind[MAIN] += consumed;
     if (mainTags[0].startsWith('*')) runner.mainIdleCycles += consumed;
     if (mainTags[1].startsWith('*')) runner.mainIdle2Cycles += consumed;
@@ -337,7 +427,7 @@ export class Cosim {
       mcuCyclesBehind[id] += cycles;
       pioCyclesBehind[id] += cycles;
       while (mcuCyclesBehind[id] > 0) {
-        const stepped = chips[id].stepCores();
+        const stepped = this.stepCores(id);
         mcuCyclesBehind[id] -= stepped;
         if (id == VIC) this.trackVicLoop(stepped);
       }
@@ -389,6 +479,47 @@ export class Cosim {
       return { reason: 'quit', message: 'Debug encountered _quit' };
     }
     return null;
+  }
+
+  private stepCores(id: number): number {
+    const { probe } = this;
+    return probe !== null && probe.chipId === id
+      ? this.stepCoresProbed(probe)
+      : this.chips[id].stepCores();
+  }
+
+  /**
+   * stepCores() of a chip, one instruction at a time. Temporary wrappers around the methods of
+   * the cores would be simpler, but they leave everything slower after they are removed.
+   */
+  private stepCoresProbed(probe: Probe): number {
+    const chip = this.chips[probe.chipId];
+    const { core0, core1 } = chip;
+    const start = core0.cycles;
+    chip.currentCore = 0;
+    this.executeProbed(probe, core0, 0);
+    chip.currentCore = 1;
+    // Looks for interrupts before the first instruction, without executing one.
+    core1.executeInstructionsUpTo(-1);
+    if (core1.waiting) core1.executeInstructionsUpTo(core0.cycles);
+    while (core1.cycles < core0.cycles) this.executeProbed(probe, core1, 1);
+    return core0.cycles - start;
+  }
+
+  private executeProbed(probe: Probe, cpu: RP2040['core0'] | RP2350['core0'], core: number) {
+    // An interrupt has to be taken first, to know what is executed. executeInstruction() must not
+    // look for another one then, and has to leave the flag as it is without a probe.
+    let updated = false;
+    if (cpu.interruptsUpdated) {
+      if (!(cpu instanceof CortexM0Core)) cpu.checkForInterrupts();
+      else if (!cpu.waiting) cpu.checkForInterrupts();
+      updated = cpu.interruptsUpdated && !cpu.waiting;
+      if (updated) cpu.interruptsUpdated = false;
+    }
+    const dividing = !(cpu instanceof CortexM0Core) && cpu['divStall'] > 0;
+    if (!cpu.waiting && !dividing) probe.onInstruction(core, cpu.PC >>> 0);
+    cpu.executeInstruction();
+    if (updated) cpu.interruptsUpdated = true;
   }
 
   private trackVicLoop(cycles: number) {
@@ -469,6 +600,86 @@ export class Cosim {
     }
   }
 
+  /**
+   * A core is about to execute the instruction at `address`, or did so in the middle of a step. If
+   * it is there already, that one doesn't count.
+   */
+  watchPc(chipId: number, core: number, address: number): Watch {
+    const chip = this.chips[chipId];
+    const cpu = core ? chip.core1 : chip.core0;
+    let current = cpu.PC >>> 0 === address;
+    let hit = false;
+    this.probe = {
+      chipId,
+      onInstruction: (executing, pc) => {
+        if (executing !== core || pc !== address) return;
+        if (current) current = false;
+        else hit = true;
+      },
+    };
+    return {
+      done: () => hit || (!current && cpu.PC >>> 0 === address),
+      remove: () => (this.probe = null),
+    };
+  }
+
+  /** A core reports a trace tag that starts with `text`. */
+  watchTag(chipId: number, core: number, text: string): Watch {
+    let hit = false;
+    this.onTag = (chip, from, tag) => {
+      if (chip === chipId && from === core && tag.startsWith(text)) hit = true;
+    };
+    return { done: () => hit, remove: () => (this.onTag = null) };
+  }
+
+  /** A core of OUTPUT writes a pixel of the picture, with whatever value. */
+  watchPixel(x: number, y: number): PixelWatch {
+    const { output } = this;
+    const address = this.frameBufferOffset + y * FRAME_WIDTH + x;
+    let hit = false;
+    const watch: PixelWatch = {
+      core: 0,
+      pc: 0,
+      done: () => {
+        const result = hit;
+        hit = false;
+        return result;
+      },
+      remove: () => (this.probe = null),
+    };
+    this.probe = {
+      chipId: OUTPUT,
+      onInstruction: (core, pc) => {
+        const { registers } = output.core[core];
+        if (storesTo(registers, peek16(output, pc), address)) {
+          hit = true;
+          watch.core = core;
+          watch.pc = pc;
+        }
+      },
+    };
+    return watch;
+  }
+
+  /** `there` becomes true, after it was false. */
+  watchArrival(there: () => boolean): Watch {
+    let before = there();
+    return {
+      done: () => {
+        const now = there();
+        const arrived = now && !before;
+        before = now;
+        return arrived;
+      },
+      remove: () => undefined,
+    };
+  }
+
+  /** The tags and PIO program counters that the last debug line stands for. */
+  get lastDebugTags(): readonly string[] {
+    return this.debugTags;
+  }
+
   /** Makes the next debug line show all tags, also those that didn't change. */
   resetDebugLine() {
     this.debugTags = ['', '', '', ''];
@@ -543,6 +754,19 @@ export class Cosim {
       parts.push(buffer.slice(0, (SAVE_STATE_HEADER_WORDS + bodyWords) * 4));
     });
     return parts;
+  }
+
+  /** A chip's SRAM in a snapshot. */
+  sramIn(parts: readonly Uint8Array[], chipId: number): Uint8Array {
+    const chip = this.chips[chipId];
+    const part = parts[1 + chipId];
+    const finder = new SramFinder(chip.sram32);
+    finder.flags = new DataView(part.buffer, part.byteOffset).getUint32(8, true);
+    chip.transferState(finder);
+    // Sections of variable size come before the memory images, so only the distance from the end
+    // is the same in all states.
+    const start = part.length - (finder.pos - finder.at) * 4;
+    return part.subarray(start, start + chip.sram.length);
   }
 
   /**

@@ -7,7 +7,7 @@ import { Disassembly, parseDisassembly } from '../../../web/src/disasm-cpu';
 import { SAVE_STATE_VERSION } from '../../../../src/utils/save-state';
 import { ConsoleLogger, LogLevel } from '../../../../src/utils/logging';
 import { ChipView, SymbolTable, chipView } from './chip-view';
-import { CHIPS, Cosim, CosimStop, FRAME_HEIGHT, FRAME_WIDTH } from './cosim';
+import { CHIPS, Cosim, CosimStop, FRAME_HEIGHT, FRAME_WIDTH, Watch } from './cosim';
 import { FirmwareSet } from './firmware-files';
 import {
   MemoryRecording,
@@ -25,16 +25,25 @@ const INTERVAL_CYCLES = 400_000;
 /** Debug lines kept before the position, and generated after it. */
 const LINES_BEFORE = 200;
 const LINES_AFTER = 100;
+const OUTPUT = 2;
 /** Main cycles that hold at least LINES_BEFORE steps in ordinary code. */
 const LINES_LEAD = 1200;
 /** Time to work before letting other messages in. */
 const SLICE_MS = 40;
 const RUN_VIEW_MS = 300;
+const BUS_CYCLES_PER_LINE = 63;
+const LINES_PER_FRAME = 312;
+/** How far back to look for the write of a pixel. */
+export const PIXEL_SEARCH_FRAMES = 2;
+/** Main cycles, about. */
+const BUS_CYCLE = 406;
 
 export interface DebugLine {
   /** Position after the step this line shows. */
   cycles: number;
   text: string;
+  /** What "..." and "~~" in the text stand for: the tags of MAIN and VIC, then the PIO PCs. */
+  tags: readonly string[];
 }
 
 export interface SessionView {
@@ -66,7 +75,53 @@ export interface TimelineInfo {
   hasListing: boolean[];
 }
 
-export type MoveUnit = 'step' | 'cycle6510' | 'frame';
+/** `cycle` is a C64 bus cycle; they go on while VIC DMA pauses the 6510. */
+export type MoveUnit = 'step' | 'cycle' | 'line' | 'frame';
+
+/** `limit`: ran as far as allowed. `stopped`: the firmware can't go on. */
+export type MoveEnd = 'reached' | 'limit' | 'stopped' | 'interrupted';
+
+export interface Movement {
+  end: MoveEnd;
+  /** The position at that time. */
+  cycles: number;
+}
+
+export interface MemoryChange {
+  before: number;
+  after: number;
+  /** Program counters of both cores before the step with the change, and after it. */
+  pcsBefore: number[];
+  pcsAfter: number[];
+}
+
+export interface PixelWrite {
+  cycles: number;
+  core: number;
+  /** The instruction of OUTPUT that wrote. */
+  pc: number;
+  symbol: string;
+  /** The raster position at that time. */
+  vicL: number;
+  vicH: number;
+}
+
+/** A movement that another command ended. */
+export class InterruptedError extends Error {
+  constructor(readonly cycles: number) {
+    super(
+      'Interrupted: another command (of the user, or another call) took over the position. This ' +
+        `one got to cycle ${cycles}`
+    );
+  }
+}
+
+/** The SRAM value at an offset, little-endian. */
+function valueAt(sram: Uint8Array, offset: number, size: number): number {
+  let value = 0;
+  for (let i = size - 1; i >= 0; i--) value = value * 256 + sram[offset + i];
+  return value;
+}
 
 export interface SessionEvents {
   onView(view: SessionView): void;
@@ -108,6 +163,9 @@ export class Session {
   /** Goes up with every command that moves the position; older ones then give up. */
   private generation = 0;
   private queue: Promise<unknown> = Promise.resolve();
+  private sliceEnd = 0;
+  private nextView = 0;
+  private view: SessionView | null = null;
 
   constructor(private readonly events: SessionEvents) {}
 
@@ -140,12 +198,12 @@ export class Session {
     return this.load(firmware, null, null);
   }
 
-  private load(
+  private async load(
     firmware: FirmwareSet,
     file: RecordingReader | null,
     source: RecordingSource | null
-  ) {
-    return this.command(async () => {
+  ): Promise<void> {
+    await this.command(async () => {
       const cosim = new Cosim(firmware);
       for (const chip of cosim.chips) chip.logger = new ConsoleLogger(LogLevel.Error, false);
       const memory = new MemoryRecording();
@@ -190,15 +248,17 @@ export class Session {
       }
       this.sendTimeline();
       await this.sendView();
+      return 'reached';
     });
   }
 
   /** Adds an objdump listing for a chip. */
-  setListing(chipId: number, text: string): Promise<void> {
-    return this.command(async () => {
+  async setListing(chipId: number, text: string): Promise<void> {
+    await this.command(async () => {
       this.get().listings[chipId] = parseDisassembly(text);
       this.sendTimeline();
       await this.sendView();
+      return 'reached';
     });
   }
 
@@ -211,58 +271,177 @@ export class Session {
   }
 
   /** Goes to the first step at or after `cycles`, at most to the end of the timeline. */
-  seek(cycles: number): Promise<void> {
-    return this.command((alive) => this.goTo(Math.min(cycles, this.covered), alive));
+  async seek(cycles: number): Promise<void> {
+    await this.seekTo(cycles);
   }
 
-  move(unit: MoveUnit, direction: 1 | -1): Promise<void> {
-    return this.command(async (alive) => {
-      const { cosim } = this.get();
-      const { runner } = cosim;
-      if (unit === 'step') {
-        if (direction > 0) return this.advance(cosim.mainCycles + 1, alive);
-        const previous = this.lines[this.lines.length - 2];
-        return this.goTo(previous ? previous.cycles : 0, alive);
-      }
-      if (unit === 'cycle6510') {
-        const before = runner.cycles6510;
-        if (direction > 0) return this.advance(Infinity, alive, () => runner.cycles6510 > before);
-        const start = runner.mainCycleStartAt;
-        if (cosim.mainCycles > start) return this.goTo(start, alive);
-        // At the start of a cycle: the step before it still knows when its cycle began.
-        await this.goTo(this.lines[this.lines.length - 2]?.cycles ?? 0, alive);
-        if (alive()) await this.goTo(Math.min(runner.mainCycleStartAt, cosim.mainCycles), alive);
-        return;
-      }
-      const frames = this.frameCycles();
-      const at = findAtOrBefore(
-        frames.map((mainCycles) => ({ mainCycles })),
-        direction > 0 ? cosim.mainCycles : cosim.mainCycles - 1
-      );
-      if (direction < 0) return this.goTo(frames[at] ?? 0, alive);
-      if (at + 1 < frames.length) return this.goTo(frames[at + 1], alive);
-      const line = runner.vicL;
-      return this.advance(Infinity, alive, () => runner.vicL === 0 && line !== 0);
-    });
+  async move(unit: MoveUnit, direction: 1 | -1): Promise<void> {
+    await this.moveBy(unit, direction);
   }
 
   /** Runs on, extending the timeline at its end, until pause() or another command. */
-  run(): Promise<void> {
+  async run(): Promise<void> {
+    await this.command((alive) => this.whileRunning(() => this.advance(Infinity, alive)));
+  }
+
+  async pause(): Promise<void> {
+    await this.command(async () => 'reached');
+  }
+
+  seekTo(cycles: number): Promise<Movement> {
+    return this.command((alive) => this.goTo(Math.min(cycles, this.covered), alive));
+  }
+
+  /** Like `count` calls of move(), backward if it is negative. */
+  moveBy(unit: MoveUnit, count: number): Promise<Movement> {
     return this.command(async (alive) => {
-      this.running = true;
-      try {
-        await this.advance(Infinity, alive);
-      } finally {
-        this.running = false;
-      }
+      if (count === 0) return 'reached';
+      if (unit === 'step') return this.moveSteps(count, alive);
+      if (unit === 'frame') return this.moveFrames(count, alive);
+      const { runner } = this.get().cosim;
+      const size = unit === 'line' ? BUS_CYCLES_PER_LINE : 1;
+      const from = runner.cycles6510 - (unit === 'line' ? runner.vicH : 0);
+      if (count > 0) return this.advance(Infinity, alive, this.busCycle(from + count * size));
+      const inside =
+        from < runner.cycles6510 || this.get().cosim.mainCycles > runner.mainCycleStartAt;
+      return this.goBackToBusCycle(from + (count + (inside ? 1 : 0)) * size, alive);
     });
   }
 
-  pause(): Promise<void> {
-    return this.command(async () => undefined);
+  /** Runs until the event, for at most `maxCycles`; may extend the timeline. */
+  runUntil(watch: (cosim: Cosim) => Watch, maxCycles: number): Promise<Movement> {
+    return this.command((alive) =>
+      this.whileRunning(async () => {
+        const { cosim } = this.get();
+        const active = watch(cosim);
+        try {
+          return await this.advance(cosim.mainCycles + maxCycles, alive, active.done, true);
+        } finally {
+          active.remove();
+        }
+      })
+    );
+  }
+
+  /**
+   * Goes to the first step with the next (or, backward, the latest) value at an SRAM offset.
+   * Without a change, forward ends at the end of the timeline, and backward stays where it is.
+   */
+  async findChange(
+    chipId: number,
+    offset: number,
+    size: number,
+    direction: 'forward' | 'backward'
+  ): Promise<Movement & { change: MemoryChange | null }> {
+    let change: MemoryChange | null = null;
+    const movement = await this.command((alive) =>
+      this.whileRunning(async () => {
+        const { cosim } = this.get();
+        const chip = cosim.chips[chipId];
+        const value = valueAt(chip.sram, offset, size);
+        const differs = (parts: Uint8Array[]) =>
+          valueAt(cosim.sramIn(parts, chipId), offset, size) !== value;
+        const interval = await (direction === 'forward'
+          ? this.nextInterval(differs, alive)
+          : this.previousInterval(differs, alive));
+        if (!alive()) return 'interrupted';
+        if (!interval) return 'limit';
+        let end = await this.goTo(interval.start, alive);
+        if (end !== 'reached') return end;
+
+        let last = valueAt(chip.sram, offset, size);
+        let pc0 = chip.core0.PC;
+        let pc1 = chip.core1.PC;
+        let changedAt = -1;
+        const watch = () => {
+          const now = valueAt(chip.sram, offset, size);
+          const changed = now !== last;
+          if (changed) {
+            change = {
+              before: last,
+              after: now,
+              pcsBefore: [pc0 >>> 0, pc1 >>> 0],
+              pcsAfter: [chip.core0.PC >>> 0, chip.core1.PC >>> 0],
+            };
+            changedAt = cosim.mainCycles;
+            last = now;
+          }
+          pc0 = chip.core0.PC;
+          pc1 = chip.core1.PC;
+          return changed && direction === 'forward';
+        };
+        end = await this.advance(interval.end, alive, watch, true);
+        if (direction === 'backward' && changedAt >= 0 && alive()) {
+          end = await this.goTo(changedAt, alive);
+        }
+        if (interval.changed && changedAt < 0 && end !== 'interrupted') {
+          throw new Error(
+            `The snapshots differ between cycles ${interval.start} and ${interval.end}, but the ` +
+              'value did not change when running that interval again'
+          );
+        }
+        return end;
+      })
+    );
+    return { ...movement, change: movement.end === 'reached' ? change : null };
+  }
+
+  /**
+   * Goes to the last write of a screen pixel at or before the position. Null if there is none
+   * within PIXEL_SEARCH_FRAMES; the position then stays.
+   */
+  async goToPixelWrite(x: number, y: number): Promise<PixelWrite | null> {
+    let write: PixelWrite | null = null;
+    const { end, cycles } = await this.command(async (alive) => {
+      const { cosim, symbols } = this.get();
+      const { runner } = cosim;
+      const here = cosim.mainCycles;
+      const snapshots = this.allSnapshots();
+      const frames = PIXEL_SEARCH_FRAMES * LINES_PER_FRAME * BUS_CYCLES_PER_LINE * BUS_CYCLE;
+      const loaded: RecordingSnapshot[] = [];
+      let until = here;
+      for (let i = findAtOrBefore(snapshots, here - 1); i >= 0 && until > here - frames; i--) {
+        if (!loaded.length) {
+          // Going back one by one would read most of them again and again.
+          for (const { reader, index } of snapshots.slice(Math.max(0, i - 9), i + 1)) {
+            loaded.push(await reader.loadSnapshot(index));
+          }
+        }
+        this.restore(loaded.pop() as RecordingSnapshot);
+        const watch = cosim.watchPixel(x, y);
+        const noteWrite = () => {
+          if (watch.done()) {
+            const { core, pc } = watch;
+            const symbol = symbols[OUTPUT].describe(pc);
+            const { vicL, vicH } = runner;
+            write = { cycles: cosim.mainCycles, core, pc, symbol, vicL, vicH };
+          }
+          return false;
+        };
+        let moved: MoveEnd;
+        try {
+          moved = await this.advance(until, alive, noteWrite);
+        } finally {
+          watch.remove();
+        }
+        if (moved === 'interrupted') return moved;
+        if (write) return this.goTo((write as PixelWrite).cycles, alive);
+        until = snapshots[i].mainCycles;
+      }
+      return this.goTo(here, alive);
+    });
+    if (end === 'interrupted') throw new InterruptedError(cycles);
+    return write;
   }
 
   // --- data -------------------------------------------------------------------
+
+  /** What there is to look at, also while something moves the position. Not to be changed. */
+  inspect() {
+    const { cosim, symbols, listings } = this.get();
+    const { running, stop, chipId, view } = this;
+    return { cosim, symbols, listings, running, stop, chipId, view, timeline: this.timeline() };
+  }
 
   loadFrame(index: number): Promise<RecordingFrame> {
     const { file, live } = this.get();
@@ -301,14 +480,39 @@ export class Session {
   }
 
   /** Ends whatever moves the position now, then runs `action` and shows the result. */
-  private command(action: (alive: () => boolean) => Promise<void>): Promise<void> {
+  private command(action: (alive: () => boolean) => Promise<MoveEnd>): Promise<Movement> {
     const generation = ++this.generation;
     const alive = () => generation === this.generation;
     return this.enqueue(async () => {
-      if (!alive()) return;
-      await action(alive);
+      this.nextView = performance.now() + RUN_VIEW_MS;
+      const end = alive() ? await action(alive) : 'interrupted';
+      const cycles = this.loaded ? this.loaded.cosim.mainCycles : 0;
       if (this.loaded && alive()) await this.sendView();
+      return { end, cycles };
     });
+  }
+
+  /** The page shows progress meanwhile, and offers to pause. */
+  private async whileRunning(action: () => Promise<MoveEnd>): Promise<MoveEnd> {
+    this.running = true;
+    try {
+      return await action();
+    } finally {
+      this.running = false;
+    }
+  }
+
+  /** Lets messages in. Returns whether to go on. */
+  private async breathe(alive: () => boolean): Promise<boolean> {
+    await yieldToMessages();
+    if (!alive()) return false;
+    if (this.running && performance.now() > this.nextView) {
+      this.sendTimeline();
+      await this.sendView();
+      this.nextView = performance.now() + RUN_VIEW_MS;
+    }
+    this.sliceEnd = performance.now() + SLICE_MS;
+    return true;
   }
 
   private snapshotCount(): number {
@@ -342,32 +546,148 @@ export class Session {
     await live.reader.refresh();
   }
 
-  private async goTo(target: number, alive: () => boolean) {
+  private async goTo(target: number, alive: () => boolean): Promise<MoveEnd> {
     const { cosim } = this.get();
     const now = cosim.mainCycles;
-    if (target === now) return;
+    if (target === now) return 'reached';
     // The debug list needs the steps before the target too.
     const from = Math.max(0, target - LINES_LEAD);
     if (target < now || from > now) {
+      if (from > now) this.lines = []; // there would be a gap
       const snapshot = await this.snapshotBefore(from);
       if (target < now || snapshot.mainCycles > now) {
-        cosim.restore(snapshot.parts);
-        this.lines = [];
-        this.stop = null;
+        this.restore(snapshot);
       }
     }
-    await this.advance(target, alive);
+    const end = await this.advance(target, alive);
+    return end === 'limit' ? 'reached' : end;
+  }
+
+  private restore(snapshot: RecordingSnapshot) {
+    this.get().cosim.restore(snapshot.parts);
+    this.lines = [];
+    this.stop = null;
+  }
+
+  private busCycle(count: number): () => boolean {
+    const { runner } = this.get().cosim;
+    return () => runner.cycles6510 >= count;
+  }
+
+  /** To the start of the current or an earlier bus cycle, counted from power-on. */
+  private async goBackToBusCycle(count: number, alive: () => boolean): Promise<MoveEnd> {
+    const { cosim } = this.get();
+    const { runner } = cosim;
+    if (count < 0) return this.goTo(0, alive);
+    if (count < runner.cycles6510) {
+      // Cycles have slightly different lengths: aim a bit before it, then look for it.
+      const wanted = Math.max(1, count);
+      const near = runner.mainCycleStartAt - (runner.cycles6510 - wanted) * BUS_CYCLE;
+      for (let margin = 2000; ; margin *= 8) {
+        const end = await this.goTo(Math.max(0, near - margin), alive);
+        if (end !== 'reached') return end;
+        if (runner.cycles6510 < wanted) break;
+      }
+      const end = await this.advance(Infinity, alive, this.busCycle(wanted));
+      if (end !== 'reached' || count > 0) return end;
+      // The first cycle has no count to look for, but the step before the second knows its start.
+      const back = await this.moveSteps(-1, alive);
+      if (back !== 'reached') return back;
+    }
+    return this.goTo(Math.min(runner.mainCycleStartAt, cosim.mainCycles), alive);
+  }
+
+  private async moveSteps(count: number, alive: () => boolean): Promise<MoveEnd> {
+    if (count > 0) return this.advance(Infinity, alive, () => --count === 0);
+    while (count < 0) {
+      const last = this.lines.length - 1;
+      const back = Math.min(-count, last);
+      if (back <= 0) return this.goTo(0, alive);
+      const end = await this.goTo(this.lines[last - back].cycles, alive);
+      if (end !== 'reached') return end;
+      count += back;
+    }
+    return 'reached';
+  }
+
+  private async moveFrames(count: number, alive: () => boolean): Promise<MoveEnd> {
+    const { cosim } = this.get();
+    const { runner } = cosim;
+    const frames = this.frameCycles();
+    const at = findAtOrBefore(
+      frames.map((mainCycles) => ({ mainCycles })),
+      count > 0 ? cosim.mainCycles : cosim.mainCycles - 1
+    );
+    if (count < 0) return this.goTo(frames[at + count + 1] ?? 0, alive);
+    if (at + count < frames.length) return this.goTo(frames[at + count], alive);
+    let left = at + count - (frames.length - 1);
+    if (at < frames.length - 1) {
+      const end = await this.goTo(frames[frames.length - 1], alive);
+      if (end !== 'reached') return end;
+    }
+    const start = cosim.watchArrival(() => runner.vicL === 0);
+    return this.advance(Infinity, alive, () => start.done() && --left === 0);
+  }
+
+  /** The first part of the timeline after the position in which a value changes. */
+  private async nextInterval(differs: (parts: Uint8Array[]) => boolean, alive: () => boolean) {
+    let start = this.get().cosim.mainCycles;
+    for (const { reader, index, mainCycles } of this.allSnapshots()) {
+      if (mainCycles <= start) continue;
+      if (performance.now() > this.sliceEnd && !(await this.breathe(alive))) return null;
+      const { parts } = await reader.loadSnapshot(index);
+      if (differs(parts)) return { start, end: mainCycles, changed: true };
+      start = mainCycles;
+    }
+    // There is no snapshot at the end to compare with.
+    return { start, end: this.covered, changed: false };
+  }
+
+  /** The last part of the timeline before the position in which a value changes. */
+  private async previousInterval(differs: (parts: Uint8Array[]) => boolean, alive: () => boolean) {
+    const snapshots = this.allSnapshots();
+    let end = this.get().cosim.mainCycles;
+    for (let next = findAtOrBefore(snapshots, end) + 1; next > 0; ) {
+      // Most snapshots only store what is different from the one before: read them in that order.
+      let first = next - 1;
+      while (first > 0 && snapshots[first].mask !== 0) first--;
+      let found = -1;
+      for (let i = first; i < next; i++) {
+        if (performance.now() > this.sliceEnd && !(await this.breathe(alive))) return null;
+        const { parts } = await snapshots[i].reader.loadSnapshot(snapshots[i].index);
+        if (differs(parts)) found = i;
+      }
+      if (found >= 0) {
+        if (found + 1 < next) end = snapshots[found + 1].mainCycles;
+        return { start: snapshots[found].mainCycles, end, changed: true };
+      }
+      end = snapshots[first].mainCycles;
+      next = first;
+    }
+    return null;
+  }
+
+  private allSnapshots() {
+    const { file, live } = this.get();
+    return [...(file ? [file] : []), live.reader].flatMap((reader) =>
+      reader.snapshots.map(({ mainCycles, mask }, index) => ({ reader, index, mainCycles, mask }))
+    );
   }
 
   /** Steps until `target` or `done`; records whatever lies past the end of the timeline. */
-  private async advance(target: number, alive: () => boolean, done?: () => boolean) {
+  private async advance(
+    target: number,
+    alive: () => boolean,
+    done?: () => boolean,
+    keepAllLines = target === Infinity
+  ): Promise<MoveEnd> {
     const { cosim, live } = this.get();
     const { runner } = cosim;
-    const wantLines = target === Infinity ? 0 : target - LINES_LEAD;
+    const wantLines = keepAllLines ? 0 : target - LINES_LEAD;
     let nextSnapshot =
       (Math.floor(this.lastSnapshotCycles() / INTERVAL_CYCLES) + 1) * INTERVAL_CYCLES;
-    let sliceEnd = performance.now() + SLICE_MS;
-    let nextView = performance.now() + RUN_VIEW_MS;
+    this.sliceEnd = performance.now() + SLICE_MS;
+    let end: MoveEnd = 'limit';
     let steps = 0;
     while (cosim.mainCycles < target && !this.stop) {
       if (cosim.mainCycles >= nextSnapshot) {
@@ -383,20 +703,21 @@ export class Session {
         if (runner.vicL === 0 && line !== 0 && !stop) await this.recordFrame();
       }
       if (stop) this.stop = stop;
-      if (done && done()) break;
-      if ((++steps & 63) === 0 && performance.now() > sliceEnd) {
-        await yieldToMessages();
-        if (!alive()) break;
-        if (this.running && performance.now() > nextView) {
-          this.sendTimeline();
-          await this.sendView();
-          nextView = performance.now() + RUN_VIEW_MS;
+      if (done && done()) {
+        end = 'reached';
+        break;
+      }
+      if ((++steps & 63) === 0 && performance.now() > this.sliceEnd) {
+        if (!(await this.breathe(alive))) {
+          end = 'interrupted';
+          break;
         }
-        sliceEnd = performance.now() + SLICE_MS;
       }
     }
+    if (end === 'limit' && this.stop) end = 'stopped';
     await live.reader.refresh();
     this.sendTimeline();
+    return end;
   }
 
   private async recordFrame() {
@@ -411,23 +732,32 @@ export class Session {
     await live.writer.writeFrame(cosim.mainCycles, width, height, pixels);
   }
 
-  private keepLine() {
+  private debugLine(): DebugLine {
     const { cosim } = this.get();
-    this.lines.push({ cycles: cosim.mainCycles, text: cosim.debugLine() });
+    const text = cosim.debugLine();
+    return { cycles: cosim.mainCycles, text, tags: cosim.lastDebugTags };
+  }
+
+  private keepLine() {
+    this.lines.push(this.debugLine());
     if (this.lines.length > LINES_BEFORE * 4) this.lines = this.lines.slice(-LINES_BEFORE);
   }
 
   private sendTimeline() {
+    this.events.onTimeline(this.timeline());
+  }
+
+  private timeline(): TimelineInfo {
     const { file, listings } = this.get();
     const end = file && file.end;
-    this.events.onTimeline({
+    return {
       mainHz: MAIN_HZ,
       end: this.covered,
       snapshots: this.snapshotCount(),
       frames: this.frameCycles(),
       endMessage: this.stop?.message ?? (end && end.reason === 'error' ? end.message : ''),
       hasListing: listings.map((listing) => listing !== null),
-    });
+    };
   }
 
   private async sendView() {
@@ -454,6 +784,7 @@ export class Session {
       picture: cosim.readFrameBuffer(),
     };
     if (!this.running && !this.stop) view.lines = [...before, ...this.linesAhead()];
+    this.view = view;
     this.events.onView(view);
   }
 
@@ -464,7 +795,7 @@ export class Session {
     const lines: DebugLine[] = [];
     for (let i = 0; i < LINES_AFTER; i++) {
       const stop = cosim.step();
-      lines.push({ cycles: cosim.mainCycles, text: cosim.debugLine() });
+      lines.push(this.debugLine());
       if (stop) break;
     }
     cosim.restore(here);

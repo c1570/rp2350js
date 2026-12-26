@@ -10,6 +10,7 @@
 <header>
   <h1>Connomore64 <span>debugger</span></h1>
   <div id="message" role="status" aria-live="polite"></div>
+  <div id="agent" hidden><span class="dot"></span><span id="agentState"></span> <span id="agentAction"></span></div>
   <div class="actions">
     <button id="save" disabled>Save recording</button>
     <button id="open">Open…</button>
@@ -41,11 +42,13 @@
     <div class="transport">
       <div class="buttons">
         <button data-move="frame" data-dir="-1" title="Previous video frame (Page Up)">⏮ frame</button>
-        <button data-move="cycle6510" data-dir="-1" title="Previous 6510 cycle (Shift+Left)">◀ 6510</button>
+        <button data-move="line" data-dir="-1" title="Previous raster line (Shift+Up)">◀ line</button>
+        <button data-move="cycle" data-dir="-1" title="Previous C64 bus cycle (Shift+Left)">◀ cycle</button>
         <button data-move="step" data-dir="-1" title="Previous MAIN instruction (Left)">◀ step</button>
         <button id="run" class="primary" title="Run or pause (Space)">Run</button>
         <button data-move="step" data-dir="1" title="Next MAIN instruction (Right)">step ▶</button>
-        <button data-move="cycle6510" data-dir="1" title="Next 6510 cycle (Shift+Right)">6510 ▶</button>
+        <button data-move="cycle" data-dir="1" title="Next C64 bus cycle (Shift+Right)">cycle ▶</button>
+        <button data-move="line" data-dir="1" title="Next raster line (Shift+Down)">line ▶</button>
         <button data-move="frame" data-dir="1" title="Next video frame (Page Down)">frame ⏭</button>
       </div>
       <form id="goto">
@@ -58,8 +61,13 @@
 
   <div class="columns">
     <section class="panel screen">
-      <h2>Screen</h2>
-      <canvas id="screen" width="400" height="300"></canvas>
+      <h2>Screen <small>click a pixel to find out when it was written</small></h2>
+      <div class="picture"><canvas id="screen" width="400" height="300"></canvas><i id="pixelMark" hidden></i></div>
+      <div id="pixel" hidden>
+        <span id="pixelColor"></span><span id="pixelText"></span>
+        <button id="pixelGo" title="Go back to the last time OUTPUT wrote this pixel to its frame buffer">Go to its last write</button>
+        <button id="pixelClose" title="Close">✕</button>
+      </div>
       <dl id="c64"></dl>
       <h2>Bus <small id="busOwner"></small></h2>
       <table id="bus"></table>

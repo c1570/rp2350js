@@ -1,12 +1,11 @@
 /** Plain-data views of one chip, for display. */
 import { Disassembly } from '../../../web/src/disasm-cpu';
-import { decodePioInsn } from '../../../web/src/disasm-pio';
+import { decodePioInsn, insnFormat } from '../../../web/src/disasm-pio';
 import { RP2040 } from '../../../../src/rp2040';
 import { RP2350 } from '../../../../src/rp2350';
-import { BUS_GPIO, BUS_LABELS } from './cosim';
+import { BUS_GPIO, BUS_LABELS, peek16 } from './cosim';
 import { RecordingSymbol } from './recording';
 
-const EXECCTRL_SIDE_EN = 1 << 30;
 const CODE_LINES = 8; // before and after the current one
 
 export interface CodeLine {
@@ -70,6 +69,22 @@ export class SymbolTable {
     this.symbols = [...symbols].sort((a, b) => a.address - b.address || a.size - b.size);
   }
 
+  /** All different addresses of a name; static functions and variables can share one. */
+  addressesOf(name: string): number[] {
+    return [...new Set(this.symbols.filter((s) => s.name === name).map((s) => s.address))];
+  }
+
+  /** The symbols whose name contains `text`, in any case; by address, without duplicates. */
+  search(text: string): RecordingSymbol[] {
+    const wanted = text.toLowerCase();
+    // The entry without a size comes first and is the one to drop.
+    return this.symbols.filter(
+      ({ name, address }, i, all) =>
+        name.toLowerCase().includes(wanted) &&
+        !all.some((s, k) => k > i && s.address === address && s.name === name)
+    );
+  }
+
   describe(address: number): string {
     const { symbols } = this;
     let low = 0;
@@ -86,14 +101,6 @@ export class SymbolTable {
     if (offset >= (symbol.size || 0x1000)) return '';
     return offset ? `${symbol.name}+0x${offset.toString(16)}` : symbol.name;
   }
-}
-
-/** The 16 bits at an address in SRAM or flash, read without side effects; -1 elsewhere. */
-function peek16(chip: RP2040 | RP2350, address: number): number {
-  const offset = address & 0xffffff;
-  const region = address >>> 24;
-  const memory = region === 0x20 ? chip.sram : region === 0x10 ? chip.flash : null;
-  return memory && offset + 1 < memory.length ? memory[offset] | (memory[offset + 1] << 8) : -1;
 }
 
 /** Whether a listing line (`20000100: 4501  li a0,0`) is what the chip has at `pc`. */
@@ -146,10 +153,7 @@ function machineViews(chip: RP2040 | RP2350): MachineView[] {
     for (let machine = 0; machine < machines.length; machine++) {
       const sm = machines[machine];
       if (!sm.enabled) continue;
-      const format = {
-        sideEn: !!(sm.execCtrl & EXECCTRL_SIDE_EN),
-        sideCount: sm.sidesetCount,
-      };
+      const format = insnFormat(sm);
       const inside = sm.pc >= sm.wrapBottom && sm.pc <= sm.wrapTop;
       const code: CodeLine[] = [];
       for (let i = inside ? sm.wrapBottom : 0; i <= (inside ? sm.wrapTop : 31); i++) {

@@ -1,4 +1,5 @@
 /** Runs the session in a worker, so the page stays responsive while the chips run. */
+import { AgentTools } from './agent-tools';
 import { FirmwareSet } from './firmware-files';
 import { blobSource } from './recording';
 import { Message, Request, SessionApi } from './rpc';
@@ -11,6 +12,8 @@ const session = new Session({
   onTimeline: (timeline) => post({ type: 'timeline', timeline }),
 });
 
+const tools = new AgentTools(session);
+
 const api: SessionApi = {
   openRecording: (file: Blob) => session.openRecording(blobSource(file)),
   openFirmware: (firmware: FirmwareSet) => session.openFirmware(firmware),
@@ -18,10 +21,12 @@ const api: SessionApi = {
   selectChip: (chipId) => session.selectChip(chipId),
   seek: (cycles) => session.seek(cycles),
   move: (unit, direction) => session.move(unit, direction),
+  goToPixelWrite: (x, y) => session.goToPixelWrite(x, y),
   run: () => session.run(),
   pause: () => session.pause(),
   loadFrame: (index) => session.loadFrame(index),
   exportRecording: () => session.exportRecording(),
+  callTool: (tool, args) => tools.call(tool, args),
 };
 
 self.onmessage = async ({ data }: MessageEvent<Request>) => {

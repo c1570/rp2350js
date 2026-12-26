@@ -1,7 +1,8 @@
 /** Messages between the page and the worker that runs the session. */
+import { ToolResult } from './agent-tools';
 import { FirmwareSet } from './firmware-files';
 import { RecordingFrame } from './recording';
-import { MoveUnit, SessionView, TimelineInfo } from './session';
+import { MoveUnit, PixelWrite, SessionView, TimelineInfo } from './session';
 
 export interface SessionApi {
   openRecording(file: Blob): Promise<void>;
@@ -10,10 +11,12 @@ export interface SessionApi {
   selectChip(chipId: number): Promise<void>;
   seek(cycles: number): Promise<void>;
   move(unit: MoveUnit, direction: 1 | -1): Promise<void>;
+  goToPixelWrite(x: number, y: number): Promise<PixelWrite | null>;
   run(): Promise<void>;
   pause(): Promise<void>;
   loadFrame(index: number): Promise<RecordingFrame>;
   exportRecording(): Promise<BlobPart[]>;
+  callTool(tool: string, args: Record<string, unknown>): Promise<ToolResult>;
 }
 
 export interface Request {

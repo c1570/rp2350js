@@ -1,4 +1,5 @@
 /** The debugger page: shows what the worker's session reports and sends it commands. */
+import { AgentState, connectAgent } from './agent-link';
 import { CoreView, MachineView } from './chip-view';
 import { CHIPS } from './cosim';
 import { chipOfFile, firmwareFromFiles } from './firmware-files';
@@ -112,6 +113,7 @@ function showView(next: SessionView) {
   if (next.stop) showMessage(`Stopped: ${next.stop.message}`, next.stop.reason === 'error');
 
   draw(get<HTMLCanvasElement>('screen'), 400, 300, next.picture);
+  showPixelColor();
   if (!dragging) get<HTMLInputElement>('slider').value = String(next.cycles);
   const cycles = get<HTMLInputElement>('cycles');
   if (document.activeElement !== cycles) cycles.value = String(next.cycles);
@@ -119,8 +121,8 @@ function showView(next: SessionView) {
 
   const c64: [string, string][] = [
     ['6510 address', `$${hex(next.addr6510, 4)}`],
-    ['6510 cycle', next.cycles6510.toLocaleString('en')],
-    ['VIC line / cycle', `${next.vicL} / ${next.vicH}`],
+    ['Bus cycle', next.cycles6510.toLocaleString('en')],
+    ['Raster line / cycle', `${next.vicL} / ${next.vicH}`],
   ];
   get('c64').replaceChildren(
     ...c64.flatMap(([name, value]) => [element('dt', '', name), element('dd', '', value)])
@@ -319,6 +321,68 @@ slider.addEventListener('change', () => {
   perform(session.seek(Number(slider.value)));
 });
 
+// --- pixels -------------------------------------------------------------------------
+
+const OUTPUT = 2;
+const SCREEN_WIDTH = 400;
+const SCREEN_HEIGHT = 300;
+let pixel: { x: number; y: number } | null = null;
+
+function choosePixel(next: typeof pixel) {
+  pixel = next;
+  get('pixel').hidden = get('pixelMark').hidden = !pixel;
+  if (!pixel) return;
+  const { x, y } = pixel;
+  const mark = get('pixelMark').style;
+  mark.left = `${((x + 0.5) / SCREEN_WIDTH) * 100}%`;
+  mark.top = `${((y + 0.5) / SCREEN_HEIGHT) * 100}%`;
+  get('pixelText').textContent = `Pixel ${x}, ${y}`;
+  showPixelColor();
+}
+
+function showPixelColor() {
+  if (!pixel) return;
+  const canvas = get<HTMLCanvasElement>('screen');
+  // While the slider is dragged, the picture is a smaller one.
+  const x = Math.floor((pixel.x * canvas.width) / SCREEN_WIDTH);
+  const y = Math.floor((pixel.y * canvas.height) / SCREEN_HEIGHT);
+  const [r, g, b] = canvas.getContext('2d')!.getImageData(x, y, 1, 1).data;
+  get('pixelColor').style.background = `rgb(${r}, ${g}, ${b})`;
+}
+
+async function goToPixelWrite({ x, y }: { x: number; y: number }) {
+  const button = get<HTMLButtonElement>('pixelGo');
+  button.disabled = true;
+  showMessage(`Looking for the last write of pixel ${x}, ${y}…`);
+  try {
+    const write = await session.goToPixelWrite(x, y);
+    if (!write) {
+      showMessage(`Pixel ${x}, ${y} was not written during the last two frames`);
+      return;
+    }
+    if (chipId !== OUTPUT) selectChip(OUTPUT);
+    showMessage(
+      `Pixel ${x}, ${y} was written by OUTPUT core ${write.core} at ${hex(write.pc)} ` +
+        `${write.symbol}, raster line ${write.vicL}, cycle ${write.vicH}`
+    );
+  } finally {
+    button.disabled = false;
+  }
+}
+
+get('screen').addEventListener('click', (event) => {
+  if (!view) return;
+  const box = get('screen').getBoundingClientRect();
+  const scale = (offset: number, size: number, pixels: number) =>
+    Math.min(pixels - 1, Math.max(0, Math.floor((offset / size) * pixels)));
+  choosePixel({
+    x: scale(event.clientX - box.left, box.width, SCREEN_WIDTH),
+    y: scale(event.clientY - box.top, box.height, SCREEN_HEIGHT),
+  });
+});
+get('pixelGo').addEventListener('click', () => pixel && perform(goToPixelWrite(pixel)));
+get('pixelClose').addEventListener('click', () => choosePixel(null));
+
 // --- chips --------------------------------------------------------------------------
 
 function selectChip(id: number) {
@@ -466,11 +530,16 @@ document.addEventListener('keydown', (event) => {
   if ((event.target as HTMLElement).closest('input, button')) return;
   const keys: Record<string, () => void> = {
     ' ': toggleRun,
-    ArrowLeft: () => move(event.shiftKey ? 'cycle6510' : 'step', -1),
-    ArrowRight: () => move(event.shiftKey ? 'cycle6510' : 'step', 1),
+    ArrowLeft: () => move(event.shiftKey ? 'cycle' : 'step', -1),
+    ArrowRight: () => move(event.shiftKey ? 'cycle' : 'step', 1),
     PageUp: () => move('frame', -1),
     PageDown: () => move('frame', 1),
   };
+  // Without Shift, Up and Down scroll the page
+  if (event.shiftKey) {
+    keys.ArrowUp = () => move('line', -1);
+    keys.ArrowDown = () => move('line', 1);
+  }
   if (!view || !keys[event.key]) return;
   event.preventDefault();
   keys[event.key]();
@@ -497,5 +566,47 @@ document.addEventListener('drop', (event) => {
   if (files.length) perform(openFiles(files));
 });
 
+// --- agent -------------------------------------------------------------------------------
+
+const AGENT_STATES: Record<AgentState, string> = {
+  connected: 'Agent helper connected',
+  waiting: 'Agent helper not reachable. After a restart it has a new address.',
+  replaced: 'Agent uses another tab',
+};
+let agentCalls = 0;
+
+function pictureToPng(width: number, height: number, pixels: Uint8Array): string {
+  const canvas = document.createElement('canvas');
+  draw(canvas, width, height, pixels);
+  return canvas.toDataURL('image/png').split(',')[1];
+}
+
+function startAgent() {
+  const box = get('agent');
+  box.hidden = false;
+  connectAgent(new URL(location.href), {
+    onState: (state) => {
+      get('agentState').textContent = AGENT_STATES[state];
+      box.classList.toggle('connected', state === 'connected');
+    },
+    // Every command ends the one before
+    cancel: () => perform(session.pause()),
+    call: async (tool, args) => {
+      // The user sees what the agent does, because it moves the position they are looking at.
+      const values = Object.values(args).map(String).join(' ');
+      get('agentAction').textContent = `${tool} ${values}`;
+      box.classList.toggle('busy', ++agentCalls > 0);
+      try {
+        const { text, picture } = await session.callTool(tool, args);
+        if (!picture) return { text };
+        return { text, png: pictureToPng(picture.width, picture.height, picture.pixels) };
+      } finally {
+        box.classList.toggle('busy', --agentCalls > 0);
+      }
+    },
+  });
+}
+
 addChips();
 perform(openFromAddress());
+if (new URLSearchParams(location.search).has('agent')) startAgent();

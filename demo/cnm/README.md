@@ -3,12 +3,13 @@
 Runs the firmware of the five Connomore64 chips (MAIN, VIC, OUTPUT, CIA1, CIA2) together, wired
 through an emulated bus, and lets you look at any point in time in the browser.
 
-| | |
-|---|---|
-| `cnm-run.ts` | command line runner in JavaScript, the reference |
+|                                |                                                               |
+| ------------------------------ | ------------------------------------------------------------- |
+| `cnm-run.ts`                   | command line runner in JavaScript, the reference              |
 | `cnm-run.c`, `cnm-recording.h` | the same in C, about three times faster; can write recordings |
-| `FORMAT.md` | the recording format |
-| `web/` | the debugger page |
+| `FORMAT.md`                    | the recording format                                          |
+| `web/`                         | the debugger page                                             |
+| `mcp-server.ts`, `bridge.ts`   | lets an agent use the open page                               |
 
 The firmware is not part of this repository. The runners expect it in `../cnm`, next to the
 repository: `cnm64_{main,vic,output,cia1,cia2}.hex`, their `.elf.map` files and, optionally, `.dis`
@@ -45,16 +46,36 @@ Drop one of these on it:
 
 `index.html?rec=<url>` opens a recording from a web server.
 
+Click a pixel of the C64 picture to go back to the last time OUTPUT wrote it to its frame buffer, with
+the same colour or another.
+
 Click a chip on the board to see its cores and running PIO state machines. Time is counted in cycles
 of MAIN's core 0 (400 MHz), and the smallest step is one of its instructions; the other chips follow
 along.
 
-| Key | |
-|---|---|
-| Left, Right | one MAIN instruction |
-| Shift+Left, Shift+Right | one 6510 cycle |
-| Page Up, Page Down | one video frame |
-| Space | run, pause |
+| Key                     |                                                              |
+| ----------------------- | ------------------------------------------------------------ |
+| Left, Right             | one MAIN instruction                                         |
+| Shift+Left, Shift+Right | one C64 bus cycle; these go on while VIC DMA pauses the 6510 |
+| Shift+Up, Shift+Down    | one raster line                                              |
+| Page Up, Page Down      | one video frame                                              |
+| Space                   | run, pause                                                   |
+
+## Let an agent use the page
+
+`mcp-server.ts` is an MCP server. For Claude Code, for example, with the page built:
+
+```sh
+claude mcp add cnm -- npx tsx demo/cnm/mcp-server.ts --recording ~/cnm_snapshots/test.cnmrec
+```
+
+Ask the agent for the address of the page and open it. You and the agent share one position on the
+timeline: you see every move it makes, and a move of yours ends what it was doing. The tools are
+listed in `web/src/agent-protocol.ts`.
+
+The server listens on 127.0.0.1 only (`--port`, default 6510) and has a new secret address for every
+start. It hands out the recording, and so the firmware, to whoever has that address. What the agent
+reads goes to the service it runs on: registers, memory, code and screenshots.
 
 ## Tests
 
