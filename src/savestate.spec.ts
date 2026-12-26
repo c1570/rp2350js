@@ -311,7 +311,7 @@ function pokeSideRegisters(chip: RP2350) {
 }
 
 // Compared as 32-bit register values: unserialize hands plain number fields back in
-// their int32 form, and the JS divider model keeps a fractional quotient.
+// their int32 form.
 function probeSideRegisters(chip: RP2350) {
   const values = [
     chip.sio.readUint32(0x70, 0),
@@ -350,7 +350,7 @@ describe('save state contract', () => {
     const { chip, io } = warm(blinkSimple);
     pokeSideRegisters(chip);
     expect(chip.sio.readUint32(0x78, 0)).toBe(3);
-    expect(Number.isInteger(chip.sio.readUint32(0x70, 0))).toBe(false);
+    expect(chip.sio.readUint32(0x70, 0)).toBe(14);
     const before = probeSideRegisters(chip);
     expect(before).toContain(JSON.stringify(14));
     expect(before).toContain(JSON.stringify(0xdeadbeef));

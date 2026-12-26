@@ -337,18 +337,23 @@ export class RPSIOCore<ChipType extends IRPChip = IRPChip> {
     }
   }
 
+  /** Quotient and remainder are 32-bit patterns, kept as signed numbers. */
   private updateHardwareDivider(signed: boolean) {
-    if (this.divDivisor == 0) {
-      this.divQuotient = this.divDividend > 0 ? -1 : 1;
-      this.divRemainder = this.divDividend;
+    const dividend = this.divDividend | 0;
+    const divisor = this.divDivisor | 0;
+    if (divisor === 0) {
+      this.divQuotient = signed && dividend < 0 ? 1 : -1;
+      this.divRemainder = dividend;
+    } else if (signed && divisor === -1) {
+      // Separate, because -2**31 / -1 overflows, which stops the C build with a signal
+      this.divQuotient = (~dividend + 1) | 0;
+      this.divRemainder = 0;
+    } else if (signed) {
+      this.divQuotient = (dividend / divisor) | 0;
+      this.divRemainder = dividend % divisor | 0;
     } else {
-      if (signed) {
-        this.divQuotient = (this.divDividend | 0) / (this.divDivisor | 0);
-        this.divRemainder = (this.divDividend | 0) % (this.divDivisor | 0);
-      } else {
-        this.divQuotient = (this.divDividend >>> 0) / (this.divDivisor >>> 0);
-        this.divRemainder = (this.divDividend >>> 0) % (this.divDivisor >>> 0);
-      }
+      this.divQuotient = (Math.floor((dividend >>> 0) / (divisor >>> 0)) >>> 0) | 0;
+      this.divRemainder = (dividend >>> 0) % (divisor >>> 0) | 0;
     }
     this.divCSR = 0b11;
     this.rpchip.core[this.cpuCore].addCycles(8);

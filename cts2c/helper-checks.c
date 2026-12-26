@@ -435,6 +435,19 @@ static void check_pwm_counter(void) {
   checkU32("PWM counter after 3e9 counts", RP2350_readUint32(mcu, slice0 + 0x08), 3000000667u % 65535u);
 }
 
+static void check_sio_divider(void) {
+  RP2040Options options = {0};
+  RP2040* mcu = RP2040_new(&options);
+  const uint32_t sio = 0xd0000000u;
+  RP2040_writeUint32(mcu, sio + 0x60, 0xffffffffu); // unsigned
+  RP2040_writeUint32(mcu, sio + 0x64, 1);
+  checkU32("SIO 0xffffffff / 1", RP2040_readUint32(mcu, sio + 0x70), 0xffffffffu);
+  RP2040_writeUint32(mcu, sio + 0x68, 0x80000000u); // signed
+  RP2040_writeUint32(mcu, sio + 0x6c, 0xffffffffu);
+  checkU32("SIO remainder of 0x80000000 / -1", RP2040_readUint32(mcu, sio + 0x74), 0);
+  checkU32("SIO 0x80000000 / -1", RP2040_readUint32(mcu, sio + 0x70), 0x80000000u);
+}
+
 static void check_powman_time(void) {
   RP2350Options options = {.coreArch = "arm", .loadFirmware = NULL};
   RP2350* mcu = RP2350_new(&options);
@@ -1366,6 +1379,7 @@ int main(void) {
   check_timer_alarm_overflow();
   check_pwm_counter();
   check_powman_time();
+  check_sio_divider();
   check_mtimecmp_unsigned();
 
   // ─── save states ──────────────────────────────────────────────────────

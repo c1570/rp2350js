@@ -321,14 +321,6 @@ const BYTE_LIMIT: Record<string, (holder: any, index: number) => number> = {
     index < alarm.bufferCount ? alarm.lengths[index] : 0,
 };
 
-// Saved through a narrower slot than the JS field: the restored value must equal the
-// normalised captured one.
-const NORMALIZE: Record<string, (v: number) => number> = {
-  // The JS divider keeps a fractional quotient; the C build truncates to int32_t.
-  'RPSIOCore.divQuotient': Math.trunc,
-  'RPSIOCore.divRemainder': Math.trunc,
-};
-
 // Plain number fields whose live JS value can sit above 2^31 in either number form:
 // the code writes them with a bitwise op (signed) in some places and with `>>> 0` or a
 // typed-array read (unsigned) in others, so it cannot depend on their sign, and every
@@ -638,10 +630,6 @@ function sameValue(before: Captured, after: Captured, leaf: Leaf | undefined): b
     );
   }
   if (typeof before === 'number' && typeof after === 'number') {
-    const normalize = leaf && NORMALIZE[`${leaf.owners[0]}.${leaf.key}`];
-    if (normalize && after === normalize(before)) {
-      return true;
-    }
     // Plain number fields come back in their int32 form (see SaveStateStream.i32);
     // that is only acceptable for the fields listed as bit patterns.
     return (

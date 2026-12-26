@@ -77,6 +77,20 @@ describe('RPSIO', () => {
       expect(await cpu.readInt32(SIO_DIV_QUOTIENT)).toEqual(-384);
     });
 
+    it('should keep all bits of an unsigned quotient 0xffffffff / 1', async () => {
+      await cpu.writeUint32(SIO_DIV_UDIVIDEND, 0xffffffff);
+      await cpu.writeUint32(SIO_DIV_UDIVISOR, 1);
+      expect(await cpu.readUint32(SIO_DIV_REMAINDER)).toEqual(0);
+      expect(await cpu.readUint32(SIO_DIV_QUOTIENT)).toEqual(0xffffffff);
+    });
+
+    it('should wrap the signed division 0x80000000 / -1', async () => {
+      await cpu.writeUint32(SIO_DIV_SDIVIDEND, 0x80000000);
+      await cpu.writeUint32(SIO_DIV_SDIVISOR, -1);
+      expect(await cpu.readUint32(SIO_DIV_REMAINDER)).toEqual(0);
+      expect(await cpu.readUint32(SIO_DIV_QUOTIENT)).toEqual(0x80000000);
+    });
+
     it('should perform an unsigned division by zero 123456 / 0 = 0xffffffff REM 123456', async () => {
       await cpu.writeUint32(SIO_DIV_UDIVIDEND, 123456);
       await cpu.writeUint32(SIO_DIV_UDIVISOR, 0);
