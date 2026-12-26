@@ -1,97 +1,107 @@
 /**
- * PIO state machine instruction disassembler (RP2350 PIO encodings, RP2040 subset).
- * Encodings mirror src/peripherals/pio.ts executeInstruction().
+ * PIO instruction disassembler (RP2350 encodings, the RP2040 has a subset), in pioasm syntax.
  *
- * Layout: [15:13] opcode, [12:8] delay/sideset, [7:0] args.
+ * Layout: [15:13] opcode, [12:8] delay/side-set, [7:0] arguments.
  */
 
+/** How a state machine splits the delay/side-set field. */
 export interface InsnFormat {
-  /** SIDE_EN (EXECCTRL bit 12) and SIDE_COUNT [15:12]... sideset field width. */
+  /** EXECCTRL SIDE_EN: the top bit of the field tells whether the instruction does a side-set. */
   sideEn: boolean;
+  /** PINCTRL SIDESET_COUNT: bits used for side-set, including the enable bit. */
   sideCount: number;
 }
 
-const JMP_COND = ['always', '!X', 'X--', '!Y', 'Y--', 'X!=Y', 'PIN', '!OSRE'];
-const IN_SRC = ['PINS', 'X', 'Y', '(null)', '(resv)', '(status)', 'ISR', 'OSR'];
-const OUT_DST = ['PINS', 'X', 'Y', '(null)', 'PINDIRS', 'PUSH', 'PULL', '(exec)'];
-const MOV_DST = ['PINS', 'X', 'Y', '(null)', 'EXEC', 'PC', 'ISR', 'OSR'];
-const MOV_SRC = ['PINS', 'X', 'Y', '(null)', '(resv)', 'STATUS', 'ISR', 'OSR'];
-const MOV_OP = ['', '~', 'bitrev', '(?)'];
-const SET_DST = ['PINS', 'X', 'Y', '(resv)', 'PINDIRS', '(resv)', '(resv)', '(resv)'];
+const RESERVED = 'reserved';
 
-export function decodePioInsn(insn: number, fmt: InsnFormat): string {
-  const op = (insn >>> 13) & 0b111;
-  const delayField = (insn >>> 8) & 0x1f;
-  const arg = insn & 0xff;
+// prettier-ignore
+const JMP_COND = ['', '!x, ', 'x--, ', '!y, ', 'y--, ', 'x != y, ', 'pin, ', '!osre, '];
+const SOURCES = ['pins', 'x', 'y', 'null', '', 'status', 'isr', 'osr'];
+const OUT_DST = ['pins', 'x', 'y', 'null', 'pindirs', 'pc', 'isr', 'exec'];
+const MOV_DST = ['pins', 'x', 'y', 'pindirs', 'exec', 'pc', 'isr', 'osr'];
+const MOV_OP = ['', '~', '::'];
+const SET_DST = ['pins', 'x', 'y', '', 'pindirs', '', '', ''];
 
-  // delay/sideset annotation
-  const sideBits = fmt.sideEn ? Math.max(1, fmt.sideCount) : fmt.sideCount;
-  let suffix = '';
-  const delayMask = (1 << (5 - sideBits)) - 1;
-  const delay = delayField & delayMask;
-  if (fmt.sideEn && delayField & 0x10) {
-    const sideVal = delayField >>> (5 - sideBits);
-    suffix += ` side ${sideVal}`;
-  }
-  if (delay) {
-    suffix += ` [${delay}]`;
-  }
+const IRQ_PREV = 1;
+const IRQ_REL = 2;
+const IRQ_NEXT = 3;
 
-  switch (op) {
-    case 0b000: {
-      const cond = (insn >>> 5) & 0b111;
-      const addr = insn & 0x1f;
-      return cond === 0 ? `jmp     ${addr}` : `jmp     ${JMP_COND[cond]} ${addr}`;
-    }
+/** Mnemonic and operands, or null for a reserved encoding. */
+function decodeOperation(insn: number): [string, string] | null {
+  const kind = (insn >>> 5) & 0b111;
+  const arg = insn & 0x1f;
+  const irqMode = arg >>> 3;
+  const irqBlock = irqMode === IRQ_PREV ? 'prev' : irqMode === IRQ_NEXT ? 'next' : '';
+  const irqNumber = `${arg & 7}${irqMode === IRQ_REL ? ' rel' : ''}`;
+
+  switch ((insn >>> 13) & 0b111) {
+    case 0b000:
+      return ['jmp', `${JMP_COND[kind]}${arg}`];
     case 0b001: {
-      const pol = (insn >>> 7) & 1;
-      const src = (insn >>> 5) & 0b11;
-      const idx = insn & 0x1f;
-      if (src === 0b00) return `wait    ${pol} gpio ${idx}${suffix}`;
-      if (src === 0b01) return `wait    ${pol} pin ${idx}${suffix}`;
-      if (src === 0b10) {
-        return `wait    ${pol} irq ${idx & 0x0f}${idx & 0x10 ? ' rel' : ''}${suffix}`;
+      const polarity = kind >>> 2;
+      switch (kind & 0b11) {
+        case 0b00:
+          return ['wait', `${polarity} gpio, ${arg}`];
+        case 0b01:
+          return ['wait', `${polarity} pin, ${arg}`];
+        case 0b10:
+          return ['wait', `${polarity} irq${irqBlock && ` ${irqBlock}`}, ${irqNumber}`];
+        default:
+          return arg > 3 ? null : ['wait', `${polarity} jmppin${arg ? ` + ${arg}` : ''}`];
       }
-      return `wait    (resv)`;
     }
-    case 0b010: {
-      const src = (insn >>> 5) & 0b111;
-      const bits = insn & 0x1f || 32;
-      return `in      ${IN_SRC[src]}, ${bits}${suffix}`;
-    }
-    case 0b011: {
-      const dst = (insn >>> 5) & 0b111;
-      const bits = insn & 0x1f || 32;
-      return `out     ${OUT_DST[dst]}, ${bits}${suffix}`;
-    }
+    case 0b010:
+      return SOURCES[kind] ? ['in', `${SOURCES[kind]}, ${arg || 32}`] : null;
+    case 0b011:
+      return ['out', `${OUT_DST[kind]}, ${arg || 32}`];
     case 0b100: {
-      const isPull = (arg & 0x80) !== 0;
-      const cond = (arg & 0x40) !== 0 ? (isPull ? ', ifempty' : ', iffull') : '';
-      const block = (arg & 0x20) !== 0 ? 'block' : 'noblock';
-      return `${isPull ? 'pull' : 'push'}${cond} ${block}${suffix}`;
+      const pull = (kind & 0b100) !== 0;
+      if (arg) {
+        if (kind & 0b11 || !(arg & 0x10)) return null;
+        const entry = `rxfifo[${arg & 0b1000 ? arg & 0b11 : 'y'}]`;
+        return ['mov', pull ? `osr, ${entry}` : `${entry}, isr`];
+      }
+      const condition = kind & 0b010 ? (pull ? 'ifempty ' : 'iffull ') : '';
+      return [pull ? 'pull' : 'push', `${condition}${kind & 0b001 ? 'block' : 'noblock'}`];
     }
     case 0b101: {
-      const src = arg & 0b111;
-      const op2 = (arg >>> 3) & 0b11;
-      const dst = (arg >>> 5) & 0b111;
-      const op = MOV_OP[op2] ? ` ${MOV_OP[op2]}` : '';
-      return `mov     ${MOV_DST[dst]}${op}, ${MOV_SRC[src]}${suffix}`;
+      const source = SOURCES[arg & 0b111];
+      const operation = arg >>> 3;
+      if (!source || operation === 3) return null;
+      const target = MOV_DST[kind];
+      if (!operation && target === source && (target === 'x' || target === 'y')) return ['nop', ''];
+      return ['mov', `${target}, ${MOV_OP[operation]}${source}`];
     }
     case 0b110: {
-      const clear = (arg & 0x40) !== 0;
-      const wait = (arg & 0x20) !== 0;
-      const idx = arg & 0x1f;
-      const mode = clear ? 'clear' : wait ? 'wait' : 'set';
-      return `irq     ${mode} ${idx & 0x0f}${idx & 0x10 ? ' rel' : ''}${suffix}`;
-    }
-    case 0b111: {
-      const dst = (arg >>> 5) & 0b111;
-      const data = arg & 0x1f;
-      return `set     ${SET_DST[dst]}, ${data}${suffix}`;
+      if (kind & 0b100) return null;
+      const mode = kind & 0b010 ? 'clear' : kind & 0b001 ? 'wait' : 'nowait';
+      return ['irq', `${irqBlock && `${irqBlock} `}${mode} ${irqNumber}`];
     }
     default:
-      return `(?)`;
+      return SET_DST[kind] ? ['set', `${SET_DST[kind]}, ${arg}`] : null;
   }
+}
+
+export function decodePioInsn(insn: number, { sideEn, sideCount }: InsnFormat): string {
+  const operation = decodeOperation(insn);
+  if (!operation) return RESERVED;
+  const field = (insn >>> 8) & 0x1f;
+  const delayBits = 5 - sideCount;
+  const delay = field & ((1 << delayBits) - 1);
+  const hasSide = sideCount > 0 && (!sideEn || (field & 0x10) !== 0);
+  const side = (sideEn ? field & 0x0f : field) >>> delayBits;
+  const columns = [
+    operation[0].padEnd(7),
+    operation[1].padEnd(16),
+    (hasSide ? `side ${side}` : '').padEnd(7),
+    delay ? `[${delay}]` : '',
+  ];
+  return columns.join('').trimEnd();
+}
+
+/** The format a state machine currently has. */
+export function insnFormat(sm: { execCtrl: number; sidesetCount: number }): InsnFormat {
+  return { sideEn: (sm.execCtrl & (1 << 30)) !== 0, sideCount: sm.sidesetCount };
 }
 
 /** Returns hex + decoded text lines for all 32 instruction memory slots. */

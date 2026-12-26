@@ -17,7 +17,7 @@ import {
   VIEW_WINDOW,
 } from './analyzer';
 import { Disassembly, parseDisassembly } from './disasm-cpu';
-import { disassemblePioMemory } from './disasm-pio';
+import { InsnFormat, disassemblePioMemory, insnFormat } from './disasm-pio';
 import { PcbView } from './pcb';
 import { Runner } from './runner';
 
@@ -51,6 +51,7 @@ export class UI {
   private lastCore1Line = -1;
   private lastPioPc = -1;
   private pioInstrCache = new Uint32Array(32);
+  private pioFormat: InsnFormat = { sideEn: false, sideCount: 0 };
   /** True while the invisible initial run prepares the full timeline. */
   private preparing = false;
   /** Hint hand-off: the slider glows until first moved, then the GPIO24 button does. */
@@ -324,18 +325,26 @@ export class UI {
     }
   }
 
-  /** Re-decode the PIO instruction memory when it changes (the firmware loads it at runtime). */
+  /**
+   * Decode the PIO instruction memory again when it or the side-set configuration changes (the
+   * firmware sets up both at runtime).
+   */
   private updatePioListing(): void {
     const pio = this.chip.pio[0];
     const instr = pio.instructions;
-    if (instr.every((v, i) => v === this.pioInstrCache[i])) return;
+    const format = insnFormat(pio.machines[0]);
+    const old = this.pioFormat;
+    if (
+      format.sideEn === old.sideEn &&
+      format.sideCount === old.sideCount &&
+      instr.every((v, i) => v === this.pioInstrCache[i])
+    ) {
+      return;
+    }
     this.pioInstrCache.set(instr);
+    this.pioFormat = format;
 
-    const sm = pio.machines[0];
-    const listing = disassemblePioMemory(instr, {
-      sideEn: !!(sm.execCtrl & (1 << 12)),
-      sideCount: (sm.execCtrl >>> 8) & 0xf,
-    });
+    const listing = disassemblePioMemory(instr, format);
     this.pioWrap.textContent = '';
     for (const line of listing) {
       const el = document.createElement('div');
