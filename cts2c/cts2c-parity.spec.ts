@@ -6,6 +6,7 @@ import { join } from 'path';
 // each chip/architecture (blink_simple on RISC-V/ARM, hello_serial on RP2040), checking
 // the CRC32 of the core0 PC trace matches block for block. It also runs the save/restore
 // schedule on every chip (state bytes identical on both sides, replay after the rewind),
+// compares the peripherals at times and counts beyond 32 bits,
 // and runs the C helper checks plain and under AddressSanitizer.
 //
 // DISABLED BY DEFAULT — it transpiles the whole emulator and invokes gcc, so it is
@@ -52,7 +53,7 @@ function runParity(
   skipBuild: boolean,
   restoreAt = 0,
   xipTiming = false,
-  cycles = CYCLES
+  cycles: number | 'peripherals' = CYCLES
 ) {
   const result = spawnSync(
     'npx',
@@ -183,6 +184,21 @@ describeParity('cts2c Node-vs-C parity (blink_simple, 5M cycles)', () => {
       );
       expect(out).toMatch(PASS_TRACE);
       expect(out).toMatch(PASS_SAVE_RESTORE);
+    },
+    RUN_TIMEOUT_MS
+  );
+
+  // Blink demos hardly use the peripherals, and a short run doesn't get to times and counts
+  // beyond 32 bits. See peripheral-script.ts.
+  test.each([
+    ['RISC-V', 'demo/riscv_blink/blink_simple.hex', 'riscv'],
+    ['ARM', 'demo/m33_blink/blink_simple.hex', 'arm'],
+    ['RP2040', 'demo/hello_serial_rp2040/hello_serial.hex', 'rp2040'],
+  ] as const)(
+    '%s peripherals match Node, also past 2^31 and 2^32 ns and cycles',
+    (_, hexFile, coreArch) => {
+      const out = runParity(hexFile, coreArch, true, 0, false, 'peripherals');
+      expect(out).toMatch(/^PASS: peripherals: [1-9]\d* reads and 5 states match$/m);
     },
     RUN_TIMEOUT_MS
   );

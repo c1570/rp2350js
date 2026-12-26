@@ -14,6 +14,7 @@
 //      state), and the second run must replay the first — on both sides.
 //
 // Usage: npx tsx cts2c/cts2c-ensure-parity.ts [firmware.hex] [targetCycles] [coreArch] [restoreAtStep]
+//        npx tsx cts2c/cts2c-ensure-parity.ts <firmware.hex> peripherals <coreArch>
 //   Default: demo/cnm64_main.hex, 50000000 cycles, riscv, no save/restore
 //   coreArch: "riscv" or "arm" (both RP2350, default "riscv") or "rp2040" (RP2040 chip)
 //   restoreAtStep: a positive multiple of the 1M-step block size
@@ -22,10 +23,11 @@
 
 import { RP2040, RP2350 } from '../src';
 import { execSync, spawnSync } from 'child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { cpus, tmpdir } from 'os';
 import { join } from 'path';
 import { SAVE_STATE_HEADER_WORDS } from '../src/utils/save-state';
+import { peripheralScript } from './peripheral-script';
 
 const ROOT = join(import.meta.dirname, '..');
 const HARNESS_BIN = join(ROOT, 'build/transpile/rp2350-harness');
@@ -646,33 +648,35 @@ function firstReplayMismatch(blocks: BlockCrc[], rewindBlock: number): BlockCrc 
  * Prints the words in which the two sides' states differ. Most multi-word fields are
  * doubles, so each word also comes with the doubles it could be the low or high half of.
  */
-function printStateDifference(node: Uint8Array, harnessArgs: string[]) {
+function printStateDifference(node: Uint8Array, c: Uint8Array) {
+  const a = new DataView(node.buffer, node.byteOffset, node.byteLength);
+  const b = new DataView(c.buffer, c.byteOffset, c.byteLength);
+  const length = Math.min(a.byteLength, b.byteLength);
+  const differing: number[] = [];
+  for (let i = 0; i + 4 <= length; i += 4) {
+    if (a.getUint32(i, true) !== b.getUint32(i, true)) differing.push(i);
+  }
+  const gcc = spawnSync('gcc', ['--version'], { encoding: 'utf8' }).stdout?.split('\n')[0];
+  console.log(
+    `Node ${process.version}, ${process.arch}, ${cpus()[0]?.model ?? 'unknown CPU'}, ${gcc}`
+  );
+  console.log(`${differing.length} state words differ, at byte offset (Node / C):`);
+  for (const i of differing.slice(0, 20)) {
+    const doubles = [i, i - 4]
+      .filter((at) => at >= 0 && at + 8 <= length)
+      .map((at) => `${a.getFloat64(at, true)} / ${b.getFloat64(at, true)}`);
+    console.log(
+      `  ${i}: ${fmtReg(a.getUint32(i, true))} / ${fmtReg(b.getUint32(i, true))}` +
+        `  as a double's low word ${doubles[0]}, high word ${doubles[1]}`
+    );
+  }
+}
+
+/** Calls `use` with a directory that only exists meanwhile. */
+function withTempDir(use: (dir: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), 'cts2c-state-'));
   try {
-    const file = join(dir, 'c.bin');
-    runHarness(harnessArgs, { CTS2C_STATE_DUMP: file });
-    const c = readFileSync(file);
-    const a = new DataView(node.buffer, node.byteOffset, node.byteLength);
-    const b = new DataView(c.buffer, c.byteOffset, c.byteLength);
-    const length = Math.min(a.byteLength, b.byteLength);
-    const differing: number[] = [];
-    for (let i = 0; i + 4 <= length; i += 4) {
-      if (a.getUint32(i, true) !== b.getUint32(i, true)) differing.push(i);
-    }
-    const gcc = spawnSync('gcc', ['--version'], { encoding: 'utf8' }).stdout?.split('\n')[0];
-    console.log(
-      `Node ${process.version}, ${process.arch}, ${cpus()[0]?.model ?? 'unknown CPU'}, ${gcc}`
-    );
-    console.log(`${differing.length} state words differ, at byte offset (Node / C):`);
-    for (const i of differing.slice(0, 20)) {
-      const doubles = [i, i - 4]
-        .filter((at) => at >= 0 && at + 8 <= length)
-        .map((at) => `${a.getFloat64(at, true)} / ${b.getFloat64(at, true)}`);
-      console.log(
-        `  ${i}: ${fmtReg(a.getUint32(i, true))} / ${fmtReg(b.getUint32(i, true))}` +
-          `  as a double's low word ${doubles[0]}, high word ${doubles[1]}`
-      );
-    }
+    use(dir);
   } finally {
     rmSync(dir, { recursive: true });
   }
@@ -757,17 +761,14 @@ function checkSaveRestore(
       );
     }
   }
-  if (node.state.crc !== c.state.crc && node.stateBytes) {
-    printStateDifference(node.stateBytes, [
-      hexFile,
-      String(cycles),
-      String(blockSize),
-      '0',
-      '0',
-      '100',
-      coreArch,
-      String(restoreAt),
-    ]);
+  const { stateBytes } = node;
+  if (node.state.crc !== c.state.crc && stateBytes) {
+    withTempDir((dir) => {
+      const file = join(dir, 'c.bin');
+      const args = [hexFile, cycles, blockSize, 0, 0, 100, coreArch, restoreAt];
+      runHarness(args.map(String), { CTS2C_STATE_DUMP: file });
+      printStateDifference(stateBytes, readFileSync(file));
+    });
   }
   if (failed) process.exit(1);
 
@@ -775,6 +776,73 @@ function checkSaveRestore(
   console.log(
     `PASS: states 0x${c.state.crc} (${c.state.bytes} bytes, images left out) and 0x${c.fullState.crc} (${c.fullState.bytes} bytes) identical on Node and C; ${replayed} blocks after unserialize() match and replay the first run on both sides`
   );
+}
+
+// ─── Peripheral script ────────────────────────────────────────────────
+// The other phases compare what the first core executes, over some milliseconds. This one
+// compares the peripherals, at times and counts that a 32-bit integer can't hold.
+
+/** Plays the script on Node: what the harness prints, and the states. */
+function playScript(hexFile: string, coreArch: CoreArch, script: string[]) {
+  const mcu = newMcu(hexFile, coreArch);
+  silenceHostIO(mcu);
+  mcu.uart[1].onByte = noop;
+  const output: string[] = [];
+  const states: Uint8Array[] = [];
+  for (const line of script) {
+    const [command, first, second] = line.split(' ');
+    if (command === 'w') {
+      mcu.writeUint32(parseInt(first, 16), parseInt(second, 16));
+    } else if (command === 'r') {
+      output.push(`r ${fmtReg(mcu.readUint32(parseInt(first, 16)))}`);
+    } else if (command === 'run') {
+      for (let i = Number(first); i > 0; i--) mcu.step();
+    } else if (command === 'clock') {
+      mcu.clock.tick(Number(first) - mcu.clock.nanos);
+    } else if (command === 'cycles') {
+      for (const core of mcu.core) (core as { cycles: number }).cycles += Number(first);
+    } else {
+      const state = new Uint8Array(mcu.serializeSize());
+      const ok = mcu.serialize(state, state.length);
+      states.push(state.subarray(0, stateOf(state).bytes));
+      output.push(`state ok=${ok ? 1 : 0} cycles=${mcu.cycles}`);
+    }
+  }
+  return { output, states };
+}
+
+function checkPeripherals(hexFile: string, coreArch: CoreArch) {
+  const script = peripheralScript(coreArch === 'rp2040' ? 'rp2040' : 'rp2350');
+  const node = playScript(hexFile, coreArch, script);
+  let failed = false;
+  withTempDir((dir) => {
+    const file = join(dir, 'script');
+    const prefix = join(dir, 'state');
+    writeFileSync(file, script.join('\n') + '\n');
+    const lines = runHarness(['script', hexFile, coreArch, file, prefix]).split('\n');
+    const c = lines.filter((line) => /^(r|state) /.test(line));
+
+    // Script lines that print something, to name the one that differs
+    const sources = script
+      .map((line, i) => `line ${i + 1}: ${line}`)
+      .filter((l) => / (r |state)/.test(l));
+    sources.forEach((source, i) => {
+      if (node.output[i] === c[i]) return;
+      console.log(`FAIL: ${source}: Node ${node.output[i]}, C ${c[i]}`);
+      failed = true;
+    });
+    for (let i = 0; i < node.states.length; i++) {
+      const state = readFileSync(`${prefix}${i}`);
+      if (state.equals(node.states[i])) continue;
+      console.log(`FAIL: state ${i + 1} is not the same on both sides`);
+      printStateDifference(node.states[i], state);
+      failed = true;
+      break; // the later ones only inherit it
+    }
+  });
+  if (failed) process.exit(1);
+  const reads = node.output.length - node.states.length;
+  console.log(`PASS: peripherals: ${reads} reads and ${node.states.length} states match`);
 }
 
 // ─── Main ─────────────────────────────────────────────────────────────
@@ -821,6 +889,11 @@ async function main() {
     console.log('[build] done');
   }
   console.log('');
+
+  if (process.argv[3] === 'peripherals') {
+    checkPeripherals(hexFile, coreArch);
+    return;
+  }
 
   // ── Phase 1: Coarse comparison (1M-step blocks) ──────────────────
   console.log('[phase 1] Node: 1M-step blocks...');

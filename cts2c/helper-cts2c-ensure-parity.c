@@ -2,7 +2,8 @@
 // prints the same per-block PC-trace CRC32 checksums as demo/perf-bench.ts, so the two
 // runs can be bisected against each other on deviation instead of diffing full PC traces.
 //
-// Usage: rp2350-harness [firmware.hex] [targetCycles] [blockSize] [quietUntilStep] [dumpStart] [dumpCount] [coreArch]
+// Usage: rp2350-harness script <firmware.hex> <coreArch> <script> <statePrefix>
+//        rp2350-harness [firmware.hex] [targetCycles] [blockSize] [quietUntilStep] [dumpStart] [dumpCount] [coreArch]
 //   blockSize     — steps per CRC block (default 1000000)
 //   quietUntilStep — suppress pc_trace output before this step (default 0)
 //   dumpStart     — if >0, dump PC + registers per step starting at this step (disables CRC mode)
@@ -57,7 +58,76 @@ static uint32_t crc32_bytes(const uint8_t* p, size_t n) {
   return crc ^ 0xffffffffu;
 }
 
+static int write_file(const char* path, const uint8_t* data, size_t size) {
+  FILE* file = fopen(path, "wb");
+  if (!file) return 0;
+  size_t written = fwrite(data, 1, size, file);
+  return fclose(file) == 0 && written == size;
+}
+
+// Plays a script of cts2c/peripheral-script.ts, where the commands are described. Prints one
+// line for each `r` and `state`; the bytes of the n-th state go to <statePrefix><n>.
+static int play_script(const char* firmware, const char* coreArch, const char* scriptPath,
+                       const char* statePrefix) {
+  RP2040Options rp2040Options = { .loadFirmware = firmware };
+  RP2350Options rp2350Options = { .coreArch = coreArch, .loadFirmware = firmware };
+  RP2040* rp2040 = strcmp(coreArch, "rp2040") == 0 ? RP2040_new(&rp2040Options) : NULL;
+  RP2350* rp2350 = rp2040 ? NULL : RP2350_new(&rp2350Options);
+  SimulationClock* simClock = rp2040 ? rp2040->clock : rp2350->clock;
+
+  FILE* script = fopen(scriptPath, "r");
+  if (!script) {
+    fprintf(stderr, "cannot open %s\n", scriptPath);
+    return 2;
+  }
+  char line[128];
+  int states = 0;
+  while (fgets(line, sizeof(line), script)) {
+    uint32_t address, value;
+    long long count;
+    double nanos;
+    if (sscanf(line, "w %x %x", &address, &value) == 2) {
+      if (rp2040) RP2040_writeUint32(rp2040, address, value);
+      else RP2350_writeUint32(rp2350, address, value);
+    } else if (sscanf(line, "r %x", &address) == 1) {
+      value = rp2040 ? RP2040_readUint32(rp2040, address) : RP2350_readUint32(rp2350, address);
+      fprintf(stderr, "r 0x%08x\n", value);
+    } else if (sscanf(line, "run %lld", &count) == 1) {
+      for (long long i = 0; i < count; i++) {
+        if (rp2040) RP2040_step(rp2040); else RP2350_step(rp2350);
+      }
+    } else if (sscanf(line, "clock %lf", &nanos) == 1) {
+      SimulationClock_tick(simClock, nanos - SimulationClock_nanos_get(simClock));
+    } else if (sscanf(line, "cycles %lld", &count) == 1) {
+      for (int i = 0; i < 2; i++) {
+        if (rp2040) rp2040->core[i]->cycles += count;
+        else if (strcmp(coreArch, "arm") == 0) ((CortexM33Core*)rp2350->core[i].obj)->cycles += count;
+        else ((CPU*)rp2350->core[i].obj)->cycles += count;
+      }
+    } else if (strcmp(line, "state\n") == 0) {
+      int32_t size = rp2040 ? RP2040_serializeSize(rp2040, 0) : RP2350_serializeSize(rp2350, 0);
+      uint8_t* state = calloc(1, (size_t)size);
+      int ok = rp2040 ? RP2040_serialize(rp2040, state, size, 0)
+                      : RP2350_serialize(rp2350, state, size, 0);
+      char path[1024];
+      snprintf(path, sizeof(path), "%s%d", statePrefix, states++);
+      ok = ok && write_file(path, state, (8 + (size_t)((uint32_t*)state)[5]) * 4);
+      free(state);
+      long long cycles = rp2040 ? RP2040_cycles_get(rp2040) : RP2350_cycles_get(rp2350);
+      fprintf(stderr, "state ok=%d cycles=%lld\n", ok, cycles);
+    } else {
+      fprintf(stderr, "unknown command: %s", line);
+      return 2;
+    }
+  }
+  fclose(script);
+  return 0;
+}
+
 int main(int argc, char** argv) {
+  if (argc == 6 && strcmp(argv[1], "script") == 0) {
+    return play_script(argv[2], argv[3], argv[4], argv[5]);
+  }
   const char* firmwarePath = argc > 1 ? argv[1] : "demo/riscv_blink/blink_simple.hex";
   long targetCycles = argc > 2 ? atol(argv[2]) : 50000000;
   long blockSize = argc > 3 ? atol(argv[3]) : 1000000;

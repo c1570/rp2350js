@@ -1,6 +1,6 @@
 # Notes for coding agents
 
-## Types: TypeScript runs as doubles, C does not
+## Transpiling to C: numbers are doubles in TypeScript only
 
 `cts2c` transpiles `src/` to C ([cts2c/README.md](cts2c/README.md)). Every `number` without a marker
 type becomes an **`int32_t`** there. The TypeScript tests can't see what that breaks, and it often
@@ -28,6 +28,8 @@ Further traps:
   numbers, `a - Math.floor(a / b) * b` works everywhere and is never negative.
 - `Math.round` becomes `round()`, which rounds negative halves the other way. Use
   `Math.floor(x + 0.5)`.
+- C has one namespace: functions of the same name in two modules must have the same code. cts2c
+  refuses anything else.
 - Save states: `s.i32()` drops fractions and high bits in TypeScript too; use `s.f64()`. A changed
   layout or meaning needs a new `SAVE_STATE_VERSION`.
 
@@ -41,3 +43,6 @@ gcc -xc -c -Wfloat-conversion -o /dev/null build/transpile/rp2350js-c.h
 npm run cts2c:checks
 CTS2C_PARITY=1 npx vitest run cts2c
 ```
+
+The parity check includes a run past 2^31 and 2^32 ns and cycles. Add new peripherals to its script,
+`cts2c/peripheral-script.ts`.
