@@ -27,7 +27,8 @@ h2 small { color: var(--dim); font-weight: normal; margin-left: 6px; }
 button { font: inherit; color: var(--text); background: #1d2c25; border: 1px solid #365044; border-radius: 6px; padding: 5px 11px; cursor: pointer; white-space: nowrap; }
 button:hover:not(:disabled) { background: #28402f; }
 button:disabled { opacity: .45; cursor: default; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #201a05; font-weight: 600; min-width: 76px; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #201a05; font-weight: 600; }
+#play, #run { min-width: 80px; }
 button.primary:hover:not(:disabled) { background: #ffdd8a; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 

@@ -137,6 +137,52 @@ describe.skipIf(!fs.existsSync(cnmDir))('Session with the cnm firmware', () => {
     expect(seen3.view.chip).toEqual(seen2.view.chip);
   }, 30_000);
 
+  it('plays snapshots at their time, then runs on', async () => {
+    const { session, seen } = open();
+    await session.openFirmware(firmwareFromFiles(files()));
+    // Recorded in the page: a snapshot every ms
+    await runTo(session, seen, 8_100_000);
+    const { end } = seen.timeline;
+    await session.seek(0);
+
+    const startedAt = performance.now();
+    const views: { ms: number; view: SessionView }[] = [];
+    const playing = session.play();
+    while (seen.timeline.end < end + 100_000) {
+      const { view } = seen;
+      const ms = performance.now() - startedAt;
+      if (view.playing && view !== views[views.length - 1]?.view) views.push({ ms, view });
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    expect(views.length).toBeGreaterThan(0);
+    for (const { ms, view } of views) {
+      expect(view.running).toBe(true);
+      expect(view.cycles).toBeLessThanOrEqual(ms * 400_000);
+    }
+    await session.pause();
+    await playing;
+    expect(seen.view.playing).toBe(false);
+    expect(seen.view.cycles).toBeGreaterThan(end);
+
+    // Paused at a snapshot: the next steps are there at once, those before it on the way back
+    const { cosim } = session.inspect();
+    await session.seek(0);
+    const again = session.play();
+    while (cosim.mainCycles === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+    await session.pause();
+    await again;
+    const { view } = seen;
+    expect(view.lines.length).toBe(100);
+    expect(view.lines[0].cycles).toBeGreaterThan(view.cycles);
+    await session.move('step', -1);
+    expect(seen.view.cycles).toBeLessThan(view.cycles);
+    expect(seen.view.currentLine).toBeGreaterThan(10);
+    expect(seen.view.lines[seen.view.currentLine + 1].cycles).toBe(view.cycles);
+    await session.seek(0);
+    await session.seek(view.cycles);
+    expect(seen.view.chip).toEqual(view.chip);
+  }, 60_000);
+
   it('gives up a command when the next one comes', async () => {
     const { session, seen } = open();
     await session.openFirmware(firmwareFromFiles(files()));

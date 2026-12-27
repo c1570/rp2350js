@@ -50,6 +50,10 @@ Click a pixel of the C64 picture to go back to the last time OUTPUT wrote it to 
 the same colour or another. With the keyboard, move to the picture with Tab, choose the pixel with the
 arrow keys (Shift for 10 pixels) and press Enter.
 
+Play goes through the recorded part in real time. It jumps from snapshot to snapshot, about 20 times a
+second for a recording with the default interval, and leaves out what this computer has no time for.
+Past the end of the recording it runs the chips, as Run does, and shows how much slower that is.
+
 Click a chip on the board to see its cores and running PIO state machines. Time is counted in cycles
 of MAIN's core 0 (400 MHz), and the smallest step is one of its instructions; the other chips follow
 along.
@@ -60,6 +64,7 @@ along.
 | Shift+Left, Shift+Right | one C64 bus cycle; these go on while VIC DMA pauses the 6510 |
 | Shift+Up, Shift+Down    | one raster line                                              |
 | Page Up, Page Down      | one video frame                                              |
+| P                       | play, pause                                                  |
 | Space                   | run, pause                                                   |
 
 ## Let an agent use the page

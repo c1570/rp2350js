@@ -31,6 +31,10 @@ const LINES_LEAD = 1200;
 /** Time to work before letting other messages in. */
 const SLICE_MS = 40;
 const RUN_VIEW_MS = 300;
+/** Time between looks at the clock while playing. */
+const PLAY_WAIT_MS = 5;
+/** Snapshots to decode for one view while playing. More would take longer than they last. */
+const PLAY_DECODES = 4;
 const BUS_CYCLES_PER_LINE = 63;
 const LINES_PER_FRAME = 312;
 /** How far back to look for the write of a pixel. */
@@ -49,6 +53,8 @@ export interface DebugLine {
 export interface SessionView {
   cycles: number;
   running: boolean;
+  /** Running because of play(). */
+  playing: boolean;
   /** Set where the firmware can't go on. */
   stop: CosimStop | null;
   chipId: number;
@@ -175,6 +181,7 @@ export class Session {
   private loaded: Loaded | null = null;
   private chipId = 0;
   private running = false;
+  private playing = false;
   private stop: CosimStop | null = null;
   /** The end of the timeline. */
   private covered = 0;
@@ -304,6 +311,14 @@ export class Session {
   /** Runs on, extending the timeline at its end, until pause() or another command. */
   async run(): Promise<void> {
     await this.command('run', (alive) => this.advance(Infinity, alive));
+  }
+
+  /**
+   * Goes on in real time as far as there are snapshots, leaving out those it has no time for. At
+   * the end of the timeline it can only run on, much slower.
+   */
+  async play(): Promise<void> {
+    await this.command('run', (alive) => this.playOn(alive));
   }
 
   async pause(): Promise<void> {
@@ -602,6 +617,36 @@ export class Session {
     return end === 'limit' ? 'reached' : end;
   }
 
+  private async playOn(alive: () => boolean): Promise<MoveEnd> {
+    const { cosim } = this.get();
+    const snapshots = this.allSnapshots();
+    const last = snapshots.length - 1;
+    const start = cosim.mainCycles;
+    const startedAt = performance.now();
+    this.playing = true;
+    try {
+      while (cosim.mainCycles < snapshots[last].mainCycles) {
+        const now = start + ((performance.now() - startedAt) / 1000) * MAIN_HZ;
+        const due = findAtOrBefore(snapshots, now);
+        let next = due;
+        const tooSlow = ({ reader, index }: (typeof snapshots)[0]) =>
+          reader.snapshotCost(index) > PLAY_DECODES;
+        while (next > 0 && next < last && tooSlow(snapshots[next])) next--;
+        if (next >= 0 && snapshots[next].mainCycles > cosim.mainCycles) {
+          this.restore(await snapshots[next].reader.loadSnapshot(snapshots[next].index));
+          await this.sendView();
+          await yieldToMessages();
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, PLAY_WAIT_MS));
+        }
+        if (!alive()) return 'interrupted';
+      }
+      return await this.advance(Infinity, alive);
+    } finally {
+      this.playing = false;
+    }
+  }
+
   /** Collects the steps before the position again, after a movement that did not keep them. */
   private async replayLines(alive: () => boolean): Promise<MoveEnd> {
     const here = this.get().cosim.mainCycles;
@@ -835,6 +880,7 @@ export class Session {
     const view: SessionView = {
       cycles: cosim.mainCycles,
       running: this.running,
+      playing: this.playing,
       stop: this.stop,
       chipId: this.chipId,
       chip: chipView(

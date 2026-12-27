@@ -57,7 +57,7 @@ const session = new Proxy({} as SessionApi, {
 });
 
 worker.onmessage = ({ data }: MessageEvent<Message>) => {
-  if (data.type === 'view') return showView(data.view);
+  if (data.type === 'view') return receiveView(data.view);
   if (data.type === 'timeline') return showTimeline(data.timeline);
   const request = waiting.get(data.id);
   waiting.delete(data.id);
@@ -103,6 +103,44 @@ function draw(canvas: HTMLCanvasElement, width: number, height: number, pixels: 
   context.putImageData(image, 0, 0);
 }
 
+let waitingView: SessionView | null = null;
+
+/** While something runs, shows only the latest view, at the rate the browser can draw. */
+function receiveView(next: SessionView) {
+  const scheduled = waitingView !== null;
+  waitingView = next;
+  if (!next.running) return showWaitingView();
+  if (!scheduled) requestAnimationFrame(showWaitingView);
+}
+
+function showWaitingView() {
+  const next = waitingView;
+  waitingView = null;
+  if (next) showView(next);
+}
+
+/** Views of the last second of playing, to measure the speed. */
+let played: { at: number; cycles: number }[] = [];
+
+function measureSpeed({ playing, cycles }: SessionView) {
+  if (!playing) {
+    played = [];
+    return;
+  }
+  const at = performance.now();
+  played.push({ at, cycles });
+  while (played.length > 2 && played[1].at < at - 1000) played.shift();
+}
+
+/** Of real time, empty if not known. */
+function speedText(): string {
+  const [first, last] = [played[0], played[played.length - 1]];
+  if (!timeline || !first || last.at - first.at < 250) return '';
+  const seconds = (last.cycles - first.cycles) / timeline.mainHz;
+  const percent = (seconds / ((last.at - first.at) / 1000)) * 100;
+  return ` · ${percent.toFixed(percent < 10 ? 1 : 0)}% of real time`;
+}
+
 function showView(next: SessionView) {
   if (view && view.chipId !== next.chipId) oldRegisters = [];
   view = next;
@@ -111,13 +149,16 @@ function showView(next: SessionView) {
   get('welcome').hidden = true;
   get('debugger').hidden = false;
   get<HTMLButtonElement>('save').disabled = false;
-  get('run').textContent = next.running ? 'Pause' : 'Run';
+  get('play').textContent = next.playing ? 'Pause' : '▶ Play';
+  get('run').textContent = next.running && !next.playing ? 'Pause' : 'Run';
+  measureSpeed(next);
   const stop = next.stop ? `Stopped: ${next.stop.message}` : '';
   if (stop && stop !== shownStop) showMessage(stop, next.stop?.reason === 'error');
   else if (!stop && shownStop && get('message').textContent === shownStop) showMessage('');
   shownStop = stop;
 
-  draw(get<HTMLCanvasElement>('screen'), 400, 300, next.picture);
+  // While dragging, the screen shows the pictures along the slider.
+  if (!dragging) draw(get<HTMLCanvasElement>('screen'), 400, 300, next.picture);
   showPixelColor();
   if (!dragging) get<HTMLInputElement>('slider').value = String(next.cycles);
   const cycles = get<HTMLInputElement>('cycles');
@@ -143,7 +184,7 @@ function showView(next: SessionView) {
 function showPosition() {
   if (!view || !timeline) return;
   const ms = (cycles: number) => `${((cycles / timeline!.mainHz) * 1000).toFixed(3)} ms`;
-  get('position').textContent = `${ms(view.cycles)} of ${ms(timeline.end)}`;
+  get('position').textContent = `${ms(view.cycles)} of ${ms(timeline.end)}${speedText()}`;
 }
 
 function showBus({ chip }: SessionView) {
@@ -238,8 +279,12 @@ function showMachines(machines: MachineView[]) {
   }
 }
 
-function showLines({ lines, currentLine }: SessionView) {
+function showLines({ lines, currentLine, playing }: SessionView) {
   const box = get('lines');
+  if (playing && !lines.length) {
+    box.replaceChildren(element('p', 'hint', 'Pause to see the instructions around the position.'));
+    return;
+  }
   const left = box.scrollLeft;
   box.replaceChildren(
     ...lines.map(({ cycles, text }, i) => {
@@ -333,6 +378,8 @@ slider.addEventListener('input', () => {
   dragging = true;
   perform(previewFrame());
 });
+// There is no change event if the slider is released where it was.
+slider.addEventListener('pointerup', () => (dragging = false));
 slider.addEventListener('change', () => {
   dragging = false;
   perform(session.seek(Number(slider.value)));
@@ -546,7 +593,12 @@ async function openFromAddress() {
 
 function toggleRun() {
   if (!view) return;
-  perform(view.running ? session.pause() : session.run());
+  perform(view.running && !view.playing ? session.pause() : session.run());
+}
+
+function togglePlay() {
+  if (!view) return;
+  perform(view.playing ? session.pause() : session.play());
 }
 
 let moves = 0;
@@ -562,6 +614,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-move]').forEach((button) => 
   button.addEventListener('click', () => move(unit as MoveUnit, dir === '1' ? 1 : -1));
 });
 get('run').addEventListener('click', toggleRun);
+get('play').addEventListener('click', togglePlay);
 get('save').addEventListener('click', () => perform(saveRecording()));
 get('goto').addEventListener('submit', (event) => {
   event.preventDefault();
@@ -579,7 +632,8 @@ document.addEventListener('keydown', (event) => {
   const target = event.target as HTMLElement;
   if (target.closest('input') || (event.key === ' ' && target.closest('button'))) return;
   const keys: Record<string, () => void> = {
-    ' ': toggleRun,
+    ' ': () => (view?.playing ? togglePlay() : toggleRun()),
+    p: togglePlay,
     ArrowLeft: () => move(event.shiftKey ? 'cycle' : 'step', -1),
     ArrowRight: () => move(event.shiftKey ? 'cycle' : 'step', 1),
     PageUp: () => move('frame', -1),
@@ -593,7 +647,7 @@ document.addEventListener('keydown', (event) => {
   if (!view || !keys[event.key]) return;
   event.preventDefault();
   // Moves wait for each other: a key held down must not pile them up.
-  if (!event.repeat || (!moves && event.key !== ' ')) keys[event.key]();
+  if (!event.repeat || (!moves && event.key !== ' ' && event.key !== 'p')) keys[event.key]();
 });
 
 const fileInput = get<HTMLInputElement>('files');

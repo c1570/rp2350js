@@ -433,6 +433,13 @@ export class RecordingReader {
     return findAtOrBefore(this.snapshots, mainCycles);
   }
 
+  /** How many stored snapshots loadSnapshot() has to decode for this one. */
+  snapshotCost(index: number): number {
+    let first = index;
+    while (first > 0 && first !== this.last?.index && this.snapshots[first].mask !== 0) first--;
+    return first === this.last?.index ? index - first : index - first + 1;
+  }
+
   async loadSnapshot(index: number): Promise<RecordingSnapshot> {
     if (!this.snapshots[index]) {
       throw new RangeError(`Recording has no snapshot ${index}`);

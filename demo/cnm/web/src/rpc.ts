@@ -13,6 +13,7 @@ export interface SessionApi {
   move(unit: MoveUnit, direction: 1 | -1): Promise<void>;
   goToPixelWrite(x: number, y: number): Promise<PixelWrite | null>;
   run(): Promise<void>;
+  play(): Promise<void>;
   pause(): Promise<void>;
   loadFrame(index: number): Promise<RecordingFrame>;
   exportRecording(): Promise<BlobPart[]>;
