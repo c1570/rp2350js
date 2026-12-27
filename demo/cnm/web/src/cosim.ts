@@ -242,17 +242,35 @@ export interface Watch {
   remove(): void;
 }
 
-/** The latest write of a pixel. */
-export interface PixelWatch extends Watch {
+/** An instruction that did something with a pixel. */
+export interface PixelAccess {
+  /** The position after the step it was executed in. */
+  cycles: number;
   core: number;
   pc: number;
 }
 
-/** Sees every instruction of a chip right before it is executed. */
-interface Probe {
-  chipId: number;
-  onInstruction(core: number, pc: number): void;
+/** The latest write of a pixel to the frame buffer. */
+export interface PixelWatch extends Watch {
+  stored: PixelAccess;
+  /**
+   * Where VIC handed over the pixel to its PIO, which sends it to OUTPUT. Null if OUTPUT made it
+   * itself, or if that was before the watch started.
+   */
+  sent: PixelAccess | null;
 }
+
+/** Sees every instruction of a chip right before, and right after it is executed. */
+interface Probe {
+  before?(core: number, pc: number): void;
+  after?(core: number, pc: number): void;
+}
+
+/**
+ * Cycles of OUTPUT in which it stores the pixels of a word from VIC. The next word comes after
+ * about 300.
+ */
+const STORE_CYCLES = 300;
 
 /**
  * Whether an instruction is a store that covers `address`. Leaves out the ones relative to the
@@ -347,7 +365,8 @@ export class Cosim {
   private readonly frameBufferOffset: number;
   private debugTags = ['', '', '', '']; // the tags in the previous debug line
   private snapshotBuffer: Uint8Array | null = null;
-  private probe: Probe | null = null;
+  /** By chip number. */
+  private readonly probes: (Probe | null)[] = CHIPS.map(() => null);
   private onTag: ((chip: number, core: number, tag: string) => void) | null = null;
 
   constructor(firmware: CosimFirmware, private readonly hooks: CosimHooks = {}) {
@@ -482,18 +501,16 @@ export class Cosim {
   }
 
   private stepCores(id: number): number {
-    const { probe } = this;
-    return probe !== null && probe.chipId === id
-      ? this.stepCoresProbed(probe)
-      : this.chips[id].stepCores();
+    const probe = this.probes[id];
+    return probe !== null ? this.stepCoresProbed(id, probe) : this.chips[id].stepCores();
   }
 
   /**
    * stepCores() of a chip, one instruction at a time. Temporary wrappers around the methods of
    * the cores would be simpler, but they leave everything slower after they are removed.
    */
-  private stepCoresProbed(probe: Probe): number {
-    const chip = this.chips[probe.chipId];
+  private stepCoresProbed(id: number, probe: Probe): number {
+    const chip = this.chips[id];
     const { core0, core1 } = chip;
     const start = core0.cycles;
     chip.currentCore = 0;
@@ -517,8 +534,11 @@ export class Cosim {
       if (updated) cpu.interruptsUpdated = false;
     }
     const dividing = !(cpu instanceof CortexM0Core) && cpu['divStall'] > 0;
-    if (!cpu.waiting && !dividing) probe.onInstruction(core, cpu.PC >>> 0);
+    const pc = cpu.PC >>> 0;
+    const executes = !cpu.waiting && !dividing;
+    if (executes) probe.before?.(core, pc);
     cpu.executeInstruction();
+    if (executes) probe.after?.(core, pc);
     if (updated) cpu.interruptsUpdated = true;
   }
 
@@ -609,9 +629,8 @@ export class Cosim {
     const cpu = core ? chip.core1 : chip.core0;
     let current = cpu.PC >>> 0 === address;
     let hit = false;
-    this.probe = {
-      chipId,
-      onInstruction: (executing, pc) => {
+    this.probes[chipId] = {
+      before: (executing, pc) => {
         if (executing !== core || pc !== address) return;
         if (current) current = false;
         else hit = true;
@@ -619,7 +638,7 @@ export class Cosim {
     };
     return {
       done: () => hit || (!current && cpu.PC >>> 0 === address),
-      remove: () => (this.probe = null),
+      remove: () => (this.probes[chipId] = null),
     };
   }
 
@@ -632,30 +651,68 @@ export class Cosim {
     return { done: () => hit, remove: () => (this.onTag = null) };
   }
 
-  /** A core of OUTPUT writes a pixel of the picture, with whatever value. */
+  /**
+   * A core of OUTPUT writes a pixel of the picture, with whatever value. Follows the words with the
+   * pixels from VIC to there: a core of VIC puts them into a FIFO, the PIOs move them over the bus
+   * into a FIFO of OUTPUT, and a core of OUTPUT takes them from there.
+   */
   watchPixel(x: number, y: number): PixelWatch {
-    const { output } = this;
+    const { output, vic } = this;
     const address = this.frameBufferOffset + y * FRAME_WIDTH + x;
+    // The firmware's setup of a PIO replaces its FIFOs, so these must not be kept.
+    const sender = vic.pio[1].machines[1];
+    const receiver = output.pio[1].machines[0];
+
+    /** Words that VIC put into its FIFO, up to the ones that have left it. */
+    let queued: PixelAccess[] = [];
+    /** Origins of the words in OUTPUT's FIFO. */
+    const arrived: (PixelAccess | null)[] = new Array(receiver.rxFIFO.itemCount).fill(null);
+    /** The latest word each core of OUTPUT has taken. */
+    const taken = output.core.map(() => ({ from: null as PixelAccess | null, at: -Infinity }));
+    let inStep: PixelAccess[] = [];
     let hit = false;
+
     const watch: PixelWatch = {
-      core: 0,
-      pc: 0,
+      stored: { cycles: 0, core: 0, pc: 0 },
+      sent: null,
       done: () => {
+        for (const access of inStep) access.cycles = this.mainCycles;
+        inStep = [];
+        if (receiver.rxFIFO.itemCount > arrived.length) {
+          const leftAt = queued.length - sender.txFIFO.itemCount - 1;
+          arrived.push(queued[leftAt] ?? null);
+          queued = queued.slice(Math.max(0, leftAt));
+        }
         const result = hit;
         hit = false;
         return result;
       },
-      remove: () => (this.probe = null),
+      remove: () => (this.probes[VIC] = this.probes[OUTPUT] = null),
     };
-    this.probe = {
-      chipId: OUTPUT,
-      onInstruction: (core, pc) => {
-        const { registers } = output.core[core];
-        if (storesTo(registers, peek16(output, pc), address)) {
-          hit = true;
-          watch.core = core;
-          watch.pc = pc;
-        }
+
+    let before = 0;
+    this.probes[VIC] = {
+      before: () => (before = sender.txFIFO.itemCount),
+      after: (core, pc) => {
+        if (sender.txFIFO.itemCount === before) return;
+        const access = { cycles: 0, core, pc };
+        queued.push(access);
+        inStep.push(access);
+      },
+    };
+    this.probes[OUTPUT] = {
+      before: (core, pc) => {
+        const { registers, cycles } = output.core[core];
+        if (!storesTo(registers, peek16(output, pc), address)) return;
+        hit = true;
+        const { from, at } = taken[core];
+        watch.sent = cycles - at < STORE_CYCLES ? from : null;
+        watch.stored = { cycles: 0, core, pc };
+        inStep.push(watch.stored);
+      },
+      after: (core) => {
+        if (receiver.rxFIFO.itemCount === arrived.length) return;
+        taken[core] = { from: arrived.shift() ?? null, at: output.core[core].cycles };
       },
     };
     return watch;

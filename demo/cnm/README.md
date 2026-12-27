@@ -46,8 +46,9 @@ Drop one of these on it:
 
 `index.html?rec=<url>` opens a recording from a web server.
 
-Click a pixel of the C64 picture to go back to the last time OUTPUT wrote it to its frame buffer, with
-the same colour or another. With the keyboard, move to the picture with Tab, choose the pixel with the
+Click a pixel of the C64 picture to go back to where it comes from: the last time a core of VIC handed
+it to its PIO, which sends it to OUTPUT. For a picture that OUTPUT makes itself ("NO VIC-II SIGNAL"),
+that is where OUTPUT wrote it to its frame buffer. With the keyboard, move to the picture with Tab, choose the pixel with the
 arrow keys (Shift for 10 pixels) and press Enter.
 
 Play goes through the recorded part in real time. It jumps from snapshot to snapshot, about 20 times a
@@ -85,4 +86,5 @@ reads goes to the service it runs on: registers, memory, code and screenshots.
 
 ## Tests
 
-`npx vitest run demo/cnm`. Tests that need the firmware are skipped without it.
+`npx vitest run demo/cnm`. Tests that need the firmware are skipped without it. So is the one that
+needs a recording of the C64 start, `~/cnm_snapshots/boot-1.2s.cnmrec` (`--seconds 1.2`).

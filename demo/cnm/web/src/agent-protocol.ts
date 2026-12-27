@@ -177,8 +177,9 @@ export const TOOLS: ToolDefinition[] = [
   ),
   tool(
     'find_pixel_write',
-    'Go back to the last time OUTPUT wrote a pixel of the picture (see screenshot) to its frame ' +
-      'buffer, with the same colour or another. Tells the instruction that did it.',
+    'Find the last time a pixel of the picture (see screenshot) was written, with the same colour ' +
+      'or another, and go back to where VIC output it: the instruction that hands 8 pixels to the ' +
+      'PIO, which sends them to OUTPUT. If OUTPUT made the picture itself, goes to its write.',
     {
       x: { type: 'integer', minimum: 0, maximum: 399 },
       y: { type: 'integer', minimum: 0, maximum: 299 },

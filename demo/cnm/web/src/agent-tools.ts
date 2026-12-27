@@ -396,11 +396,12 @@ export class AgentTools {
         `The position is unchanged: ${this.position()}`
       );
     }
-    const { cycles, core, pc, symbol } = write;
+    const { cycles, chipId, core, pc, symbol, storedAt } = write;
     return this.after(
       { end: 'reached', cycles },
-      `OUTPUT core ${core} wrote pixel (${x}, ${y}) with the instruction at ` +
-        `${hex32(pc)} ${symbol}`.trimEnd()
+      `${CHIPS[chipId].name} core ${core} output pixel (${x}, ${y}) with the instruction at ` +
+        `${hex32(pc)} ${symbol}`.trimEnd() +
+        `\nOUTPUT wrote it to its frame buffer at ${this.at(storedAt)}`
     );
   }
 

@@ -25,7 +25,10 @@ const INTERVAL_CYCLES = 400_000;
 /** Debug lines kept before the position, and generated after it. */
 const LINES_BEFORE = 200;
 const LINES_AFTER = 100;
+const VIC = 1;
 const OUTPUT = 2;
+/** Main cycles that a pixel takes from VIC to the frame buffer, at most. */
+const PIXEL_TRAVEL = 4000;
 /** Main cycles that hold at least LINES_BEFORE steps in ordinary code. */
 const LINES_LEAD = 1200;
 /** Time to work before letting other messages in. */
@@ -103,15 +106,19 @@ export interface MemoryChange {
   pcsAfter: number[];
 }
 
+/** The instruction that output a pixel. */
 export interface PixelWrite {
   cycles: number;
+  /** VIC, or OUTPUT for a picture it made itself. */
+  chipId: number;
   core: number;
-  /** The instruction of OUTPUT that wrote. */
   pc: number;
   symbol: string;
   /** The raster position at that time. */
   vicL: number;
   vicH: number;
+  /** When OUTPUT wrote the pixel to its frame buffer. */
+  storedAt: number;
 }
 
 /** A movement that another command ended. */
@@ -429,8 +436,8 @@ export class Session {
   }
 
   /**
-   * Goes to the last write of a screen pixel at or before the position. Null if there is none
-   * within PIXEL_SEARCH_FRAMES; the position then stays.
+   * Goes to where VIC output the pixel that OUTPUT wrote last to its frame buffer, at or before the
+   * position. Null if there is no write within PIXEL_SEARCH_FRAMES; the position then stays.
    */
   async goToPixelWrite(x: number, y: number, signal?: AbortSignal): Promise<PixelWrite | null> {
     let write: PixelWrite | null = null;
@@ -449,15 +456,12 @@ export class Session {
             loaded.push(await reader.loadSnapshot(index));
           }
         }
+        const start = snapshots[i].mainCycles;
         this.restore(loaded.pop() as RecordingSnapshot);
         const watch = cosim.watchPixel(x, y);
+        let found = false;
         const noteWrite = () => {
-          if (watch.done()) {
-            const { core, pc } = watch;
-            const symbol = symbols[OUTPUT].describe(pc);
-            const { vicL, vicH } = runner;
-            write = { cycles: cosim.mainCycles, core, pc, symbol, vicL, vicH };
-          }
+          if (watch.done()) found = true;
           return false;
         };
         let moved: MoveEnd;
@@ -467,8 +471,22 @@ export class Session {
           watch.remove();
         }
         if (moved === 'interrupted') return moved;
-        if (write) return this.goTo((write as PixelWrite).cycles, alive);
-        until = snapshots[i].mainCycles;
+        const { stored, sent } = watch;
+        if (found && !sent && i > 0 && stored.cycles - start < PIXEL_TRAVEL) {
+          // The pixel may have been on its way at the snapshot: see where it comes from.
+          until = stored.cycles;
+          continue;
+        }
+        if (found) {
+          const { cycles, core, pc } = sent ?? stored;
+          const chipId = sent ? VIC : OUTPUT;
+          const end = await this.goTo(cycles, alive);
+          const { vicL, vicH } = runner;
+          const symbol = symbols[chipId].describe(pc);
+          write = { cycles, chipId, core, pc, symbol, vicL, vicH, storedAt: stored.cycles };
+          return end;
+        }
+        until = start;
       }
       return this.goTo(here, alive);
     };

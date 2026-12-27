@@ -1,9 +1,10 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
 import { chipOfFile, firmwareFromFiles, parseMap, stripHomePaths } from '../src/firmware-files';
 import { SymbolTable, lineMatches } from '../src/chip-view';
-import { CHIPS, Cosim } from '../src/cosim';
+import { CHIPS, Cosim, Watch } from '../src/cosim';
 import { MoveUnit, Session, SessionView, TimelineInfo } from '../src/session';
 import { MemoryRecording, RecordingReader, RecordingWriter, blobSource } from '../src/recording';
 import { SAVE_STATE_VERSION } from '../../../../src/utils/save-state';
@@ -427,7 +428,9 @@ describe.skipIf(!fs.existsSync(cnmDir))('Session with the cnm firmware', () => {
       if (now) expected = cosim.mainCycles;
     }
 
-    expect((await session.goToPixelWrite(x, y))?.cycles).toBe(expected);
+    // Not from VIC
+    const write = await session.goToPixelWrite(x, y);
+    expect(write).toMatchObject({ cycles: expected, storedAt: expected, chipId: 2 });
     expect(seen.view.cycles).toBe(expected);
     await session.seek(100_000); // before the first write
     const { cycles } = seen.view;
@@ -439,10 +442,10 @@ describe.skipIf(!fs.existsSync(cnmDir))('Session with the cnm firmware', () => {
     const cosim = new Cosim(firmwareFromFiles(files()));
     while (cosim.mainCycles < 100_000) cosim.step();
     const start = cosim.snapshot();
-    const run = (watch?: ReturnType<Cosim['watchPc']>) => {
+    const run = (watch?: Watch, quiet = true) => {
       while (cosim.mainCycles < 150_000) {
         cosim.step();
-        if (watch) expect(watch.done()).toBe(false);
+        if (watch?.done()) expect(quiet).toBe(false);
       }
       watch?.remove();
       return cosim.snapshot().map((part) => Buffer.from(part));
@@ -455,5 +458,65 @@ describe.skipIf(!fs.existsSync(cnmDir))('Session with the cnm firmware', () => {
         expect(parts.every((part, i) => part.equals(plain[i]))).toBe(true);
       }
     }
+    cosim.restore(start);
+    const parts = run(cosim.watchPixel(200, 150), false);
+    expect(parts.every((part, i) => part.equals(plain[i]))).toBe(true);
   }, 30_000);
+});
+
+const bootRecording = path.join(os.homedir(), 'cnm_snapshots/boot-1.2s.cnmrec');
+
+describe.skipIf(!fs.existsSync(bootRecording))('Session with the C64 start', () => {
+  it('finds where VIC output a pixel', async () => {
+    const session = new Session({ onView: () => undefined, onTimeline: () => undefined });
+    await session.openRecording(blobSource(new Blob([fs.readFileSync(bootRecording)])));
+    const { cosim } = session.inspect();
+
+    /** Colours by the 4 bits that VIC sent for them. */
+    const colours = new Map<number, number>();
+    const check = async (from: number, x: number, y: number) => {
+      await session.seek(from);
+      const write = await session.goToPixelWrite(x, y);
+      if (!write) throw new Error('No write found');
+      expect(write.chipId).toBe(1);
+      expect(cosim.mainCycles).toBe(write.cycles);
+      expect(write.storedAt - write.cycles).toBeGreaterThan(0);
+      expect(write.storedAt - write.cycles).toBeLessThan(1000);
+      // The word was just put into the FIFO. The PIO sends its low byte first, and OUTPUT shifts
+      // in from the right: its last byte has the first pixels, the left one in the upper half.
+      const { items } = cosim.vic.pio[1].machines[1].txFIFO;
+      const word = items[items.length - 1];
+      const group = 3 - ((x & 7) >> 1);
+      const bits = (word >>> (group * 8 + (x & 1 ? 0 : 4))) & 15;
+      await session.seek(write.storedAt);
+      const colour = cosim.readFrameBuffer()[y * 400 + x];
+      expect(colours.get(bits) ?? colour).toBe(colour);
+      colours.set(bits, colour);
+      return write;
+    };
+
+    // Below "READY.", in the border, and all pixels of a word with the end of a letter
+    await check(399_700_000, 200, 90);
+    await check(399_700_000, 20, 90);
+    for (let x = 64; x < 72; x++) await check(399_480_000, x, 84);
+    expect(colours.size).toBe(2);
+    expect(new Set(colours.values()).size).toBe(2);
+
+    // On its way at a snapshot
+    const { cycles, storedAt } = await check(399_480_000, 68, 84);
+    const { file, live } = session['loaded'] as unknown as {
+      file: RecordingReader;
+      live: { reader: RecordingReader };
+    };
+    expect(live.reader.snapshots).toEqual([]);
+    await session.seek((cycles + storedAt) / 2);
+    const inBetween = { mainCycles: cosim.mainCycles, parts: cosim.snapshot() };
+    const after = file.findSnapshot(cycles) + 1;
+    file.snapshots.splice(after, 0, { ...file.snapshots[after], mainCycles: inBetween.mainCycles });
+    const load = file.loadSnapshot.bind(file);
+    file.loadSnapshot = async (index) =>
+      index === after ? inBetween : load(index > after ? index - 1 : index);
+    await session.seek(storedAt + 2000);
+    expect(await session.goToPixelWrite(68, 84)).toMatchObject({ cycles, storedAt, chipId: 1 });
+  }, 120_000);
 });

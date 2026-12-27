@@ -387,7 +387,6 @@ slider.addEventListener('change', () => {
 
 // --- pixels -------------------------------------------------------------------------
 
-const OUTPUT = 2;
 const SCREEN_WIDTH = 400;
 const SCREEN_HEIGHT = 300;
 let pixel: { x: number; y: number } | null = null;
@@ -417,17 +416,18 @@ function showPixelColor() {
 async function goToPixelWrite({ x, y }: { x: number; y: number }) {
   const button = get<HTMLButtonElement>('pixelGo');
   button.disabled = true;
-  showMessage(`Looking for the last write of pixel ${x}, ${y}…`);
+  showMessage(`Looking for the origin of pixel ${x}, ${y}…`);
   try {
     const write = await session.goToPixelWrite(x, y);
     if (!write) {
       showMessage(`Pixel ${x}, ${y} was not written during the last two frames`);
       return;
     }
-    if (chipId !== OUTPUT) selectChip(OUTPUT);
+    if (chipId !== write.chipId) selectChip(write.chipId);
     showMessage(
-      `Pixel ${x}, ${y} was written by OUTPUT core ${write.core} at ${hex(write.pc)} ` +
-        `${write.symbol}, raster line ${write.vicL}, cycle ${write.vicH}`
+      `Pixel ${x}, ${y} was output by ${CHIPS[write.chipId].name} core ${write.core} at ${hex(
+        write.pc
+      )} ` + `${write.symbol}, raster line ${write.vicL}, cycle ${write.vicH}`
     );
   } finally {
     button.disabled = false;
