@@ -10,6 +10,11 @@ const SYSINFO_PACKAGE_SEL = 0x40000004;
 const IO_BANK0 = 0x40028000;
 const PADS_BANK0 = 0x40038000;
 const SIO = 0xd0000000;
+const SIO_OUT = SIO + 0x010;
+const SIO_OUT_SET = SIO + 0x018;
+const SIO_OUT_XOR = SIO + 0x028;
+const SIO_OE = SIO + 0x030;
+const SIO_OE_SET = SIO + 0x038;
 const SIO_HI_OUT = SIO + 0x014;
 const SIO_HI_OUT_SET = SIO + 0x01c;
 const SIO_HI_OUT_CLR = SIO + 0x024;
@@ -52,6 +57,23 @@ describe('RP2350B package and GPIO bank', () => {
       expect(chip.readUint32(ctrl(pin)) & 0x1f).toBe(FUNC_SIO);
       expect(chip.gpio[pin].functionSelect).toBe(FUNC_SIO);
     }
+  });
+
+  it('drives GPIO 30 and 31 from the SIO', () => {
+    const chip = new RP2350();
+    for (const pin of [30, 31]) {
+      const bit = (1 << pin) >>> 0;
+      chip.writeUint32(ctrl(pin), FUNC_SIO);
+      chip.writeUint32(SIO_OE_SET, bit);
+      chip.writeUint32(SIO_OUT_SET, bit);
+      expect(chip.gpio[pin].outputEnable).toBe(true);
+      expect(chip.gpio[pin].outputValue).toBe(true);
+      chip.writeUint32(SIO_OUT_XOR, bit);
+      expect(chip.gpio[pin].outputValue).toBe(false);
+    }
+    expect(chip.readUint32(SIO_OE)).toBe(0xc0000000);
+    chip.writeUint32(SIO_OUT, 0xc0000000);
+    expect(chip.readUint32(SIO_OUT)).toBe(0xc0000000);
   });
 
   it('keeps pad settings separate for GPIO 30-47', () => {
