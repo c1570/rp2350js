@@ -66,9 +66,8 @@ export function parseDisassembly(text: string): Disassembly {
     const [, addr, bytes, rest] = match;
     // Collapse internal runs (objdump pads before trailing comments) — operands
     // then align via the padded mnemonic column, comments follow single-spaced.
-    const tokens = rest.trim().replace(/\s+/g, ' ').split(' ', 2);
-    const mnem = tokens[0];
-    const ops = tokens[1] ?? '';
+    const [mnem, ...operands] = rest.trim().split(/\s+/);
+    const ops = operands.join(' ');
     if (mnem.length > maxMnem) maxMnem = mnem.length;
     parsed.push({ addr, bytes, mnem, ops });
     addrs.push(parseInt(addr, 16));
