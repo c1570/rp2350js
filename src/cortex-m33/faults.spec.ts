@@ -33,6 +33,28 @@ describe('Cortex-M33 fault model', () => {
     expect(chip.readUint32(0xe000ed2c) & (1 << 30)).not.toBe(0); // FORCED
   });
 
+  it('MSP overflow enters HardFault with SP at the limit and no frame', () => {
+    const { chip, core } = setup();
+    chip.writeUint32(SRAM + 3 * 4, SRAM + 0x300); // HardFault vector
+    chip.writeUint32(SRAM + 0x400, 0xdeadbeef); // word at the limit
+    chip.writeUint32(SRAM + 0x3fc, 0xcafebabe); // word below it
+    core.regs.msp = SRAM + 0x410; // room for half a frame
+    core.regs.msplim = SRAM + 0x400;
+    core.regs.sp = core.regs.msp;
+    chip.writeUint32(0xe000e100, 1 << 0);
+    chip.writeUint32(0xe000e200, 1 << 0);
+    chip.writeUint16(SRAM + 0x300, 0xbf00);
+    core.PC = SRAM + 0x1000;
+    core.executeInstruction();
+    expect(core.regs.ipsr).toBe(3); // HardFault
+    expect(core.PC).toBe(SRAM + 0x300);
+    expect(core.regs.msp).toBe(SRAM + 0x400);
+    expect(core.regs.sp).toBe(SRAM + 0x400);
+    expect(chip.readUint32(SRAM + 0x400)).toBe(0xdeadbeef);
+    expect(chip.readUint32(SRAM + 0x3fc)).toBe(0xcafebabe);
+    expect(chip.readUint32(0xe000ed28) & (1 << 20)).not.toBe(0); // STKOF
+  });
+
   it('UsageFault handler runs when SHCSR.USGFAULTENA is set', () => {
     const { chip, core } = setup();
     chip.writeUint32(SRAM + 6 * 4, SRAM + 0x600); // UsageFault vector

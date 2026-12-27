@@ -454,10 +454,20 @@ export class CortexM33Core implements ICpuCore {
     // Stack-limit check.
     const limit = usePsp ? regs.psplim : regs.msplim;
     if (limit > 0 && frameSp < limit) {
+      // Armv8-M PushStack(): SP becomes the limit, nothing is written below it
+      // and STKOF pends a UsageFault. The handler of that fault (UsageFault, or
+      // HardFault after escalation) runs even if its own frame does not fit: SP
+      // is at the limit then and there is no frame. Other entries are dropped
+      // here in favour of the fault.
       st.cfsr |= UFSR_STKOF;
-      regs.control &= ~0x2;
-      regs.syncSpFromBanked();
-      this.pendingFault = Fault.UsageFault;
+      if (usePsp) regs.psp = limit;
+      else regs.msp = limit;
+      if (excNum !== EXC_HARDFAULT && excNum !== EXC_USAGEFAULT) {
+        regs.syncSpFromBanked();
+        this.pendingFault = Fault.UsageFault;
+        return;
+      }
+      this.enterHandler(excNum, hadFp, usePsp);
       return;
     }
 
@@ -499,6 +509,13 @@ export class CortexM33Core implements ICpuCore {
 
     if (usePsp) regs.psp = frameSp;
     else regs.msp = frameSp;
+    this.enterHandler(excNum, hadFp, usePsp);
+  }
+
+  /** Second half of exception entry: EXC_RETURN, vector fetch, Handler mode. */
+  private enterHandler(excNum: number, hadFp: boolean, usePsp: boolean) {
+    const regs = this.regs;
+    const st = this.ppb();
 
     // EXC_RETURN: FType[4]=0 when FP frame present.
     let excReturn = hadFp ? 0xffffffe0 : 0xfffffff0;
