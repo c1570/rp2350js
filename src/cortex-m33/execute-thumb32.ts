@@ -1522,8 +1522,10 @@ function readSpecialRegister(core: CortexM33Core, sysm: number): number {
     case 5: // IPSR
       return regs.ipsr;
     case 8: // MSP
+      regs.syncSpToBanked();
       return regs.msp;
     case 9: // PSP
+      regs.syncSpToBanked();
       return regs.psp;
     // SP limit registers: SYSm 0x0A / 0x0B (not 0x84/0x85).
     case 0x0a: // MSPLIM
@@ -1576,6 +1578,9 @@ function writeSpecialRegister(core: CortexM33Core, sysm: number, value: number, 
     case 5: // IPSR (read-only in Handler; ignored)
       break;
     case 8:
+      // Save the live SP first: if PSP is active, syncSpFromBanked() below
+      // would otherwise reload r[13] from an outdated copy.
+      regs.syncSpToBanked();
       regs.msp = value & ~3;
       // `regs.sp` (r[13]) is a plain register alias, not a live view of
       // msp/psp — writing the banked value alone leaves the *active* SP
@@ -1587,6 +1592,7 @@ function writeSpecialRegister(core: CortexM33Core, sysm: number, value: number, 
       regs.syncSpFromBanked();
       break;
     case 9:
+      regs.syncSpToBanked();
       regs.psp = value & ~3;
       regs.syncSpFromBanked();
       break;

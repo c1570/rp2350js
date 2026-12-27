@@ -655,12 +655,42 @@ describe('Cortex-M33 Thumb-32 instructions', () => {
   describe('MRS / MSR special registers', () => {
     it('MRS r0, MSP reads MSP', () => {
       const { chip, core } = setup();
-      core.regs.msp = 0x20001000;
+      core.regs.sp = 0x20001000; // MSP is active
       // MRS: 1111 0011 1110 1111 | 1000 Rd 0000 0000.
       // For MSP (SYSm=8): hw0 = 0xf3ef. hw1 = 0x8000 | (rd << 8) | 8 → 0x8008.
       putInsn32(chip, SRAM, 0xf3ef, 0x8008);
       core.executeInstruction();
       expect(core.regs.r[0]).toBe(0x20001000);
+    });
+    it('MRS r0, PSP reads the live SP while PSP is active', () => {
+      const { chip, core } = setup();
+      core.regs.control = 0x2; // Thread mode on PSP
+      core.regs.psp = 0x20003000; // from the last switch
+      core.regs.sp = 0x20002f80; // after some pushes
+      putInsn32(chip, SRAM, 0xf3ef, 0x8009); // MRS r0, PSP
+      core.executeInstruction();
+      expect(core.regs.r[0]).toBe(0x20002f80);
+    });
+    it('MSR PSP, r0 keeps the live SP while MSP is active', () => {
+      const { chip, core } = setup();
+      core.regs.msp = 0x20001000; // from the last switch
+      core.regs.sp = 0x20000fc0; // after some pushes
+      core.regs.r[0] = 0x20003000;
+      putInsn32(chip, SRAM, 0xf380, 0x8809); // MSR PSP, r0
+      core.executeInstruction();
+      expect(core.regs.psp).toBe(0x20003000);
+      expect(core.regs.sp).toBe(0x20000fc0);
+    });
+    it('MSR MSP, r0 keeps the live SP while PSP is active', () => {
+      const { chip, core } = setup();
+      core.regs.control = 0x2; // Thread mode on PSP
+      core.regs.psp = 0x20003000; // from the last switch
+      core.regs.sp = 0x20002f80; // after some pushes
+      core.regs.r[0] = 0x20001000;
+      putInsn32(chip, SRAM, 0xf380, 0x8808); // MSR MSP, r0
+      core.executeInstruction();
+      expect(core.regs.msp).toBe(0x20001000);
+      expect(core.regs.sp).toBe(0x20002f80);
     });
     it('MSR MSP, r0 writes MSP', () => {
       const { chip, core } = setup();
