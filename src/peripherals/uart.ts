@@ -44,6 +44,7 @@ const RXDMAE = 1 << 0;
 const DMACR_MASK = 0x7;
 
 // Interrupt bits
+const UARTOEINTR = 1 << 10;
 const UARTTXINTR = 1 << 5;
 const UARTRXINTR = 1 << 4;
 
@@ -174,6 +175,9 @@ export class RPUART<ChipType extends IRPChip = IRPChip>
   }
 
   private receive(value: number) {
+    if (this.rxFIFO.full) {
+      this.interruptStatus |= UARTOEINTR; // overrun: the byte is lost
+    }
     this.rxFIFO.push(value);
     // TODO check if the FIFO has reached the threshold level
     this.interruptStatus |= UARTRXINTR;
