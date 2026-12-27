@@ -170,13 +170,14 @@ function dump(bytes: Uint8Array, address: number): string[] {
 export class AgentTools {
   constructor(private readonly session: Session) {}
 
-  async call(tool: string, args: Args): Promise<ToolResult> {
+  /** The signal ends the call early. */
+  async call(tool: string, args: Args, signal?: AbortSignal): Promise<ToolResult> {
     const checked = checkArguments(tool, args);
     if (tool === 'screenshot') return this.screenshot();
-    return { text: await this.run(tool, checked) };
+    return { text: await this.run(tool, checked, signal) };
   }
 
-  private async run(tool: string, args: Args): Promise<string> {
+  private async run(tool: string, args: Args, signal?: AbortSignal): Promise<string> {
     const { session } = this;
     // Every tool needs the firmware; this also says so if there is none.
     const { cosim, symbols, timeline } = this.inspect();
@@ -192,7 +193,7 @@ export class AgentTools {
         return this.status();
       case 'seek': {
         const cycle = args.cycle as number;
-        const movement = await session.seekTo(cycle);
+        const movement = await session.seekTo(cycle, signal);
         const beyond = cycle > timeline.end;
         return this.after(
           movement,
@@ -202,14 +203,17 @@ export class AgentTools {
         );
       }
       case 'step':
-        return this.after(await session.moveBy(args.unit as MoveUnit, args.count as number));
+        return this.after(
+          await session.moveBy(args.unit as MoveUnit, args.count as number, signal)
+        );
       case 'run_until_pc': {
         // An odd address is how pointers to Thumb code look.
         const at = address() & ~1;
         return this.runUntil(
           (c) => c.watchPc(chip, core, at >>> 0),
           maxCycles,
-          `${chipName} core ${core} at ${named(at)}`
+          `${chipName} core ${core} at ${named(at)}`,
+          signal
         );
       }
       case 'run_until_6510_address': {
@@ -217,7 +221,8 @@ export class AgentTools {
         return this.runUntil(
           (c) => c.watchArrival(() => c.addr6510 === at),
           maxCycles,
-          `6510 address ${hex(at, 4)}`
+          `6510 address ${hex(at, 4)}`,
+          signal
         );
       }
       case 'run_until_raster': {
@@ -225,7 +230,8 @@ export class AgentTools {
         return this.runUntil(
           (c) => c.watchArrival(() => c.runner.vicL === line && c.runner.vicH === cycle),
           maxCycles,
-          `raster line ${line} cycle ${cycle}`
+          `raster line ${line} cycle ${cycle}`,
+          signal
         );
       }
       case 'run_until_tag': {
@@ -233,11 +239,18 @@ export class AgentTools {
         return this.runUntil(
           (c) => c.watchTag(chip, core, tag),
           maxCycles,
-          `${chipName} core ${core} trace tag "${tag}"`
+          `${chipName} core ${core} trace tag "${tag}"`,
+          signal
         );
       }
       case 'find_memory_change':
-        return this.findChange(chip, address(), args.size as number, args.direction as never);
+        return this.findChange(
+          chip,
+          address(),
+          args.size as number,
+          args.direction as never,
+          signal
+        );
       case 'read_chip': {
         await session.selectChip(chip);
         return this.chip(chip);
@@ -263,7 +276,7 @@ export class AgentTools {
         return lines.join('\n');
       }
       case 'find_pixel_write':
-        return this.findPixelWrite(args.x as number, args.y as number);
+        return this.findPixelWrite(args.x as number, args.y as number, signal);
       case 'trace':
         return this.trace(args.before as number, args.after as number);
       default:
@@ -307,8 +320,13 @@ export class AgentTools {
     return lines.join('\n');
   }
 
-  private async runUntil(watch: (cosim: Cosim) => Watch, maxCycles: number, what: string) {
-    const movement = await this.session.runUntil(watch, maxCycles);
+  private async runUntil(
+    watch: (cosim: Cosim) => Watch,
+    maxCycles: number,
+    what: string,
+    signal?: AbortSignal
+  ) {
+    const movement = await this.session.runUntil(watch, maxCycles, signal);
     const notes: Record<string, string> = {
       reached: `Reached: ${what}`,
       limit: `Not reached within ${maxCycles} cycles: ${what}`,
@@ -330,7 +348,8 @@ export class AgentTools {
     chip: number,
     address: number,
     size: number,
-    direction: 'forward' | 'backward'
+    direction: 'forward' | 'backward',
+    signal?: AbortSignal
   ): Promise<string> {
     const { cosim, symbols } = this.inspect();
     const table = symbols[chip];
@@ -339,7 +358,13 @@ export class AgentTools {
       throw new Error(this.noMemory(cosim, chip, address, 'SRAM'));
     }
     const what = `${CHIPS[chip].name} ${hex32(address)} ${table.describe(address)}`.trim();
-    const { change, ...movement } = await this.session.findChange(chip, offset, size, direction);
+    const { change, ...movement } = await this.session.findChange(
+      chip,
+      offset,
+      size,
+      direction,
+      signal
+    );
     if (!change) {
       return this.after(
         movement,
@@ -363,8 +388,8 @@ export class AgentTools {
     return this.after(movement, note.join('\n'));
   }
 
-  private async findPixelWrite(x: number, y: number): Promise<string> {
-    const write = await this.session.goToPixelWrite(x, y);
+  private async findPixelWrite(x: number, y: number, signal?: AbortSignal): Promise<string> {
+    const write = await this.session.goToPixelWrite(x, y, signal);
     if (!write) {
       return (
         `OUTPUT did not write pixel (${x}, ${y}) in the last ${PIXEL_SEARCH_FRAMES} video frames. ` +

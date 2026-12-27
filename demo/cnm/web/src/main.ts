@@ -85,6 +85,8 @@ let timeline: TimelineInfo | null = null;
 let dragging = false;
 /** Registers of the previous view, to mark changes; empty after another chip was selected. */
 let oldRegisters: number[][] = [];
+/** The message about the stop at the current position, if there is one. */
+let shownStop = '';
 
 function draw(canvas: HTMLCanvasElement, width: number, height: number, pixels: Uint8Array) {
   canvas.width = width;
@@ -110,7 +112,10 @@ function showView(next: SessionView) {
   get('debugger').hidden = false;
   get<HTMLButtonElement>('save').disabled = false;
   get('run').textContent = next.running ? 'Pause' : 'Run';
-  if (next.stop) showMessage(`Stopped: ${next.stop.message}`, next.stop.reason === 'error');
+  const stop = next.stop ? `Stopped: ${next.stop.message}` : '';
+  if (stop && stop !== shownStop) showMessage(stop, next.stop?.reason === 'error');
+  else if (!stop && shownStop && get('message').textContent === shownStop) showMessage('');
+  shownStop = stop;
 
   draw(get<HTMLCanvasElement>('screen'), 400, 300, next.picture);
   showPixelColor();
@@ -258,6 +263,12 @@ function showLines({ lines, currentLine }: SessionView) {
 // --- timeline ---------------------------------------------------------------------
 
 function showTimeline(next: TimelineInfo) {
+  if (timeline?.opened !== next.opened) {
+    timeline = null;
+    oldRegisters = [];
+    shownFrames = [];
+    get('thumbs').replaceChildren();
+  }
   const thumbsStale =
     !timeline || timeline.frames.length !== next.frames.length || timeline.end !== next.end;
   timeline = next;
@@ -265,27 +276,28 @@ function showTimeline(next: TimelineInfo) {
   slider.max = String(Math.max(1, next.end));
   if (!dragging && view) slider.value = String(view.cycles);
   showPosition();
-  if (next.endMessage) showMessage(`The recording ends with: ${next.endMessage}`, true);
   if (thumbsStale) void showThumbnails();
 }
 
 let thumbnailRun = 0;
 let shownFrames: number[] = [];
 
-/** The last frame at or before `cycles`, -1 if there is none. */
-function frameAt(cycles: number): number {
-  const later = timeline!.frames.findIndex((frame) => frame > cycles);
-  return (later < 0 ? timeline!.frames.length : later) - 1;
+/** The last of the frames at or before `cycles`, -1 if there is none. */
+function frameAt(frames: number[], cycles: number): number {
+  const later = frames.findIndex((frame) => frame > cycles);
+  return (later < 0 ? frames.length : later) - 1;
 }
 
 async function showThumbnails() {
+  if (!timeline) return;
+  const { frames, end } = timeline;
   const run = ++thumbnailRun;
   const box = get('thumbs');
   while (box.children.length < THUMBNAILS) {
     box.append(document.createElement('canvas'));
     shownFrames.push(-1);
   }
-  const wanted = shownFrames.map((_, i) => frameAt((timeline!.end * (i + 1)) / THUMBNAILS));
+  const wanted = shownFrames.map((_, i) => frameAt(frames, (end * (i + 1)) / THUMBNAILS));
   for (let i = 0; i < THUMBNAILS; i++) {
     if (wanted[i] === shownFrames[i]) continue;
     const canvas = box.children[i] as HTMLCanvasElement;
@@ -297,7 +309,8 @@ async function showThumbnails() {
         if (run !== thumbnailRun) return;
         draw(canvas, width, height, pixels);
       } catch (error) {
-        return; // another file was opened meanwhile
+        if (run !== thumbnailRun) return; // another file was opened meanwhile
+        canvas.width = 1;
       }
     }
     shownFrames[i] = wanted[i];
@@ -305,16 +318,20 @@ async function showThumbnails() {
 }
 
 const slider = get<HTMLInputElement>('slider');
-slider.addEventListener('input', async () => {
-  dragging = true;
-  // While dragging, the stored pictures; the exact state follows on release.
+/** While dragging, the stored pictures; the exact state follows on release. */
+async function previewFrame() {
   const cycles = Number(slider.value);
-  const frame = frameAt(cycles);
+  const frame = frameAt(timeline?.frames ?? [], cycles);
   if (frame < 0) return;
   const { width, height, pixels } = await session.loadFrame(frame);
   if (dragging && Number(slider.value) === cycles) {
     draw(get<HTMLCanvasElement>('screen'), width, height, pixels);
   }
+}
+
+slider.addEventListener('input', () => {
+  dragging = true;
+  perform(previewFrame());
 });
 slider.addEventListener('change', () => {
   dragging = false;
@@ -380,6 +397,30 @@ get('screen').addEventListener('click', (event) => {
     y: scale(event.clientY - box.top, box.height, SCREEN_HEIGHT),
   });
 });
+get('screen').addEventListener('keydown', (event) => {
+  const arrows: Record<string, [number, number]> = {
+    ArrowLeft: [-1, 0],
+    ArrowRight: [1, 0],
+    ArrowUp: [0, -1],
+    ArrowDown: [0, 1],
+  };
+  const arrow = arrows[event.key];
+  if (!view || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (!arrow && event.key !== 'Enter') return;
+  event.preventDefault();
+  event.stopPropagation();
+  const { x, y } = pixel ?? { x: SCREEN_WIDTH / 2, y: SCREEN_HEIGHT / 2 };
+  if (!arrow) {
+    if (!pixel) choosePixel({ x, y });
+    else if (!get<HTMLButtonElement>('pixelGo').disabled) perform(goToPixelWrite(pixel));
+    return;
+  }
+  const distance = event.shiftKey ? 10 : 1;
+  choosePixel({
+    x: Math.min(SCREEN_WIDTH - 1, Math.max(0, x + arrow[0] * distance)),
+    y: Math.min(SCREEN_HEIGHT - 1, Math.max(0, y + arrow[1] * distance)),
+  });
+});
 get('pixelGo').addEventListener('click', () => pixel && perform(goToPixelWrite(pixel)));
 get('pixelClose').addEventListener('click', () => choosePixel(null));
 
@@ -441,6 +482,9 @@ function addChips() {
 
 // --- files -----------------------------------------------------------------------------
 
+/** Goes up with everything the user opens, to ignore what is still loading then. */
+let openings = 0;
+
 async function openFiles(files: File[]) {
   const recording = files.find((file) => /\.cnmrec$/i.test(file.name));
   if (recording) return openRecording(recording, recording.name);
@@ -456,28 +500,27 @@ async function openFiles(files: File[]) {
   const firmware = firmwareFromFiles(
     await Promise.all(files.map(async (file) => ({ name: file.name, text: await file.text() })))
   );
+  const opening = ++openings;
   showMessage('Starting…');
-  forgetThumbnails();
   await session.openFirmware(firmware);
-  showMessage('Firmware loaded. Run records as it goes.');
+  if (opening === openings) showMessage('Firmware loaded. Run records as it goes.');
 }
 
 async function openRecording(file: Blob, name: string) {
+  const opening = ++openings;
   showMessage(`Opening ${name}…`);
-  forgetThumbnails();
-  await session.openRecording(file);
-  if (!timeline?.endMessage) showMessage(name);
-}
-
-function forgetThumbnails() {
-  thumbnailRun++;
-  timeline = null;
-  oldRegisters = [];
-  shownFrames = [];
-  get('thumbs').replaceChildren();
+  try {
+    await session.openRecording(file);
+  } catch (error) {
+    if (opening === openings) throw error;
+  }
+  if (opening !== openings) return;
+  const end = timeline?.endMessage;
+  showMessage(end ? `The recording ends with: ${end}` : name, Boolean(end));
 }
 
 async function saveRecording() {
+  showMessage('Saving…');
   const pieces = await session.exportRecording();
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob(pieces));
@@ -491,10 +534,12 @@ async function saveRecording() {
 async function openFromAddress() {
   const url = new URLSearchParams(location.search).get('rec');
   if (!url) return;
+  const opening = ++openings;
   showMessage(`Loading ${url}…`);
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Can't load ${url}: ${response.status}`);
-  await openRecording(await response.blob(), url);
+  const file = await response.blob();
+  if (opening === openings) await openRecording(file, url);
 }
 
 // --- controls ----------------------------------------------------------------------------
@@ -504,8 +549,12 @@ function toggleRun() {
   perform(view.running ? session.pause() : session.run());
 }
 
+let moves = 0;
+
 function move(unit: MoveUnit, direction: 1 | -1) {
-  if (view) perform(session.move(unit, direction));
+  if (!view) return;
+  moves++;
+  perform(session.move(unit, direction).finally(() => moves--));
 }
 
 document.querySelectorAll<HTMLButtonElement>('[data-move]').forEach((button) => {
@@ -527,7 +576,8 @@ get('lines').addEventListener('click', ({ target }) => {
 
 document.addEventListener('keydown', (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if ((event.target as HTMLElement).closest('input, button')) return;
+  const target = event.target as HTMLElement;
+  if (target.closest('input') || (event.key === ' ' && target.closest('button'))) return;
   const keys: Record<string, () => void> = {
     ' ': toggleRun,
     ArrowLeft: () => move(event.shiftKey ? 'cycle' : 'step', -1),
@@ -542,7 +592,8 @@ document.addEventListener('keydown', (event) => {
   }
   if (!view || !keys[event.key]) return;
   event.preventDefault();
-  keys[event.key]();
+  // Moves wait for each other: a key held down must not pile them up.
+  if (!event.repeat || (!moves && event.key !== ' ')) keys[event.key]();
 });
 
 const fileInput = get<HTMLInputElement>('files');
@@ -570,8 +621,8 @@ document.addEventListener('drop', (event) => {
 
 const AGENT_STATES: Record<AgentState, string> = {
   connected: 'Agent helper connected',
-  waiting: 'Agent helper not reachable. After a restart it has a new address.',
-  replaced: 'Agent uses another tab',
+  ended: 'Agent helper has ended. A new one has a new address.',
+  replaced: 'Agent uses another tab. Reload to use this one.',
 };
 let agentCalls = 0;
 
@@ -589,15 +640,14 @@ function startAgent() {
       get('agentState').textContent = AGENT_STATES[state];
       box.classList.toggle('connected', state === 'connected');
     },
-    // Every command ends the one before
-    cancel: () => perform(session.pause()),
-    call: async (tool, args) => {
+    cancel: (id) => perform(session.cancelTool(id)),
+    call: async (id, tool, args) => {
       // The user sees what the agent does, because it moves the position they are looking at.
       const values = Object.values(args).map(String).join(' ');
       get('agentAction').textContent = `${tool} ${values}`;
       box.classList.toggle('busy', ++agentCalls > 0);
       try {
-        const { text, picture } = await session.callTool(tool, args);
+        const { text, picture } = await session.callTool(id, tool, args);
         if (!picture) return { text };
         return { text, png: pictureToPng(picture.width, picture.height, picture.pixels) };
       } finally {

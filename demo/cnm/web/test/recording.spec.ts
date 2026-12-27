@@ -410,6 +410,13 @@ describe('cnm recording', () => {
       await expectSnapshot(reader, 3);
     });
 
+    it('data that unpacks to more than it should', async () => {
+      const { pieces } = await build({ finish: false });
+      const symbols = chunk('SYMS', u32(0), deflateSync(new Uint8Array(65 * 1024 * 1024)));
+      const reader = await open(concat(...pieces.slice(0, 7), symbols));
+      await expect(reader.symbols(0)).rejects.toThrow('SYMS of chip 0 is larger than expected');
+    });
+
     it('a delta without a full snapshot, garbage and a bad index offset', async () => {
       const { bytes, pieces } = await build();
       const isSnap = (piece: Uint8Array) => piece[0] === 0x53 && piece[1] === 0x4e;

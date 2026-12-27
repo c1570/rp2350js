@@ -1,11 +1,11 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
-import { chipOfFile, firmwareFromFiles, parseMap } from '../src/firmware-files';
+import { chipOfFile, firmwareFromFiles, parseMap, stripHomePaths } from '../src/firmware-files';
 import { SymbolTable, lineMatches } from '../src/chip-view';
 import { CHIPS, Cosim } from '../src/cosim';
 import { MoveUnit, Session, SessionView, TimelineInfo } from '../src/session';
-import { MemoryRecording, RecordingWriter, blobSource } from '../src/recording';
+import { MemoryRecording, RecordingReader, RecordingWriter, blobSource } from '../src/recording';
 import { SAVE_STATE_VERSION } from '../../../../src/utils/save-state';
 
 describe('firmware files', () => {
@@ -30,6 +30,15 @@ describe('firmware files', () => {
       { address: 0x20000100, size: 0, name: 'main' },
       { address: 0x20001000, size: 2, name: 'addr' },
     ]);
+  });
+
+  it('cuts home directories out of listings', () => {
+    expect(stripHomePaths('/home/someone/build/a.elf:     file format')).toBe(
+      'a.elf:     file format'
+    );
+    expect(stripHomePaths('20000000: 4006 ands r6, r0 // home/x')).toBe(
+      '20000000: 4006 ands r6, r0 // home/x'
+    );
   });
 
   it('says which files are missing', () => {
@@ -139,6 +148,125 @@ describe.skipIf(!fs.existsSync(cnmDir))('Session with the cnm firmware', () => {
     expect(seen.view.running).toBe(false);
   }, 30_000);
 
+  it('moves on from where the moves before it arrive', async () => {
+    const { session, seen } = open();
+    await session.openFirmware(firmwareFromFiles(files()));
+    await runTo(session, seen, 1_300_000);
+    await session.seek(1_000_000);
+    const { lines, currentLine } = seen.view;
+    const target = lines[currentLine - 3].cycles;
+
+    await session.seek(100_000);
+    void session.seek(1_000_000);
+    void session.move('step', -1);
+    void session.move('step', -1);
+    await session.move('step', -1);
+    expect(seen.view.cycles).toBe(target);
+
+    // Paused in the middle of the replay, the steps before the position are not known at first
+    await session.seek(410_000);
+    const { cosim } = session.inspect();
+    const step = cosim.step.bind(cosim);
+    let pausing: Promise<void> | null = null;
+    cosim.step = () => {
+      pausing ??= session.pause();
+      return step();
+    };
+    expect((await session.seekTo(790_000)).end).toBe('interrupted');
+    await pausing;
+    cosim.step = step;
+    const { cycles } = seen.view;
+    expect(cycles).toBeGreaterThan(0);
+    await session.move('step', -1);
+    expect(seen.view.cycles).toBeLessThan(cycles);
+    expect(seen.view.cycles).toBeGreaterThan(cycles - 1000);
+    await session.move('step', 1);
+    expect(seen.view.cycles).toBe(cycles);
+  }, 30_000);
+
+  it('ends only the command whose signal is aborted', async () => {
+    const { session, seen } = open();
+    await session.openFirmware(firmwareFromFiles(files()));
+    const controller = new AbortController();
+    const first = session.moveBy('step', 20_000);
+    const second = session.moveBy('step', 5, controller.signal);
+    controller.abort();
+    expect((await first).end).toBe('reached');
+    expect((await second).end).toBe('interrupted');
+    expect(seen.view.cycles).toBe((await first).cycles);
+    expect(seen.view.running).toBe(false);
+  }, 30_000);
+
+  it('stops where the emulator fails, and can go back', async () => {
+    const { session, seen } = open();
+    await session.openFirmware(firmwareFromFiles(files()));
+    await session.moveBy('step', 1000);
+    const { cosim } = session.inspect();
+    const step = cosim.step.bind(cosim);
+    const failsAt = seen.view.cycles + 50;
+    cosim.step = () => {
+      if (cosim.mainCycles >= failsAt) throw new Error('Unsupported instruction');
+      return step();
+    };
+    // The failure is among the steps shown after the position
+    await session.move('step', 1);
+    const { cycles, lines, currentLine } = seen.view;
+    expect(cosim.mainCycles).toBe(cycles);
+    expect(lines.length).toBeLessThan(currentLine + 1 + 100);
+
+    await session.run();
+    expect(seen.view.stop).toEqual({ reason: 'error', message: 'Unsupported instruction' });
+    expect(seen.view.running).toBe(false);
+    await session.move('step', -1);
+    expect(seen.view.stop).toBe(null);
+    expect(seen.view.cycles).toBeLessThan(failsAt);
+  }, 30_000);
+
+  it('saves during a run, and what follows a file without padding', async () => {
+    const { session, seen } = open();
+    await session.openFirmware(firmwareFromFiles(files()));
+    const running = session.run();
+    while (seen.timeline.end < 900_000) await new Promise((resolve) => setTimeout(resolve, 20));
+    const whole = new Blob(await session.exportRecording());
+    await running;
+
+    const { snapshots, frames } = await RecordingReader.open(blobSource(whole));
+    const end = Math.max(...[...snapshots, ...frames].map((entry) => entry.end));
+    for (const cut of [end, end - 1, end - 2, end - 3]) {
+      const { session: second, seen: seen2 } = open();
+      try {
+        await second.openRecording(blobSource(whole.slice(0, cut)));
+      } catch (error) {
+        continue;
+      }
+      await runTo(second, seen2, seen2.timeline.end + 450_000);
+      const { session: third, seen: seen3 } = open();
+      await third.openRecording(blobSource(new Blob(await second.exportRecording())));
+      expect(seen3.timeline.snapshots).toBe(seen2.timeline.snapshots);
+    }
+  }, 30_000);
+
+  it('opens what was asked for last', async () => {
+    const { session, seen } = open();
+    const firmware = firmwareFromFiles(files());
+    await session.openFirmware(firmware);
+    await runTo(session, seen, 900_000);
+    const file = blobSource(new Blob(await session.exportRecording()));
+    const { opened } = seen.timeline;
+    const slow = {
+      size: file.size,
+      read: async (offset: number, length: number) => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return file.read(offset, length);
+      },
+    };
+    const first = session.openRecording(slow);
+    await session.openFirmware(firmware);
+    await first;
+    expect(seen.timeline.opened).toBe(opened + 1);
+    expect(seen.timeline.end).toBe(0);
+  }, 30_000);
+
   /** The firmware takes a while to start the C64: let its waiting loop count as bus cycles. */
   async function fastC64(cycles: number) {
     const firmware = firmwareFromFiles(files());
@@ -197,6 +325,11 @@ describe.skipIf(!fs.existsSync(cnmDir))('Session with the cnm firmware', () => {
     await session.moveBy('step', 300);
     expect(seen.view.cycles).toBeGreaterThan(starts[at - 100].cycles);
     await check('step', -300, starts[at - 100]);
+
+    // To before the first snapshot of this recording: ends at the first one
+    await session.seek(starts[2].cycles);
+    expect(await session.moveBy('cycle', -3)).toMatchObject({ end: 'reached' });
+    await session.seek(starts[at - 100].cycles);
 
     const { vicL, vicH } = starts[at + 30];
     const raster = () =>

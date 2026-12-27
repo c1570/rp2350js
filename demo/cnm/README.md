@@ -39,7 +39,7 @@ node demo/cnm/web/build.mjs
 This writes `demo/cnm/web/dist/index.html`, a single file that works from disk or any web server.
 Drop one of these on it:
 
-- a recording. The whole timeline is there at once, and Run continues past its end.
+- a finished recording, or a copy of one in progress: browsers don't read files that change. The whole timeline is there at once, and Run continues past its end.
 - the five `.hex` files with the `.map` files of MAIN and OUTPUT. The page then runs the firmware
   itself, and the timeline grows as it goes. "Save recording" keeps the result.
 - `.dis` listings, at any time, to see the code around each core's program counter.
@@ -47,7 +47,8 @@ Drop one of these on it:
 `index.html?rec=<url>` opens a recording from a web server.
 
 Click a pixel of the C64 picture to go back to the last time OUTPUT wrote it to its frame buffer, with
-the same colour or another.
+the same colour or another. With the keyboard, move to the picture with Tab, choose the pixel with the
+arrow keys (Shift for 10 pixels) and press Enter.
 
 Click a chip on the board to see its cores and running PIO state machines. Time is counted in cycles
 of MAIN's core 0 (400 MHz), and the smallest step is one of its instructions; the other chips follow
@@ -70,11 +71,11 @@ claude mcp add cnm -- npx tsx demo/cnm/mcp-server.ts --recording ~/cnm_snapshots
 ```
 
 Ask the agent for the address of the page and open it. You and the agent share one position on the
-timeline: you see every move it makes, and a move of yours ends what it was doing. The tools are
+timeline: you see every move it makes, and a move of yours ends a search or run of the agent. The tools are
 listed in `web/src/agent-protocol.ts`.
 
 The server listens on 127.0.0.1 only (`--port`, default 6510) and has a new secret address for every
-start. It hands out the recording, and so the firmware, to whoever has that address. What the agent
+start; after a restart, open the page at the new one. It hands out the recording, and so the firmware, to whoever has that address. What the agent
 reads goes to the service it runs on: registers, memory, code and screenshots.
 
 ## Tests

@@ -13,6 +13,17 @@ const session = new Session({
 });
 
 const tools = new AgentTools(session);
+const toolCalls = new Map<number, AbortController>();
+
+async function callTool(call: number, tool: string, args: Record<string, unknown>) {
+  const controller = new AbortController();
+  toolCalls.set(call, controller);
+  try {
+    return await tools.call(tool, args, controller.signal);
+  } finally {
+    toolCalls.delete(call);
+  }
+}
 
 const api: SessionApi = {
   openRecording: (file: Blob) => session.openRecording(blobSource(file)),
@@ -26,7 +37,8 @@ const api: SessionApi = {
   pause: () => session.pause(),
   loadFrame: (index) => session.loadFrame(index),
   exportRecording: () => session.exportRecording(),
-  callTool: (tool, args) => tools.call(tool, args),
+  callTool,
+  cancelTool: async (call) => toolCalls.get(call)?.abort(),
 };
 
 self.onmessage = async ({ data }: MessageEvent<Request>) => {

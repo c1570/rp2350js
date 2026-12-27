@@ -65,6 +65,8 @@ export interface SessionView {
 }
 
 export interface TimelineInfo {
+  /** Counts what has been opened; frame numbers belong to one of these. */
+  opened: number;
   mainHz: number;
   /** The end of what has been recorded or run so far. */
   end: number;
@@ -116,6 +118,23 @@ export class InterruptedError extends Error {
   }
 }
 
+/**
+ * What a command does to the position. `run` goes on until something ends it, so any newer command
+ * does. `move` and `run` start from the position: they wait for a `seek` or `move` to arrive.
+ */
+type CommandKind = 'open' | 'seek' | 'move' | 'run' | 'note';
+
+function interrupts(newer: CommandKind, older: CommandKind): boolean {
+  if (newer === 'open') return true;
+  if (newer === 'seek') return older !== 'open' && older !== 'note';
+  return older === 'run';
+}
+
+interface Command {
+  kind: CommandKind;
+  interrupted: boolean;
+}
+
 /** The SRAM value at an offset, little-endian. */
 function valueAt(sram: Uint8Array, offset: number, size: number): number {
   let value = 0;
@@ -160,8 +179,11 @@ export class Session {
   /** The end of the timeline. */
   private covered = 0;
   private lines: DebugLine[] = [];
-  /** Goes up with every command that moves the position; older ones then give up. */
-  private generation = 0;
+  /** Waiting or in progress. */
+  private commands = new Set<Command>();
+  /** Goes up with every attempt to open something; older ones then give up. */
+  private openings = 0;
+  private opened = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private sliceEnd = 0;
   private nextView = 0;
@@ -172,6 +194,7 @@ export class Session {
   // --- opening ------------------------------------------------------------
 
   async openRecording(source: RecordingSource): Promise<void> {
+    const opening = ++this.openings;
     const file = await RecordingReader.open(source);
     const { meta } = file;
     if (file.snapshots.length && meta.saveStateVersion !== SAVE_STATE_VERSION) {
@@ -181,20 +204,19 @@ export class Session {
       );
     }
     const ids = CHIPS.map((_, id) => id);
-    await this.load(
-      {
-        hex: await Promise.all(ids.map((id) => file.firmware(id))),
-        cpuAddrOffset: meta.cpuAddrOffset,
-        frameBufferOffset: meta.frameBufferOffset,
-        symbols: await Promise.all(ids.map((id) => file.symbols(id))),
-        disassembly: await Promise.all(ids.map((id) => file.disassembly(id))),
-      },
-      file.snapshots.length ? file : null,
-      source
-    );
+    const firmware: FirmwareSet = {
+      hex: await Promise.all(ids.map((id) => file.firmware(id))),
+      cpuAddrOffset: meta.cpuAddrOffset,
+      frameBufferOffset: meta.frameBufferOffset,
+      symbols: await Promise.all(ids.map((id) => file.symbols(id))),
+      disassembly: await Promise.all(ids.map((id) => file.disassembly(id))),
+    };
+    if (opening !== this.openings) return;
+    await this.load(firmware, file.snapshots.length ? file : null, source);
   }
 
   openFirmware(firmware: FirmwareSet): Promise<void> {
+    this.openings++;
     return this.load(firmware, null, null);
   }
 
@@ -203,7 +225,7 @@ export class Session {
     file: RecordingReader | null,
     source: RecordingSource | null
   ): Promise<void> {
-    await this.command(async () => {
+    await this.command('open', async () => {
       const cosim = new Cosim(firmware);
       for (const chip of cosim.chips) chip.logger = new ConsoleLogger(LogLevel.Error, false);
       const memory = new MemoryRecording();
@@ -237,6 +259,7 @@ export class Session {
           text === null ? null : parseDisassembly(text)
         ),
       };
+      this.opened++;
       this.lines = [];
       this.stop = null;
       this.covered = 0;
@@ -247,22 +270,21 @@ export class Session {
         await this.record();
       }
       this.sendTimeline();
-      await this.sendView();
       return 'reached';
     });
   }
 
   /** Adds an objdump listing for a chip. */
   async setListing(chipId: number, text: string): Promise<void> {
-    await this.command(async () => {
+    await this.command('note', async () => {
       this.get().listings[chipId] = parseDisassembly(text);
       this.sendTimeline();
-      await this.sendView();
       return 'reached';
     });
   }
 
   // --- commands -------------------------------------------------------------
+  // An aborted signal ends the command it was given to, and no other.
 
   selectChip(chipId: number): Promise<void> {
     this.chipId = chipId;
@@ -281,20 +303,21 @@ export class Session {
 
   /** Runs on, extending the timeline at its end, until pause() or another command. */
   async run(): Promise<void> {
-    await this.command((alive) => this.whileRunning(() => this.advance(Infinity, alive)));
+    await this.command('run', (alive) => this.advance(Infinity, alive));
   }
 
   async pause(): Promise<void> {
-    await this.command(async () => 'reached');
+    await this.command('seek', async () => 'reached');
   }
 
-  seekTo(cycles: number): Promise<Movement> {
-    return this.command((alive) => this.goTo(Math.min(cycles, this.covered), alive));
+  seekTo(cycles: number, signal?: AbortSignal): Promise<Movement> {
+    const go = (alive: () => boolean) => this.goTo(Math.min(cycles, this.covered), alive);
+    return this.command('seek', go, signal);
   }
 
   /** Like `count` calls of move(), backward if it is negative. */
-  moveBy(unit: MoveUnit, count: number): Promise<Movement> {
-    return this.command(async (alive) => {
+  moveBy(unit: MoveUnit, count: number, signal?: AbortSignal): Promise<Movement> {
+    const go = async (alive: () => boolean): Promise<MoveEnd> => {
       if (count === 0) return 'reached';
       if (unit === 'step') return this.moveSteps(count, alive);
       if (unit === 'frame') return this.moveFrames(count, alive);
@@ -305,22 +328,26 @@ export class Session {
       const inside =
         from < runner.cycles6510 || this.get().cosim.mainCycles > runner.mainCycleStartAt;
       return this.goBackToBusCycle(from + (count + (inside ? 1 : 0)) * size, alive);
-    });
+    };
+    return this.command('move', go, signal);
   }
 
   /** Runs until the event, for at most `maxCycles`; may extend the timeline. */
-  runUntil(watch: (cosim: Cosim) => Watch, maxCycles: number): Promise<Movement> {
-    return this.command((alive) =>
-      this.whileRunning(async () => {
-        const { cosim } = this.get();
-        const active = watch(cosim);
-        try {
-          return await this.advance(cosim.mainCycles + maxCycles, alive, active.done, true);
-        } finally {
-          active.remove();
-        }
-      })
-    );
+  runUntil(
+    watch: (cosim: Cosim) => Watch,
+    maxCycles: number,
+    signal?: AbortSignal
+  ): Promise<Movement> {
+    const go = async (alive: () => boolean) => {
+      const { cosim } = this.get();
+      const active = watch(cosim);
+      try {
+        return await this.advance(cosim.mainCycles + maxCycles, alive, active.done, true);
+      } finally {
+        active.remove();
+      }
+    };
+    return this.command('run', go, signal);
   }
 
   /**
@@ -331,58 +358,58 @@ export class Session {
     chipId: number,
     offset: number,
     size: number,
-    direction: 'forward' | 'backward'
+    direction: 'forward' | 'backward',
+    signal?: AbortSignal
   ): Promise<Movement & { change: MemoryChange | null }> {
     let change: MemoryChange | null = null;
-    const movement = await this.command((alive) =>
-      this.whileRunning(async () => {
-        const { cosim } = this.get();
-        const chip = cosim.chips[chipId];
-        const value = valueAt(chip.sram, offset, size);
-        const differs = (parts: Uint8Array[]) =>
-          valueAt(cosim.sramIn(parts, chipId), offset, size) !== value;
-        const interval = await (direction === 'forward'
-          ? this.nextInterval(differs, alive)
-          : this.previousInterval(differs, alive));
-        if (!alive()) return 'interrupted';
-        if (!interval) return 'limit';
-        let end = await this.goTo(interval.start, alive);
-        if (end !== 'reached') return end;
+    const go = async (alive: () => boolean): Promise<MoveEnd> => {
+      const { cosim } = this.get();
+      const chip = cosim.chips[chipId];
+      const value = valueAt(chip.sram, offset, size);
+      const differs = (parts: Uint8Array[]) =>
+        valueAt(cosim.sramIn(parts, chipId), offset, size) !== value;
+      const interval = await (direction === 'forward'
+        ? this.nextInterval(differs, alive)
+        : this.previousInterval(differs, alive));
+      if (!alive()) return 'interrupted';
+      if (!interval) return 'limit';
+      let end = await this.goTo(interval.start, alive);
+      if (end !== 'reached') return end;
 
-        let last = valueAt(chip.sram, offset, size);
-        let pc0 = chip.core0.PC;
-        let pc1 = chip.core1.PC;
-        let changedAt = -1;
-        const watch = () => {
-          const now = valueAt(chip.sram, offset, size);
-          const changed = now !== last;
-          if (changed) {
-            change = {
-              before: last,
-              after: now,
-              pcsBefore: [pc0 >>> 0, pc1 >>> 0],
-              pcsAfter: [chip.core0.PC >>> 0, chip.core1.PC >>> 0],
-            };
-            changedAt = cosim.mainCycles;
-            last = now;
-          }
-          pc0 = chip.core0.PC;
-          pc1 = chip.core1.PC;
-          return changed && direction === 'forward';
-        };
-        end = await this.advance(interval.end, alive, watch, true);
-        if (direction === 'backward' && changedAt >= 0 && alive()) {
-          end = await this.goTo(changedAt, alive);
+      let last = valueAt(chip.sram, offset, size);
+      let pc0 = chip.core0.PC;
+      let pc1 = chip.core1.PC;
+      let changedAt = -1;
+      const watch = () => {
+        const now = valueAt(chip.sram, offset, size);
+        const changed = now !== last;
+        if (changed) {
+          change = {
+            before: last,
+            after: now,
+            pcsBefore: [pc0 >>> 0, pc1 >>> 0],
+            pcsAfter: [chip.core0.PC >>> 0, chip.core1.PC >>> 0],
+          };
+          changedAt = cosim.mainCycles;
+          last = now;
         }
-        if (interval.changed && changedAt < 0 && end !== 'interrupted') {
-          throw new Error(
-            `The snapshots differ between cycles ${interval.start} and ${interval.end}, but the ` +
-              'value did not change when running that interval again'
-          );
-        }
-        return end;
-      })
-    );
+        pc0 = chip.core0.PC;
+        pc1 = chip.core1.PC;
+        return changed && direction === 'forward';
+      };
+      end = await this.advance(interval.end, alive, watch, true);
+      if (direction === 'backward' && changedAt >= 0 && alive()) {
+        end = await this.goTo(changedAt, alive);
+      }
+      if (interval.changed && changedAt < 0 && end !== 'interrupted') {
+        throw new Error(
+          `The snapshots differ between cycles ${interval.start} and ${interval.end}, but the ` +
+            'value did not change when running that interval again'
+        );
+      }
+      return end;
+    };
+    const movement = await this.command('run', go, signal);
     return { ...movement, change: movement.end === 'reached' ? change : null };
   }
 
@@ -390,9 +417,9 @@ export class Session {
    * Goes to the last write of a screen pixel at or before the position. Null if there is none
    * within PIXEL_SEARCH_FRAMES; the position then stays.
    */
-  async goToPixelWrite(x: number, y: number): Promise<PixelWrite | null> {
+  async goToPixelWrite(x: number, y: number, signal?: AbortSignal): Promise<PixelWrite | null> {
     let write: PixelWrite | null = null;
-    const { end, cycles } = await this.command(async (alive) => {
+    const go = async (alive: () => boolean): Promise<MoveEnd> => {
       const { cosim, symbols } = this.get();
       const { runner } = cosim;
       const here = cosim.mainCycles;
@@ -429,7 +456,8 @@ export class Session {
         until = snapshots[i].mainCycles;
       }
       return this.goTo(here, alive);
-    });
+    };
+    const { end, cycles } = await this.command('run', go, signal);
     if (end === 'interrupted') throw new InterruptedError(cycles);
     return write;
   }
@@ -449,21 +477,29 @@ export class Session {
     return file && index < inFile ? file.loadFrame(index) : live.reader.loadFrame(index - inFile);
   }
 
-  /** The timeline so far as a recording. */
-  exportRecording(): Promise<BlobPart[]> {
-    return this.enqueue(async () => {
+  /** The timeline so far as a recording. Ends a run, which would keep it waiting. */
+  async exportRecording(): Promise<BlobPart[]> {
+    let result: BlobPart[] = [];
+    await this.command('note', async () => {
       const { file, fileSource, live } = this.get();
       const { snapshots, frames } = live.reader;
       const pieces = live.memory.pieces as BlobPart[];
+      if (!file || !fileSource) {
+        result = pieces.slice();
+        return 'reached';
+      }
       const first = Math.min(...[snapshots, frames].map((list) => list[0]?.offset ?? Infinity));
-      if (!file || !fileSource) return pieces;
       // Without its index the file is still valid, and more chunks can follow.
       const end = Math.max(...[file.snapshots, file.frames].map((l) => l[l.length - 1]?.end ?? 0));
-      const head = (await fileSource.read(0, (end + 3) & ~3)) as BlobPart;
-      return first === Infinity
-        ? [head]
-        : [head, new Uint8Array(await live.memory.read(first, live.memory.size - first))];
+      const head = fileSource.slice?.(0, end) ?? ((await fileSource.read(0, end)) as BlobPart);
+      const padding = new Uint8Array((4 - (end % 4)) % 4);
+      result = [head, padding];
+      if (first !== Infinity) {
+        result.push(new Uint8Array(await live.memory.read(first, live.memory.size - first)));
+      }
+      return 'reached';
     });
+    return result;
   }
 
   // --- implementation -----------------------------------------------------------
@@ -479,27 +515,31 @@ export class Session {
     return result;
   }
 
-  /** Ends whatever moves the position now, then runs `action` and shows the result. */
-  private command(action: (alive: () => boolean) => Promise<MoveEnd>): Promise<Movement> {
-    const generation = ++this.generation;
-    const alive = () => generation === this.generation;
+  /** Ends the commands that `kind` interrupts, waits for the others, and shows the result. */
+  private command(
+    kind: CommandKind,
+    action: (alive: () => boolean) => Promise<MoveEnd>,
+    signal?: AbortSignal
+  ): Promise<Movement> {
+    for (const older of this.commands) {
+      if (interrupts(kind, older.kind)) older.interrupted = true;
+    }
+    const command: Command = { kind, interrupted: false };
+    this.commands.add(command);
+    const alive = () => !command.interrupted && !signal?.aborted;
     return this.enqueue(async () => {
       this.nextView = performance.now() + RUN_VIEW_MS;
-      const end = alive() ? await action(alive) : 'interrupted';
-      const cycles = this.loaded ? this.loaded.cosim.mainCycles : 0;
-      if (this.loaded && alive()) await this.sendView();
-      return { end, cycles };
+      this.running = kind === 'seek' || kind === 'move' || kind === 'run';
+      try {
+        const end = alive() ? await action(alive) : 'interrupted';
+        return { end, cycles: this.loaded ? this.loaded.cosim.mainCycles : 0 };
+      } finally {
+        this.running = false;
+        this.commands.delete(command);
+        // The command that interrupted this one shows its own result.
+        if (this.loaded && !command.interrupted) await this.sendView();
+      }
     });
-  }
-
-  /** The page shows progress meanwhile, and offers to pause. */
-  private async whileRunning(action: () => Promise<MoveEnd>): Promise<MoveEnd> {
-    this.running = true;
-    try {
-      return await action();
-    } finally {
-      this.running = false;
-    }
   }
 
   /** Lets messages in. Returns whether to go on. */
@@ -547,8 +587,7 @@ export class Session {
   }
 
   private async goTo(target: number, alive: () => boolean): Promise<MoveEnd> {
-    const { cosim } = this.get();
-    const now = cosim.mainCycles;
+    const now = this.get().cosim.mainCycles;
     if (target === now) return 'reached';
     // The debug list needs the steps before the target too.
     const from = Math.max(0, target - LINES_LEAD);
@@ -561,6 +600,19 @@ export class Session {
     }
     const end = await this.advance(target, alive);
     return end === 'limit' ? 'reached' : end;
+  }
+
+  /** Collects the steps before the position again, after a movement that did not keep them. */
+  private async replayLines(alive: () => boolean): Promise<MoveEnd> {
+    const here = this.get().cosim.mainCycles;
+    for (let lead = LINES_LEAD; ; lead *= 8) {
+      const from = Math.max(0, here - lead);
+      this.restore(await this.snapshotBefore(from));
+      let end = await this.advance(from, alive);
+      if (end !== 'interrupted') end = await this.advance(here, alive, undefined, true);
+      if (end === 'interrupted') return end;
+      if (this.lines.length > 1 || from === 0) return 'reached';
+    }
   }
 
   private restore(snapshot: RecordingSnapshot) {
@@ -586,7 +638,7 @@ export class Session {
       for (let margin = 2000; ; margin *= 8) {
         const end = await this.goTo(Math.max(0, near - margin), alive);
         if (end !== 'reached') return end;
-        if (runner.cycles6510 < wanted) break;
+        if (runner.cycles6510 < wanted || near <= margin) break;
       }
       const end = await this.advance(Infinity, alive, this.busCycle(wanted));
       if (end !== 'reached' || count > 0) return end;
@@ -599,7 +651,11 @@ export class Session {
 
   private async moveSteps(count: number, alive: () => boolean): Promise<MoveEnd> {
     if (count > 0) return this.advance(Infinity, alive, () => --count === 0);
-    while (count < 0) {
+    while (count < 0 && this.get().cosim.mainCycles > 0) {
+      if (this.lines.length < 2) {
+        const end = await this.replayLines(alive);
+        if (end !== 'reached') return end;
+      }
       const last = this.lines.length - 1;
       const back = Math.min(-count, last);
       if (back <= 0) return this.goTo(0, alive);
@@ -695,9 +751,11 @@ export class Session {
         nextSnapshot = (Math.floor(cosim.mainCycles / INTERVAL_CYCLES) + 1) * INTERVAL_CYCLES;
       }
       const line = runner.vicL;
-      const stop = cosim.step();
+      const before = cosim.mainCycles;
+      const stop = this.step();
       const now = cosim.mainCycles;
-      if (now >= wantLines) this.keepLine();
+      // A step that failed may not have got anywhere.
+      if (now >= wantLines && now > before) this.keepLine();
       if (now > this.covered) {
         this.covered = now;
         if (runner.vicL === 0 && line !== 0 && !stop) await this.recordFrame();
@@ -718,6 +776,15 @@ export class Session {
     await live.reader.refresh();
     this.sendTimeline();
     return end;
+  }
+
+  /** What the emulator can't handle stops the timeline there, like an error of the firmware. */
+  private step(): CosimStop | null {
+    try {
+      return this.get().cosim.step();
+    } catch (error) {
+      return { reason: 'error', message: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   private async recordFrame() {
@@ -751,11 +818,12 @@ export class Session {
     const { file, listings } = this.get();
     const end = file && file.end;
     return {
+      opened: this.opened,
       mainHz: MAIN_HZ,
       end: this.covered,
       snapshots: this.snapshotCount(),
       frames: this.frameCycles(),
-      endMessage: this.stop?.message ?? (end && end.reason === 'error' ? end.message : ''),
+      endMessage: end && end.reason === 'error' ? end.message : '',
       hasListing: listings.map((listing) => listing !== null),
     };
   }
@@ -794,8 +862,9 @@ export class Session {
     const here = cosim.snapshot();
     const lines: DebugLine[] = [];
     for (let i = 0; i < LINES_AFTER; i++) {
-      const stop = cosim.step();
-      lines.push(this.debugLine());
+      const before = cosim.mainCycles;
+      const stop = this.step();
+      if (cosim.mainCycles > before) lines.push(this.debugLine());
       if (stop) break;
     }
     cosim.restore(here);

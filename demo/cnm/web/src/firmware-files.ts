@@ -58,6 +58,13 @@ export function chipOfFile(fileName: string): number {
   );
 }
 
+/** objdump prints where the firmware was built; recordings only keep the file names. */
+export function stripHomePaths(text: string): string {
+  return text.replace(/\/(?:home|Users|root)\/[^ \t\r\n:"'()<>,;]*/g, (path) =>
+    path.slice(path.lastIndexOf('/') + 1)
+  );
+}
+
 export function firmwareFromFiles(files: { name: string; text: string }[]): FirmwareSet {
   const byKind = (ending: RegExp) =>
     CHIPS.map(
@@ -74,6 +81,6 @@ export function firmwareFromFiles(files: { name: string; text: string }[]): Firm
     cpuAddrOffset: findVariable(symbols[0], 'addr', CHIPS[0].name),
     frameBufferOffset: findVariable(symbols[2], 'frame_buffer', CHIPS[2].name),
     symbols,
-    disassembly: byKind(/\.dis$/i),
+    disassembly: byKind(/\.dis$/i).map((text) => text && stripHomePaths(text)),
   };
 }

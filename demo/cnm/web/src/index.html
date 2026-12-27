@@ -62,7 +62,7 @@
   <div class="columns">
     <section class="panel screen">
       <h2>Screen <small>click a pixel to find out when it was written</small></h2>
-      <div class="picture"><canvas id="screen" width="400" height="300"></canvas><i id="pixelMark" hidden></i></div>
+      <div class="picture"><canvas id="screen" width="400" height="300" tabindex="0" role="application" aria-label="C64 picture. Arrow keys choose a pixel, Enter goes to its last write."></canvas><i id="pixelMark" hidden></i></div>
       <div id="pixel" hidden>
         <span id="pixelColor"></span><span id="pixelText"></span>
         <button id="pixelGo" title="Go back to the last time OUTPUT wrote this pixel to its frame buffer">Go to its last write</button>

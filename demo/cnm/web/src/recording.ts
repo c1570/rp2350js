@@ -80,6 +80,8 @@ export interface RecordingFrame {
 export interface RecordingSource {
   readonly size: number;
   read(offset: number, length: number): Promise<Uint8Array>;
+  /** The same bytes without reading them now, if the source can do that. */
+  slice?(offset: number, length: number): Blob;
 }
 
 export type RecordingSink = (bytes: Uint8Array) => void | Promise<void>;
@@ -95,8 +97,15 @@ export function bytesSource(bytes: Uint8Array): RecordingSource {
 export function blobSource(blob: Blob): RecordingSource {
   return {
     size: blob.size,
-    read: async (offset, length) =>
-      new Uint8Array(await blob.slice(offset, offset + length).arrayBuffer()),
+    read: async (offset, length) => {
+      try {
+        return new Uint8Array(await blob.slice(offset, offset + length).arrayBuffer());
+      } catch (error) {
+        // Browsers refuse to read a file that is not the same as when it was chosen.
+        throw new Error("Can't read the recording. If the file has changed, open it again.");
+      }
+    },
+    slice: (offset, length) => blob.slice(offset, offset + length),
   };
 }
 
@@ -168,23 +177,32 @@ function corrupt(what: string): Error {
   return new Error(`Corrupt recording: ${what}`);
 }
 
-async function pipe(
-  bytes: Uint8Array,
-  transform: CompressionStream | DecompressionStream
-): Promise<Uint8Array> {
-  const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(transform);
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+/** More than any chunk needs. */
+const MAX_INFLATED = 64 * 1024 * 1024;
+
+async function deflate(bytes: Uint8Array): Promise<Uint8Array> {
+  const stream = new Blob([bytes as BlobPart]).stream();
+  const packed = stream.pipeThrough(new CompressionStream('deflate'));
+  return new Uint8Array(await new Response(packed).arrayBuffer());
 }
 
-function deflate(bytes: Uint8Array): Promise<Uint8Array> {
-  return pipe(bytes, new CompressionStream('deflate'));
-}
-
-async function inflate(bytes: Uint8Array, what: string): Promise<Uint8Array> {
-  try {
-    return await pipe(bytes, new DecompressionStream('deflate'));
-  } catch (error) {
-    throw corrupt(`cannot decompress ${what}`);
+/** A small file can claim to hold gigabytes: gives up beyond `limit`. */
+async function inflate(bytes: Uint8Array, what: string, limit = MAX_INFLATED): Promise<Uint8Array> {
+  const stream = new Blob([bytes as BlobPart]).stream();
+  const reader = stream.pipeThrough(new DecompressionStream('deflate')).getReader();
+  const pieces: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read().catch(() => {
+      throw corrupt(`cannot decompress ${what}`);
+    });
+    if (done) return concat(pieces);
+    pieces.push(value);
+    size += value.length;
+    if (size > Math.min(limit, MAX_INFLATED)) {
+      void reader.cancel().catch(() => undefined);
+      throw corrupt(`${what} is larger than expected`);
+    }
   }
 }
 
@@ -328,8 +346,9 @@ async function decodeSnapshot(
   for (let n = 0; n < PART_COUNT; n++) {
     sizes.push(view.getUint32(16 + 4 * n, true));
   }
-  const data = await inflate(payload.subarray(SNAP_HEADER_SIZE), what);
-  if (data.length !== sizes.reduce((sum, size) => sum + size, 0) || mask >>> PART_COUNT !== 0) {
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  const data = await inflate(payload.subarray(SNAP_HEADER_SIZE), what, total);
+  if (data.length !== total || mask >>> PART_COUNT !== 0) {
     throw corrupt(`bad header of ${what}`);
   }
   const parts = split(data, sizes);
@@ -457,7 +476,11 @@ export class RecordingReader {
     const view = viewOf(payload);
     const width = view.getUint32(8, true);
     const height = view.getUint32(12, true);
-    const pixels = await inflate(payload.subarray(FRAM_HEADER_SIZE), `frame ${index}`);
+    const pixels = await inflate(
+      payload.subarray(FRAM_HEADER_SIZE),
+      `frame ${index}`,
+      width * height
+    );
     if (pixels.length !== width * height) {
       throw corrupt(`frame ${index} doesn't have ${width}x${height} pixels`);
     }

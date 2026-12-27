@@ -16,7 +16,9 @@ export interface SessionApi {
   pause(): Promise<void>;
   loadFrame(index: number): Promise<RecordingFrame>;
   exportRecording(): Promise<BlobPart[]>;
-  callTool(tool: string, args: Record<string, unknown>): Promise<ToolResult>;
+  /** `call` is a number to cancel it by. */
+  callTool(call: number, tool: string, args: Record<string, unknown>): Promise<ToolResult>;
+  cancelTool(call: number): Promise<void>;
 }
 
 export interface Request {
