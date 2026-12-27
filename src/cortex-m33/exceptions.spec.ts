@@ -234,6 +234,54 @@ describe('Cortex-M33 exception entry/return + NVIC', () => {
       expect(core.regs.xpsr & (1 << 9)).toBe(0);
     });
 
+    it('a conditional exception return does not advance the restored IT state', () => {
+      // The IRQ lands inside an ITT EQ block whose condition fails, and the
+      // handler returns from an IT block of its own.
+      const chip = new RP2350({ coreArch: 'arm' });
+      const core = chip.armCore0;
+      chip.currentCore = 0;
+      const VTOR = SRAM;
+      chip.writeUint32(VTOR + 16 * 4, SRAM + 0x200); // IRQ 0 handler
+      chip.writeUint32(0xe000ed08, VTOR);
+      chip.writeUint32(0xe000e100, 1 << 0); // ISER0: enable IRQ 0
+
+      const MAIN = SRAM + 0x100;
+      chip.writeUint16(MAIN + 0, 0x2800); // CMP r0, #0 (r0=1: Z clear)
+      chip.writeUint16(MAIN + 2, 0xbf04); // ITT EQ
+      chip.writeUint16(MAIN + 4, 0x2101); // MOVEQ r1, #1 (skipped)
+      chip.writeUint16(MAIN + 6, 0x2201); // MOVEQ r2, #1 (skipped)
+      chip.writeUint16(MAIN + 8, 0xbf00); // NOP
+
+      const HANDLER = SRAM + 0x200;
+      chip.writeUint16(HANDLER + 0, 0xbfe8); // IT AL
+      chip.writeUint16(HANDLER + 2, 0x4770); // BXAL lr
+
+      core.PC = MAIN;
+      core.regs.r[0] = 1;
+      core.regs.sp = SRAM + 0x1000;
+      core.regs.msp = SRAM + 0x1000;
+
+      core.executeInstruction(); // CMP
+      core.executeInstruction(); // ITT EQ
+      core.executeInstruction(); // MOVEQ r1 (skipped)
+      const pending = core.regs.itState;
+      expect(pending).not.toBe(0);
+
+      chip.writeUint32(0xe000e200, 1 << 0); // pend IRQ 0
+      core.executeInstruction(); // exception entry
+      expect(core.PC).toBe(HANDLER);
+      core.executeInstruction(); // IT AL
+      core.executeInstruction(); // BXAL lr: exception return
+
+      expect(core.regs.ipsr).toBe(0);
+      expect(core.PC).toBe(MAIN + 6);
+      expect(core.regs.itState).toBe(pending);
+
+      core.executeInstruction(); // MOVEQ r2 must still be skipped
+      expect(core.regs.r[2]).toBe(0);
+      expect(core.PC).toBe(MAIN + 8);
+    });
+
     it('BASEPRI masks a lower-priority external IRQ (unified &0xE0 scale)', () => {
       const chip = new RP2350({ coreArch: 'arm' });
       const core = chip.armCore0;

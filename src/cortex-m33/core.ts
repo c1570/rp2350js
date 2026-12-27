@@ -905,7 +905,8 @@ export class CortexM33Core implements ICpuCore {
       deltaCycles = 1;
     }
 
-    if (inItBlock) {
+    // An exception return has just loaded the IT state of the interrupted code.
+    if (inItBlock && !this.exceptionReturnCycles) {
       advanceItState(this);
     }
     deltaCycles += stall;
