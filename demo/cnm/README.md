@@ -84,6 +84,17 @@ The server listens on 127.0.0.1 only (`--port`, default 6510) and has a new secr
 start; after a restart, open the page at the new one. It hands out the recording, and so the firmware, to whoever has that address. What the agent
 reads goes to the service it runs on: registers, memory, code and screenshots.
 
+## Make a video of the page
+
+`web/video/make-video.mjs` films a 93 second tour of the page with headless Chrome and ffmpeg:
+
+```sh
+demo/cnm/cnm-run --record ~/cnm_snapshots/boot.cnmrec --seconds 1.2
+node demo/cnm/web/video/make-video.mjs ~/cnm_snapshots/boot.cnmrec cnm-debugger.mp4
+```
+
+The video shows code of the firmware.
+
 ## Tests
 
 `npx vitest run demo/cnm`. Tests that need the firmware are skipped without it. So is the one that
