@@ -52,6 +52,7 @@ export interface MachineView {
 export interface ChipView {
   cores: CoreView[];
   machines: MachineView[];
+  /** Empty for a chip that is not on the bus. */
   bus: { label: string; gpio: number; input: boolean; output: boolean | null }[];
 }
 
@@ -188,12 +189,13 @@ export function chipView(
   chip: RP2040 | RP2350,
   tags: readonly string[],
   symbols: SymbolTable,
-  listing: Disassembly | null
+  listing: Disassembly | null,
+  onBus: boolean
 ): ChipView {
   return {
     cores: [0, 1].map((core) => coreView(chip, core, tags[core], symbols, listing)),
     machines: machineViews(chip),
-    bus: BUS_GPIO.map((gpio, i) => {
+    bus: (onBus ? BUS_GPIO : []).map((gpio, i) => {
       const pin = chip.gpio[gpio];
       return {
         label: BUS_LABELS[i],

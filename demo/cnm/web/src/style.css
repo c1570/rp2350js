@@ -76,6 +76,8 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 10px
 dt { color: var(--dim); }
 dd { margin: 0; font-family: var(--mono); font-size: 13px; }
 table { border-collapse: collapse; font: 12px var(--mono); width: 100%; }
+#busPanel { margin-bottom: 14px; }
+#iec { margin-bottom: 8px; }
 #bus th, #bus td { padding: 1px 0; text-align: center; font-weight: normal; }
 #bus th { color: var(--dim); }
 #bus th:first-child { text-align: left; }

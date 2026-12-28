@@ -1,5 +1,6 @@
 /**
- * Co-simulation of the five cnm64 chips, wired together through a virtual bus on GPIO 2 to 10.
+ * Co-simulation of the five cnm64 chips, wired together through a virtual bus on GPIO 2 to 10, and
+ * of the p64oFloppy disk drive, which is connected to the IEC lines of CIA2 instead.
  *
  * Has no Node dependencies: the caller passes the firmware as text and gets everything that
  * leaves the simulation through hooks and return values. The layout of the runner state and the
@@ -10,28 +11,40 @@ import { GPIOPinState } from '../../../../src/gpio-pin';
 import { RP2040 } from '../../../../src/rp2040';
 import { RP2350 } from '../../../../src/rp2350';
 import { loadFirmwareFromHex } from '../../../../src/utils/load-firmware';
-import { SAVE_STATE_HEADER_WORDS, SaveStateStream } from '../../../../src/utils/save-state';
+import {
+  SAVE_STATE_FLAG_FLASH_WRITTEN,
+  SAVE_STATE_HEADER_WORDS,
+  SaveStateStream,
+} from '../../../../src/utils/save-state';
 
 export interface ChipInfo {
   readonly name: string;
   readonly type: 'rp2040' | 'rp2350';
-  readonly entryPc: number;
+  /** Null to start through the boot ROM. */
+  readonly entryPc: number | null;
 }
 
-/** The chips in the order used everywhere: hex files, tags, hooks, snapshot parts. */
+/**
+ * The chips in the order used everywhere: hex files, tags, hooks, snapshot parts. The last one is
+ * optional.
+ */
 export const CHIPS: readonly ChipInfo[] = [
   { name: 'MAIN', type: 'rp2350', entryPc: 0x10000036 },
   { name: 'VIC', type: 'rp2350', entryPc: 0x10000036 },
   { name: 'OUTPUT', type: 'rp2040', entryPc: 0x10000000 },
   { name: 'CIA1', type: 'rp2040', entryPc: 0x10000000 },
   { name: 'CIA2', type: 'rp2040', entryPc: 0x10000000 },
+  { name: 'FLOPPY', type: 'rp2350', entryPc: null },
 ];
 const NUM_CHIPS = CHIPS.length;
+/** The chips on the bus come first. */
+export const NUM_BUS_CHIPS = 5;
 const MAIN = 0;
 const VIC = 1;
 const OUTPUT = 2;
 const CIA1 = 3;
 const CIA2 = 4;
+export const FLOPPY = 5;
 
 /** GPIO numbers of the bus pins: clock, then d0 to d7. */
 export const BUS_GPIO: readonly number[] = [2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -52,6 +65,28 @@ const CLOCK_GPIO = BUS_GPIO[0];
 /** GPIO numbers of a CIA's port pins, PA0 to PA7, then PB0 to PB7. */
 const PORT_GPIO = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 26, 27, 28, 0];
 
+/** The lines between the C64 and the drive, in the order of LINE_GPIO and RunnerState.lines. */
+export const LINE_LABELS: readonly string[] = ['ATN', 'CLK', 'DATA', 'RESET'];
+const NUM_LINES = LINE_LABELS.length;
+/** GPIO numbers of the lines on the floppy. */
+const LINE_GPIO = [2, 3, 4, 5];
+/** Port pins of CIA2 that pull ATN, CLK and DATA low through an inverter (74LS06). */
+const LINE_OUT = [3, 4, 5];
+/** Port pins of CIA2 that read CLK and DATA. */
+const CLK_IN = 6;
+const DATA_IN = 7;
+/** MAIN pulls RESET low with this pin. */
+const RESET_GPIO = 18;
+
+// Addresses in the C64's memory, for typing
+const KEY_COUNT = 0xc6;
+const CURSOR_OFF = 0xcc; // 0 while the C64 waits for input
+const KEY_BUFFER = 0x277;
+const KEY_BUFFER_SIZE = 10;
+const BASIC_VECTOR = 0x302; // set when BASIC starts; the memory is all zeros before
+/** Main cycles that the C64 has to wait for input before the next keys: one blink or so. */
+const TYPING_PAUSE = 16_000_000;
+
 export const FRAME_WIDTH = 400;
 export const FRAME_HEIGHT = 300;
 
@@ -65,9 +100,10 @@ const DRIVE_BITS = [0b01, 0b10, 0b00, 0b00, 0b00];
 
 export const BUS_STATE_LABELS = ['p1 ', 'p2a', 'p2b', 'p3 ', 'p4 '];
 
-export const RUNNER_STATE_VERSION = 1;
-export const RUNNER_STATE_SIZE = 712;
-const TAG_OFFSET = 392;
+export const RUNNER_STATE_VERSION = 2;
+export const RUNNER_STATE_SIZE = 808;
+const LINE_CHANGES_OFFSET = 28;
+const TAG_OFFSET = 424;
 const TAG_SIZE = 32;
 
 /** The state of the co-simulation outside of the chips. */
@@ -78,6 +114,8 @@ export class RunnerState {
   vicL = 0;
   vicCycleState = -1;
   mainCycleStartOff = 0;
+  /** How often a line to the drive has changed. */
+  lineChanges = 0;
   busCycleStartAt = 0;
   mainCycleStartAt = 0;
   vicCycleStartAt = 0;
@@ -89,11 +127,19 @@ export class RunnerState {
   // Cycles each chip still has to catch up with MAIN, for its cores and for its PIOs. They
   // carry over between steps: the chips would shift against each other otherwise.
   readonly mcuCyclesBehind = new Float64Array(NUM_CHIPS);
-  readonly pioCyclesBehind = new Float64Array(NUM_CHIPS);
+  readonly pioCyclesBehind = new Float64Array(NUM_BUS_CHIPS);
   /** GPIOPinState by chip, then bus pin; all start in input pullup mode. */
-  readonly pinStateInp = new Int32Array(NUM_CHIPS * NUM_PINS).fill(GPIOPinState.InputPullUp);
+  readonly pinStateInp = new Int32Array(NUM_BUS_CHIPS * NUM_PINS).fill(GPIOPinState.InputPullUp);
   /** Per bus pin, the queue of values on their way to the inputs; see tickBus(). */
   readonly pinStateRes = new Int32Array(NUM_PINS);
+  /** The levels of the port pins of CIA1 and CIA2, one bit each in the order of PORT_GPIO. */
+  readonly ports = new Int32Array(2).fill((1 << PORT_GPIO.length) - 1);
+  /** The levels of the lines to the drive, one bit each. */
+  lines = (1 << NUM_LINES) - 1;
+  /** Characters typed so far. */
+  typed = 0;
+  /** Since when the C64 has been waiting for input, -1 if it doesn't. */
+  waitingSince = -1;
   /** The last trace tag by chip and core. */
   readonly tags: string[][] = CHIPS.map(() => ['', '']);
 
@@ -116,7 +162,7 @@ export class RunnerState {
     i32(this.vicL);
     i32(this.vicCycleState);
     i32(this.mainCycleStartOff);
-    i32(0);
+    i32(this.lineChanges);
     f64(this.busCycleStartAt);
     f64(this.mainCycleStartAt);
     f64(this.vicCycleStartAt);
@@ -129,6 +175,10 @@ export class RunnerState {
     this.pioCyclesBehind.forEach(f64);
     this.pinStateInp.forEach(i32);
     this.pinStateRes.forEach(i32);
+    this.ports.forEach(i32);
+    i32(this.lines);
+    i32(this.typed);
+    f64(this.waitingSince);
     for (let i = 0; i < NUM_CHIPS * 2; i++) {
       const tag = this.tags[i >> 1][i & 1];
       const length = Math.min(tag.length, TAG_SIZE - 1);
@@ -164,7 +214,7 @@ export class RunnerState {
     this.vicL = i32();
     this.vicCycleState = i32();
     this.mainCycleStartOff = i32();
-    i32();
+    this.lineChanges = i32();
     this.busCycleStartAt = f64();
     this.mainCycleStartAt = f64();
     this.vicCycleStartAt = f64();
@@ -174,9 +224,13 @@ export class RunnerState {
     this.vicIdleCycles = f64();
     this.renderIdleCycles = f64();
     for (let i = 0; i < NUM_CHIPS; i++) this.mcuCyclesBehind[i] = f64();
-    for (let i = 0; i < NUM_CHIPS; i++) this.pioCyclesBehind[i] = f64();
-    for (let i = 0; i < NUM_CHIPS * NUM_PINS; i++) this.pinStateInp[i] = i32();
+    for (let i = 0; i < NUM_BUS_CHIPS; i++) this.pioCyclesBehind[i] = f64();
+    for (let i = 0; i < NUM_BUS_CHIPS * NUM_PINS; i++) this.pinStateInp[i] = i32();
     for (let i = 0; i < NUM_PINS; i++) this.pinStateRes[i] = i32();
+    for (let i = 0; i < this.ports.length; i++) this.ports[i] = i32();
+    this.lines = i32();
+    this.typed = i32();
+    this.waitingSince = f64();
     for (let i = 0; i < NUM_CHIPS * 2; i++) {
       const start = TAG_OFFSET + i * TAG_SIZE;
       let tag = '';
@@ -186,6 +240,19 @@ export class RunnerState {
       this.tags[i >> 1][i & 1] = tag;
     }
   }
+}
+
+/** RunnerState.lineChanges in a snapshot. */
+export function lineChangesIn([runner]: readonly Uint8Array[]): number {
+  return new DataView(runner.buffer, runner.byteOffset).getInt32(LINE_CHANGES_OFFSET, true);
+}
+
+/** A line between the C64 and the drive. */
+export interface LineState {
+  label: string;
+  level: boolean;
+  /** The chips that pull it low. */
+  pulledBy: string[];
 }
 
 /** One 6510 cycle in MAIN, or one tick in VIC. */
@@ -211,12 +278,16 @@ export interface CosimHooks {
 }
 
 export interface CosimFirmware {
-  /** Intel HEX texts in the order of CHIPS. */
+  /** Intel HEX texts in the order of CHIPS. The one for the floppy may be missing. */
   hex: readonly string[];
   /** Address of the 6510 address variable in MAIN. */
   cpuAddrOffset: number;
   /** Address of the picture (FRAME_WIDTH x FRAME_HEIGHT, RGB332) in OUTPUT. */
   frameBufferOffset: number;
+  /** Address of the C64's memory in MAIN. Only needed for typing. */
+  c64MemoryOffset?: number;
+  /** What to type once the C64 waits for input: PETSCII, `\r` for Return. */
+  typeText?: string;
 }
 
 /** Why the simulation can't go on: a PIO error, or the firmware's `_quit` tag. */
@@ -330,11 +401,13 @@ class SramFinder extends SaveStateStream {
 }
 
 /** What RP2040/RP2350.loadFirmware() does with an entry PC, for a firmware text. */
-function loadChip(chip: RP2040 | RP2350, hex: string, entryPc: number) {
+function loadChip(chip: RP2040 | RP2350, hex: string, entryPc: number | null) {
   loadFirmwareFromHex(chip, hex);
   chip.reset();
-  chip.core[0].PC = entryPc;
-  chip.core[1].PC = entryPc;
+  if (entryPc !== null) {
+    chip.core[0].PC = entryPc;
+    chip.core[1].PC = entryPc;
+  }
   // Loading counts as a flash change. The count is part of a chip's state, which only restores
   // onto a chip with the same count.
   if (chip instanceof RP2040) {
@@ -344,6 +417,8 @@ function loadChip(chip: RP2040 | RP2350, hex: string, entryPc: number) {
     chip['logXipState']();
   }
 }
+
+const isLow = (chip: RP2040 | RP2350, gpio: number) => chip.gpio[gpio].value === GPIOPinState.Low;
 
 /** The PIO error in an FDEBUG value, or an empty string. */
 function pioError(fdebug: number, ignoreTxStall: boolean): string {
@@ -357,13 +432,9 @@ export class Cosim {
   readonly main = new RP2350();
   readonly vic = new RP2350();
   readonly output = new RP2040();
-  readonly chips: readonly (RP2040 | RP2350)[] = [
-    this.main,
-    this.vic,
-    this.output,
-    new RP2040(),
-    new RP2040(),
-  ];
+  readonly floppy: RP2350 | null;
+  /** In the order of CHIPS; without the floppy if there is no firmware for it. */
+  readonly chips: readonly (RP2040 | RP2350)[];
   readonly runner = new RunnerState();
 
   private readonly cpuAddrOffset: number;
@@ -373,13 +444,26 @@ export class Cosim {
   /** By chip number. */
   private readonly probes: (Probe | null)[] = CHIPS.map(() => null);
   private onTag: ((chip: number, core: number, tag: string) => void) | null = null;
-  /** Whether a CIA changed one of its port pins. */
-  private portsChanged = true;
+  /** Whether a chip changed one of its pins that tickLines() looks at. */
+  private linesChanged = true;
 
-  constructor(firmware: CosimFirmware, private readonly hooks: CosimHooks = {}) {
-    if (firmware.hex.length !== NUM_CHIPS) {
-      throw new Error(`Expected ${NUM_CHIPS} firmware files, got ${firmware.hex.length}`);
+  constructor(private readonly firmware: CosimFirmware, private readonly hooks: CosimHooks = {}) {
+    const count = firmware.hex.length;
+    if (count !== NUM_BUS_CHIPS && count !== NUM_CHIPS) {
+      throw new Error(`Expected ${NUM_BUS_CHIPS} or ${NUM_CHIPS} firmware files, got ${count}`);
     }
+    if (firmware.typeText && firmware.c64MemoryOffset === undefined) {
+      throw new Error("Can't type without the address of the C64's memory");
+    }
+    this.floppy = count > FLOPPY ? new RP2350() : null;
+    this.chips = [
+      this.main,
+      this.vic,
+      this.output,
+      new RP2040(),
+      new RP2040(),
+      ...(this.floppy ? [this.floppy] : []),
+    ];
     this.cpuAddrOffset = firmware.cpuAddrOffset;
     this.frameBufferOffset = firmware.frameBufferOffset;
 
@@ -398,7 +482,7 @@ export class Cosim {
     });
 
     const { pinStateInp } = this.runner;
-    this.chips.forEach((chip, id) => {
+    this.chips.slice(0, NUM_BUS_CHIPS).forEach((chip, id) => {
       BUS_GPIO.forEach((gpio, pin) => {
         const index = id * NUM_PINS + pin;
         chip.gpio[gpio].addListener((state) => {
@@ -411,11 +495,15 @@ export class Cosim {
       chip.gpio[0].setInputValue(true);
       chip.gpio[1].setInputValue(true);
     }
-    for (const id of [CIA1, CIA2]) {
-      for (const gpio of PORT_GPIO) {
-        this.chips[id].gpio[gpio].addListener(() => (this.portsChanged = true));
-      }
-    }
+    if (this.floppy) for (const gpio of BUS_GPIO) this.floppy.gpio[gpio].setInputValue(true);
+
+    const watchLines = (chip: RP2040 | RP2350, gpios: readonly number[]) => {
+      for (const gpio of gpios) chip.gpio[gpio].addListener(() => (this.linesChanged = true));
+    };
+    watchLines(this.main, [RESET_GPIO]);
+    watchLines(this.chips[CIA1], PORT_GPIO);
+    watchLines(this.chips[CIA2], PORT_GPIO);
+    if (this.floppy) watchLines(this.floppy, LINE_GPIO);
   }
 
   /** The cycle counter of MAIN's core 0, the time base of the simulation. */
@@ -453,7 +541,7 @@ export class Cosim {
     if (mainTags[1].startsWith('*')) runner.mainIdle2Cycles += consumed;
 
     // ...then step the other chips until they caught up.
-    for (let id = 1; id < NUM_CHIPS; id++) {
+    for (let id = 1; id < NUM_BUS_CHIPS; id++) {
       const cycles = id != OUTPUT ? consumed : consumed * OUTPUT_CLOCK_RATIO;
       mcuCyclesBehind[id] += cycles;
       pioCyclesBehind[id] += cycles;
@@ -461,6 +549,15 @@ export class Cosim {
         const stepped = this.stepCores(id);
         mcuCyclesBehind[id] -= stepped;
         if (id == VIC) this.trackVicLoop(stepped);
+      }
+    }
+    if (this.floppy) {
+      // Nothing on the IEC lines needs its PIOs to be closer to the ones of the other chips.
+      mcuCyclesBehind[FLOPPY] += consumed;
+      while (mcuCyclesBehind[FLOPPY] > 0) {
+        const stepped = this.stepCores(FLOPPY);
+        mcuCyclesBehind[FLOPPY] -= stepped;
+        this.floppy.stepThings(stepped);
       }
     }
 
@@ -477,7 +574,7 @@ export class Cosim {
         runner.clockPinState = clockPinState;
       }
 
-      for (let id = 0; id < NUM_CHIPS; id++) {
+      for (let id = 0; id < NUM_BUS_CHIPS; id++) {
         if (pioCyclesBehind[id] > 0) {
           pioCyclesBehind[id] -= 1;
           chips[id].stepThings(1);
@@ -485,9 +582,9 @@ export class Cosim {
       }
       this.tickBus();
     }
-    if (this.portsChanged) this.tickPorts();
+    if (this.linesChanged) this.tickLines();
 
-    for (let id = 0; id < NUM_CHIPS; id++) {
+    for (let id = 0; id < NUM_BUS_CHIPS; id++) {
       for (let pio = 0; pio <= 1; pio++) {
         if (id == VIC && pio == 0) continue; // ignore VIC gfx pio
         if (id == OUTPUT && pio == 1) continue;
@@ -603,20 +700,84 @@ export class Cosim {
       if (runner.vicL >= 312) runner.vicL = 0;
     }
     runner.mainCycleStartAt = cycles;
+    if (this.firmware.typeText) this.type(this.firmware.typeText);
+  }
+
+  /** Puts the next characters into the C64's keyboard buffer when it waits for input. */
+  private type(text: string) {
+    const { main, runner } = this;
+    const memory = this.firmware.c64MemoryOffset!;
+    if (runner.typed >= text.length) return;
+    const waiting =
+      main.readUint8(memory + CURSOR_OFF) === 0 &&
+      main.readUint8(memory + KEY_COUNT) === 0 &&
+      main.readUint16(memory + BASIC_VECTOR) !== 0;
+    if (!waiting) {
+      runner.waitingSince = -1;
+    } else if (runner.waitingSince < 0) {
+      runner.waitingSince = this.mainCycles;
+    } else if (this.mainCycles - runner.waitingSince >= TYPING_PAUSE) {
+      let count = 0;
+      let last = '';
+      // Up to the end of the line: the C64 is busy with it then.
+      while (count < KEY_BUFFER_SIZE && runner.typed < text.length && last !== '\r') {
+        last = text[runner.typed++];
+        main.writeUint8(memory + KEY_BUFFER + count++, last.charCodeAt(0));
+      }
+      main.writeUint8(memory + KEY_COUNT, count);
+      runner.waitingSince = -1;
+    }
+  }
+
+  /** The lines to the drive, in the order of LINE_LABELS. */
+  lineStates(): LineState[] {
+    const { chips, main, floppy, runner } = this;
+    return LINE_LABELS.map((label, i) => {
+      const pulledBy: string[] = [];
+      if (i === LINE_OUT.length) {
+        if (isLow(main, RESET_GPIO)) pulledBy.push(CHIPS[MAIN].name);
+      } else if (!isLow(chips[CIA2], PORT_GPIO[LINE_OUT[i]])) {
+        pulledBy.push(CHIPS[CIA2].name);
+      }
+      if (floppy && isLow(floppy, LINE_GPIO[i])) pulledBy.push(CHIPS[FLOPPY].name);
+      return { label, level: !!((runner.lines >> i) & 1), pulledBy };
+    });
   }
 
   /**
-   * The port pins of the CIAs are open collector: high unless pulled low. The CIAs read back their
-   * own pins, which the KERNAL needs for read-modify-write accesses to a port.
+   * Passes on what the chips drive on their pins that are not on the bus. All of these are open
+   * collector: high unless somebody pulls them low. Chips also read back their own pins.
    */
-  private tickPorts() {
-    this.portsChanged = false;
-    for (const id of [CIA1, CIA2]) {
-      for (const gpio of PORT_GPIO) {
-        const pin = this.chips[id].gpio[gpio];
-        pin.setInputValue(pin.value !== GPIOPinState.Low);
-      }
-    }
+  private tickLines() {
+    const { chips, main, floppy, runner } = this;
+    this.linesChanged = false;
+    const portPins = (id: number) => {
+      let levels = 0;
+      PORT_GPIO.forEach((gpio, i) => (levels |= isLow(chips[id], gpio) ? 0 : 1 << i));
+      return levels;
+    };
+
+    let port = portPins(CIA2);
+    let lines = isLow(main, RESET_GPIO) ? 0 : 1 << LINE_OUT.length;
+    LINE_OUT.forEach((pin, line) => (lines |= (port >> pin) & 1 ? 0 : 1 << line));
+    if (floppy) LINE_GPIO.forEach((gpio, i) => (lines &= isLow(floppy, gpio) ? ~(1 << i) : -1));
+    if (!(lines & 0b010)) port &= ~(1 << CLK_IN);
+    if (!(lines & 0b100)) port &= ~(1 << DATA_IN);
+
+    [portPins(CIA1), port].forEach((levels, i) => {
+      const changed = levels ^ runner.ports[i];
+      runner.ports[i] = levels;
+      PORT_GPIO.forEach((gpio, pin) => {
+        if ((changed >> pin) & 1) chips[CIA1 + i].gpio[gpio].setInputValue(!!((levels >> pin) & 1));
+      });
+    });
+    const changed = lines ^ runner.lines;
+    runner.lines = lines;
+    LINE_GPIO.forEach((gpio, i) => {
+      if ((changed >> i) & 1) floppy?.gpio[gpio].setInputValue(!!((lines >> i) & 1));
+    });
+    if (changed) runner.lineChanges++;
+    if (changed & 0b1000) main.gpio[RESET_GPIO].setInputValue(!!(lines & 0b1000));
   }
 
   /** Moves the bus on by one cycle: what the chips drive arrives BUS_LATENCY cycles later. */
@@ -627,7 +788,7 @@ export class Cosim {
     // queued input (two bits) ^^          ^^ state visible on input pins
     for (let pin = 0; pin < NUM_PINS; pin++) {
       let driven = 0;
-      for (let i = pin; i < NUM_CHIPS * NUM_PINS; i += NUM_PINS) {
+      for (let i = pin; i < NUM_BUS_CHIPS * NUM_PINS; i += NUM_PINS) {
         driven |= DRIVE_BITS[pinStateInp[i]];
       }
 
@@ -640,7 +801,7 @@ export class Cosim {
       const visible = shifted & 0b11;
       if ((queue & 0b11) != visible) {
         const value = (visible & 0b01) == 0; // any single Low will pull down bus
-        for (let id = 0; id < NUM_CHIPS; id++) {
+        for (let id = 0; id < NUM_BUS_CHIPS; id++) {
           this.chips[id].gpio[BUS_GPIO[pin]].setInputValue(value);
         }
       }
@@ -815,13 +976,14 @@ export class Cosim {
       ` | M_PIO@${columns[4]} V_PIO@${columns[5]}/r${rxFIFO.itemCount}/t${txFIFO.itemCount}` +
       ` V_OUT@${columns[6]} O_INP@${columns[7]}` +
       ` | V_H_COUNT@${runner.vicH.toString().padStart(2, '0')} 6510@${hex(this.addr6510, 4)}` +
-      ` ${pins[0]} ${dataBits} ${hex(parseInt(dataBits, 2), 2)}`
+      ` ${pins[0]} ${dataBits} ${hex(parseInt(dataBits, 2), 2)}` +
+      ` | IEC@${LINE_LABELS.map((_, i) => (runner.lines >> i) & 1).join('')}`
     );
   }
 
   /**
    * The state of the whole system between two steps: the runner state, then each chip's
-   * serialize() output, cut to the size its header gives.
+   * serialize() output, cut to the size its header gives. The part of a missing floppy is empty.
    */
   snapshot(): Uint8Array[] {
     if (!this.snapshotBuffer) {
@@ -837,6 +999,7 @@ export class Cosim {
       const bodyWords = header[5];
       parts.push(buffer.slice(0, (SAVE_STATE_HEADER_WORDS + bodyWords) * 4));
     });
+    if (!this.floppy) parts.push(new Uint8Array(0));
     return parts;
   }
 
@@ -863,6 +1026,7 @@ export class Cosim {
     }
     this.chips.forEach((chip, id) => {
       const part = parts[1 + id];
+      if (id === FLOPPY) this.undoFlashWrites(part);
       // unserialize() reads from the start of the underlying buffer, in whole words
       const whole = part.byteOffset === 0 && part.byteLength === part.buffer.byteLength;
       const data = whole ? part : part.slice();
@@ -873,5 +1037,21 @@ export class Cosim {
     // Last, because restoring a chip may call the GPIO listeners.
     this.runner.decode(parts[0]);
     this.resetDebugLine();
+  }
+
+  /**
+   * The drive can write to its flash. A state only holds the flash if that was written before, so
+   * one from before the first write needs the firmware as it was loaded.
+   */
+  private undoFlashWrites(part: Uint8Array) {
+    const { floppy } = this;
+    if (!floppy || !floppy['flashWritten'] || part.length < SAVE_STATE_HEADER_WORDS * 4) return;
+    const flags = new DataView(part.buffer, part.byteOffset).getUint32(8, true);
+    if (flags & SAVE_STATE_FLAG_FLASH_WRITTEN) return;
+    floppy.flash.fill(0xff);
+    loadFirmwareFromHex(floppy, this.firmware.hex[FLOPPY]);
+    floppy.invalidateDecodeCache();
+    floppy['flashWritten'] = false;
+    floppy['flashChanges'] = 1;
   }
 }

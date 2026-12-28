@@ -4,23 +4,24 @@
  */
 
 const MAGIC = 'CNMREC\0\0';
-const VERSION = 1;
+const VERSION = 2;
 const FILE_HEADER_SIZE = 16;
 const CHUNK_HEADER_SIZE = 8;
 const TAIL_SIZE = CHUNK_HEADER_SIZE + 8;
 const INDEX_ENTRY_SIZE = 24;
-const SNAP_HEADER_SIZE = 40;
+const SNAP_HEADER_SIZE = 48;
 const FRAM_HEADER_SIZE = 16;
 /** Minimum size of the reads that look for chunk headers. */
 const READ_AHEAD = 65536;
 
-/** Runner state, then the states of the five chips. */
-export const PART_COUNT = 6;
+/** Runner state, then the states of the chips; the one of the floppy is empty without it. */
+export const PART_COUNT = 7;
 
 export interface RecordingChip {
   name: string;
   type: string;
-  entryPc: number;
+  /** null to start through the boot ROM. */
+  entryPc: number | null;
   hexSize: number;
   hexCrc32: number;
 }
@@ -31,6 +32,10 @@ export interface RecordingMeta {
   intervalCycles: number;
   cpuAddrOffset: number;
   frameBufferOffset: number;
+  c64MemoryOffset: number;
+  /** What the runner types when the C64 waits for input. */
+  typeText: string;
+  /** Without the floppy if it is not there. */
   chips: RecordingChip[];
 }
 

@@ -18,6 +18,7 @@ const OUTLINES = [
   '443,108 506,108 508,237 440,237',
   '822,105 885,105 905,234 838,234',
   '131,107 194,107 190,233 118,233',
+  '215,107 277,107 274,234 205,234',
 ];
 
 function get<T extends Element = HTMLElement>(id: string): T {
@@ -175,6 +176,7 @@ function showView(next: SessionView) {
   );
 
   showBus(next);
+  showIec(next);
   next.chip.cores.forEach((core, i) => showCore(i, core));
   oldRegisters = next.chip.cores.map((core) => core.registers.map(({ value }) => value));
   showMachines(next.chip.machines);
@@ -187,7 +189,18 @@ function showPosition() {
   get('position').textContent = `${ms(view.cycles)} of ${ms(timeline.end)}${speedText()}`;
 }
 
+function showIec({ iec }: SessionView) {
+  get('iec').replaceChildren(
+    ...iec.flatMap(({ label, level, pulledBy }) => [
+      element('dt', '', label),
+      element('dd', '', level ? 'high' : `low, by ${pulledBy.join(' and ')}`),
+    ])
+  );
+}
+
 function showBus({ chip }: SessionView) {
+  get('busPanel').hidden = !chip.bus.length;
+  if (!chip.bus.length) return;
   get('busOwner').textContent = `as ${CHIPS[chipId].name} sees it`;
   const row = (title: string, cells: HTMLElement[]) => {
     const tr = element('tr');
@@ -317,6 +330,10 @@ function showTimeline(next: TimelineInfo) {
   const thumbsStale =
     !timeline || timeline.frames.length !== next.frames.length || timeline.end !== next.end;
   timeline = next;
+  // A chip that is not there can't be selected.
+  document.querySelectorAll<SVGGElement>('.chip').forEach((chip) => {
+    chip.style.display = Number(chip.dataset.chip) < next.hasListing.length ? '' : 'none';
+  });
   const slider = get<HTMLInputElement>('slider');
   slider.max = String(Math.max(1, next.end));
   if (!dragging && view) slider.value = String(view.cycles);
@@ -518,7 +535,8 @@ function addChips() {
       if (!step) return;
       event.preventDefault();
       event.stopPropagation();
-      const next = order[(order.indexOf(id) + step + order.length) % order.length];
+      const there = order.filter((other) => !timeline || other < timeline.hasListing.length);
+      const next = there[(there.indexOf(id) + step + there.length) % there.length];
       selectChip(next);
       board.querySelector<SVGGElement>(`[data-chip="${next}"]`)?.focus();
     });
@@ -612,6 +630,10 @@ function move(unit: MoveUnit, direction: 1 | -1) {
 document.querySelectorAll<HTMLButtonElement>('[data-move]').forEach((button) => {
   const { move: unit, dir } = button.dataset;
   button.addEventListener('click', () => move(unit as MoveUnit, dir === '1' ? 1 : -1));
+});
+document.querySelectorAll<HTMLButtonElement>('[data-iec]').forEach((button) => {
+  const direction = button.dataset.iec === '1' ? 1 : -1;
+  button.addEventListener('click', () => perform(session.goToLineChange(direction)));
 });
 get('run').addEventListener('click', toggleRun);
 get('play').addEventListener('click', togglePlay);

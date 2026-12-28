@@ -33,6 +33,7 @@ const api: SessionApi = {
   seek: (cycles) => session.seek(cycles),
   move: (unit, direction) => session.move(unit, direction),
   goToPixelWrite: (x, y) => session.goToPixelWrite(x, y),
+  goToLineChange: (direction) => session.goToLineChange(direction),
   run: () => session.run(),
   play: () => session.play(),
   pause: () => session.pause(),

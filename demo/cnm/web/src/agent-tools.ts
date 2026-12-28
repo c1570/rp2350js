@@ -1,7 +1,16 @@
 /** The tools of agent-protocol.ts, on a session. Results are text for a language model. */
 import { TOOLS } from './agent-protocol';
 import { CodeLine, CoreView, MachineView, SymbolTable, chipView } from './chip-view';
-import { BUS_STATE_LABELS, CHIPS, Cosim, FRAME_HEIGHT, FRAME_WIDTH, Watch, peek } from './cosim';
+import {
+  BUS_STATE_LABELS,
+  CHIPS,
+  Cosim,
+  FRAME_HEIGHT,
+  FRAME_WIDTH,
+  NUM_BUS_CHIPS,
+  Watch,
+  peek,
+} from './cosim';
 import { InterruptedError, MoveUnit, Movement, PIXEL_SEARCH_FRAMES, Session } from './session';
 
 export interface ToolResult {
@@ -185,6 +194,7 @@ export class AgentTools {
     const chipName = CHIPS[chip]?.name;
     const core = args.core as number;
     const maxCycles = args.max_cycles as number;
+    if (chip >= cosim.chips.length) throw new Error(`There is no ${chipName} in this recording`);
     const address = () => parseAddress(args.address, symbols[chip], chipName);
     const named = (at: number) => `${hex32(at)} ${symbols[chip].describe(at)}`.trim();
 
@@ -251,6 +261,13 @@ export class AgentTools {
           args.direction as never,
           signal
         );
+      case 'find_iec_change': {
+        const direction = args.direction === 'backward' ? -1 : 1;
+        const movement = await session.goToLineChange(direction, maxCycles, signal);
+        const none = direction > 0 ? `within ${maxCycles} cycles` : 'before this position';
+        const note = movement.end === 'reached' ? this.iec() : `No change ${none}`;
+        return this.after(movement, note);
+      }
       case 'read_chip': {
         await session.selectChip(chip);
         return this.chip(chip);
@@ -405,6 +422,15 @@ export class AgentTools {
     );
   }
 
+  private iec(): string {
+    const lines = this.inspect().cosim.lineStates();
+    const text = lines.map(
+      ({ label, level, pulledBy }) =>
+        `${label} ${level ? 'high' : `low (by ${pulledBy.join(' and ')})`}`
+    );
+    return `IEC lines: ${text.join(', ')}`;
+  }
+
   private status(): string {
     const { cosim, running, stop, chipId, timeline } = this.inspect();
     const { runner, mainCycles } = cosim;
@@ -420,9 +446,11 @@ export class AgentTools {
     lines.push(
       `C64: 6510 address ${hex(cosim.addr6510, 4)}, raster line ${runner.vicL} cycle ` +
         `${runner.vicH}, bus cycle ${runner.cycles6510} since power-on, bus phase ${phase}`,
+      this.iec(),
       `selected chip: ${CHIPS[chipId].name}`,
       'last trace tags:',
-      ...CHIPS.map(({ name }, id) => {
+      ...cosim.chips.map((_, id) => {
+        const { name } = CHIPS[id];
         const [tag0, tag1] = runner.tags[id];
         return `  ${name} core 0 "${tag0}", core 1 "${tag1}"`;
       }),
@@ -436,17 +464,20 @@ export class AgentTools {
   private chip(id: number): string {
     const { cosim, symbols, listings } = this.inspect();
     const { name, type } = CHIPS[id];
-    const view = chipView(cosim.chips[id], cosim.runner.tags[id], symbols[id], listings[id]);
+    const onBus = id < NUM_BUS_CHIPS;
+    const view = chipView(cosim.chips[id], cosim.runner.tags[id], symbols[id], listings[id], onBus);
     const level = (value: boolean | null) => (value === null ? '-' : value ? '1' : '0');
     return [
       `${name} (${type}) ${this.position()}`,
       ...view.cores.flatMap(coreText),
       ...view.machines.flatMap(machineText),
       ...(view.machines.length ? [] : ['no PIO state machine is enabled']),
-      'bus pins, input/driven output ("-": not driven): ' +
-        view.bus
-          .map((p) => `${p.label} (GPIO ${p.gpio}) ${level(p.input)}/${level(p.output)}`)
-          .join(', '),
+      onBus
+        ? 'bus pins, input/driven output ("-": not driven): ' +
+          view.bus
+            .map((p) => `${p.label} (GPIO ${p.gpio}) ${level(p.input)}/${level(p.output)}`)
+            .join(', ')
+        : this.iec(),
     ].join('\n');
   }
 

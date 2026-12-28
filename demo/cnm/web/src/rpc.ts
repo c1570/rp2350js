@@ -12,6 +12,7 @@ export interface SessionApi {
   seek(cycles: number): Promise<void>;
   move(unit: MoveUnit, direction: 1 | -1): Promise<void>;
   goToPixelWrite(x: number, y: number): Promise<PixelWrite | null>;
+  goToLineChange(direction: 1 | -1): Promise<unknown>;
   run(): Promise<void>;
   play(): Promise<void>;
   pause(): Promise<void>;

@@ -29,7 +29,8 @@
   <p>Drop files anywhere on this page, or use the Open button:</p>
   <ul>
     <li>a <code>.cnmrec</code> recording made with <code>cnm-run --record</code>, or</li>
-    <li>the five <code>cnm64_*.hex</code> files with the <code>.map</code> files of MAIN and OUTPUT.
+    <li>the five <code>cnm64_*.hex</code> files with the <code>.map</code> files of MAIN and OUTPUT,
+      and optionally the <code>p64ofloppy*.hex</code> of the disk drive.
       The page then runs the firmware itself, several hundred times slower than the real thing.</li>
   </ul>
   <p>Files stay on this computer. <code>.dis</code> listings are optional and can be added later.</p>
@@ -70,8 +71,16 @@
         <button id="pixelClose" title="Close">✕</button>
       </div>
       <dl id="c64"></dl>
-      <h2>Bus <small id="busOwner"></small></h2>
-      <table id="bus"></table>
+      <div id="busPanel">
+        <h2>Bus <small id="busOwner"></small></h2>
+        <table id="bus"></table>
+      </div>
+      <h2>IEC lines</h2>
+      <dl id="iec"></dl>
+      <div class="buttons">
+        <button data-iec="-1" title="Go to the previous change of an IEC line">◀ change</button>
+        <button data-iec="1" title="Go to the next change of an IEC line">change ▶</button>
+      </div>
     </section>
     <section class="panel" id="core0"></section>
     <section class="panel" id="core1"></section>

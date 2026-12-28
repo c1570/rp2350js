@@ -17,6 +17,8 @@ const meta: RecordingWriterMeta = {
   intervalCycles: 1000,
   cpuAddrOffset: 0x20000000,
   frameBufferOffset: 0x20000000,
+  c64MemoryOffset: 0x20000000,
+  typeText: 'LIST\r',
   chips: names.map((name, n) => ({ name, type: n < 2 ? 'rp2350' : 'rp2040', entryPc: 0x10000100 })),
 };
 const hexText = (chip: number) => `:0${chip}000001FF\r\n:00000001FF\r\n`;
@@ -43,9 +45,9 @@ function chunk(type: string, ...payload: (Uint8Array | number[])[]): Uint8Array 
   return concat(latin1(type), u32(data.length), data, new Uint8Array(-data.length & 3));
 }
 
-/** Six parts that differ a little per snapshot; part 3 grows by one byte in snapshot 2. */
+/** Seven parts that differ a little per snapshot; part 3 grows by one byte in snapshot 2. */
 function makeParts(n: number): Uint8Array[] {
-  return [712, 400, 300, n < 2 ? 40 : 41, 0, 64].map((size, part) => {
+  return [712, 400, 300, n < 2 ? 40 : 41, 0, 64, 8].map((size, part) => {
     const bytes = new Uint8Array(size).map((_, i) => i * 7 + part);
     bytes[(n * 13) % (size || 1)] = 200 + n;
     return bytes;
@@ -160,7 +162,7 @@ describe('cnm recording', () => {
     const { bytes } = await build();
     const reader = await open(bytes);
     // Part 3 changes its size in snapshot 2.
-    expect(reader.snapshots.map((entry) => entry.mask)).toEqual([0, 63, 55, 0, 63, 63, 0]);
+    expect(reader.snapshots.map((entry) => entry.mask)).toEqual([0, 127, 119, 0, 127, 127, 0]);
     const full = await open((await build({ fullEvery: 1 })).bytes);
     expect(full.snapshots.every((entry) => entry.mask === 0)).toBe(true);
   });
@@ -254,7 +256,7 @@ describe('cnm recording', () => {
     let seed = 1;
     const noise = () => new Uint8Array(20000).map(() => (seed = (seed * 48271) % 2147483647));
     for (let n = 0; n < 40; n++) {
-      await writer.writeSnapshot(n, [noise(), ...Array(5).fill(new Uint8Array(0))]);
+      await writer.writeSnapshot(n, [noise(), ...Array(6).fill(new Uint8Array(0))]);
     }
     await writer.finish({ mainCycles: 40, reason: 'quit', message: '' });
     const { source, reads } = countingSource(concat(...pieces));
@@ -284,7 +286,7 @@ describe('cnm recording', () => {
       await writer.finish({ mainCycles: 2, reason: 'quit', message: 'x' });
       const [header, metaChunk, frame, endr, indx, tail] = pieces;
       expect([...header]).toEqual([
-        0x43, 0x4e, 0x4d, 0x52, 0x45, 0x43, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+        0x43, 0x4e, 0x4d, 0x52, 0x45, 0x43, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
       ]);
 
       const json = JSON.stringify(emptyMeta);
@@ -322,24 +324,24 @@ describe('cnm recording', () => {
       const writer = new RecordingWriter((bytes) => void pieces.push(bytes));
       await writer.start(emptyMeta, []);
       const empty = new Uint8Array(0);
-      await writer.writeSnapshot(1, [new Uint8Array([1, 2]), empty, empty, empty, empty, empty]);
+      await writer.writeSnapshot(1, [new Uint8Array([1, 2]), ...Array(6).fill(empty)]);
       await writer.writeSnapshot(2, [
         new Uint8Array([1, 3]),
         new Uint8Array([9]),
-        ...Array(4).fill(empty),
+        ...Array(5).fill(empty),
       ]);
       const [first, second] = pieces.slice(2);
-      const sizes = (a: number, b: number) => [a, 0, 0, 0, b, ...Array(19).fill(0)];
-      expect([...first.subarray(8, 48)]).toEqual([
+      const sizes = (a: number, b: number) => [a, 0, 0, 0, b, ...Array(27).fill(0)];
+      expect([...first.subarray(8, 56)]).toEqual([
         ...[0, 0, 0, 0, 0, 0, 0xf0, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0],
         ...sizes(2, 0),
       ]);
-      expect([...inflateSync(first.subarray(48))]).toEqual([1, 2]);
-      expect([...second.subarray(8, 48)]).toEqual([
-        ...[0, 0, 0, 0, 0, 0, 0, 0x40, 0b111101, 0, 0, 0, 0, 0, 0, 0],
+      expect([...inflateSync(first.subarray(56))]).toEqual([1, 2]);
+      expect([...second.subarray(8, 56)]).toEqual([
+        ...[0, 0, 0, 0, 0, 0, 0, 0x40, 0b1111101, 0, 0, 0, 0, 0, 0, 0],
         ...sizes(2, 1),
       ]);
-      expect([...inflateSync(second.subarray(48))]).toEqual([0, 1, 9]);
+      expect([...inflateSync(second.subarray(56))]).toEqual([0, 1, 9]);
     });
 
     it('is read from hand-written bytes', async () => {
@@ -351,13 +353,13 @@ describe('cnm recording', () => {
           u32(mask),
           u32(0),
           u32(data.length),
-          new Uint8Array(20),
+          new Uint8Array(28),
           deflateSync(new Uint8Array(data))
         );
       const reader = await open(
         concat(
           latin1('CNMREC\0\0'),
-          [1, 0, 0, 0, 0, 0, 0, 0],
+          [2, 0, 0, 0, 0, 0, 0, 0],
           chunk('META', latin1(metaJson)),
           // "abc" in a stored deflate block
           chunk(
@@ -387,8 +389,8 @@ describe('cnm recording', () => {
       const { bytes } = await build({ snapshots: 0 });
       await expect(open(latin1('something else entirely'))).rejects.toThrow('Not a cnm recording');
       const other = bytes.slice();
-      other[8] = 2;
-      await expect(open(other)).rejects.toThrow('format version 2');
+      other[8] = 1;
+      await expect(open(other)).rejects.toThrow('format version 1');
     });
 
     it('firmware with a wrong CRC', async () => {

@@ -96,6 +96,7 @@ describe.skipIf(!fs.existsSync(cnmDir))('tools with the cnm firmware', () => {
       run_until_raster: { line: 51, max_cycles: 100 },
       run_until_tag: { chip: 'MAIN', tag: 'no such tag', max_cycles: 100 },
       find_memory_change: { chip: 'MAIN', address: '0x20000000', direction: 'backward' },
+      find_iec_change: { max_cycles: 100 },
       read_chip: { chip: 'CIA1' },
       read_memory: { chip: 'CIA1', address: 'main' },
       find_symbol: { chip: 'CIA1', text: 'main' },

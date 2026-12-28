@@ -13,6 +13,7 @@ describe('firmware files', () => {
   it('finds the chip in a file name', () => {
     expect(chipOfFile('cnm64_vic.elf.map')).toBe(1);
     expect(chipOfFile('cnm64_CIA2.hex')).toBe(4);
+    expect(chipOfFile('p64ofloppy-1.hex')).toBe(5);
     expect(chipOfFile('remainder.hex')).toBe(-1);
   });
 
@@ -325,11 +326,16 @@ describe.skipIf(!fs.existsSync(cnmDir))('Session with the cnm firmware', () => {
     runner.vicL = 310;
     const memory = new MemoryRecording();
     const writer = new RecordingWriter(memory.sink);
-    const { cpuAddrOffset, frameBufferOffset } = firmware;
-    const meta = { mainHz: 4e8, intervalCycles: 20_000, cpuAddrOffset, frameBufferOffset };
+    const { hex, cpuAddrOffset, frameBufferOffset, c64MemoryOffset, typeText } = firmware;
+    const offsets = { cpuAddrOffset, frameBufferOffset, c64MemoryOffset, typeText };
+    const meta = { mainHz: 4e8, intervalCycles: 20_000, ...offsets };
     await writer.start(
-      { ...meta, saveStateVersion: SAVE_STATE_VERSION, chips: CHIPS.map((c) => ({ ...c })) },
-      firmware.hex.map((hex) => new TextEncoder().encode(hex))
+      {
+        ...meta,
+        saveStateVersion: SAVE_STATE_VERSION,
+        chips: hex.map((_, id) => ({ ...CHIPS[id] })),
+      },
+      hex.map((hex) => new TextEncoder().encode(hex))
     );
     const starts: { cycles: number; vicL: number; vicH: number }[] = [];
     const end = cosim.mainCycles + cycles;
@@ -464,9 +470,33 @@ describe.skipIf(!fs.existsSync(cnmDir))('Session with the cnm firmware', () => {
   }, 30_000);
 });
 
-const bootRecording = path.join(os.homedir(), 'cnm_snapshots/boot-1.2s.cnmrec');
+const bootRecording = path.join(os.homedir(), 'cnm_snapshots/boot-1.2s-v2.cnmrec');
 
 describe.skipIf(!fs.existsSync(bootRecording))('Session with the C64 start', () => {
+  it('finds the changes of the lines to the drive', async () => {
+    const session = new Session({ onView: () => undefined, onTimeline: () => undefined });
+    await session.openRecording(blobSource(new Blob([fs.readFileSync(bootRecording)])));
+    const { cosim } = session.inspect();
+    const go = async (direction: 1 | -1) => {
+      const { end, cycles } = await session.goToLineChange(direction);
+      return { end, cycles, count: cosim.runner.lineChanges };
+    };
+    expect(await go(-1)).toEqual({ end: 'limit', cycles: 0, count: 0 });
+    const first = await go(1);
+    expect(first).toMatchObject({ end: 'reached', count: 1 });
+    const second = await go(1);
+    expect(second).toMatchObject({ end: 'reached', count: 2 });
+    // One step earlier, it had not happened.
+    await session.moveBy('step', -1);
+    expect(cosim.runner.lineChanges).toBe(1);
+    expect(await go(1)).toEqual(second);
+    await session.moveBy('step', 5);
+    expect(await go(-1)).toEqual(second);
+    expect(await go(-1)).toEqual(first);
+    expect((await go(-1)).end).toBe('limit');
+    expect(cosim.mainCycles).toBe(first.cycles);
+  }, 30_000);
+
   it('finds where VIC output a pixel', async () => {
     const session = new Session({ onView: () => undefined, onTimeline: () => undefined });
     await session.openRecording(blobSource(new Blob([fs.readFileSync(bootRecording)])));

@@ -36,8 +36,10 @@ export type ToolReply =
 
 const chip = {
   type: 'string',
-  enum: ['MAIN', 'VIC', 'OUTPUT', 'CIA1', 'CIA2'],
-  description: 'MAIN and VIC are RP2350 (RISC-V), the others RP2040 (Cortex-M0+).',
+  enum: ['MAIN', 'VIC', 'OUTPUT', 'CIA1', 'CIA2', 'FLOPPY'],
+  description:
+    'MAIN, VIC and FLOPPY are RP2350 (RISC-V), the others RP2040 (Cortex-M0+). FLOPPY is the ' +
+    'p64oFloppy disk drive on the IEC lines of CIA2; not every recording has it.',
 };
 const core = { type: 'integer', enum: [0, 1], default: 0 };
 const address = {
@@ -72,7 +74,8 @@ export const TOOLS: ToolDefinition[] = [
     'status',
     'Position, timeline, C64 state (6510 address, raster line and cycle), the last trace tag of every ' +
       'core, and why the recording ended. Positions are cycles of MAIN core 0 at 400 MHz. The ' +
-      'position is shared: the user sees every move, and can move too.'
+      'position is shared: the user sees every move, and can move too. Also shows the IEC lines and ' +
+      'which chips pull them low.'
   ),
   tool(
     'seek',
@@ -144,6 +147,15 @@ export const TOOLS: ToolDefinition[] = [
       direction: { type: 'string', enum: ['forward', 'backward'], default: 'forward' },
     },
     ['chip', 'address']
+  ),
+  tool(
+    'find_iec_change',
+    'Go to the next or the previous change of a line between the C64 and the disk drive (ATN, CLK, ' +
+      'DATA, RESET). Finds every change, however short.',
+    {
+      direction: { type: 'string', enum: ['forward', 'backward'], default: 'forward' },
+      max_cycles: { ...maxCycles, description: 'How far to go forward. ' + maxCycles.description },
+    }
   ),
   tool(
     'read_chip',

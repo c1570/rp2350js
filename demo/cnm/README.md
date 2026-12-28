@@ -1,7 +1,8 @@
 # Connomore64 runner and debugger
 
 Runs the firmware of the five Connomore64 chips (MAIN, VIC, OUTPUT, CIA1, CIA2) together, wired
-through an emulated bus, and lets you look at any point in time in the browser.
+through an emulated bus, and lets you look at any point in time in the browser. The
+[p64oFloppy](https://github.com/c1570/p64oFloppy) disk drive can join in as a sixth chip.
 
 |                                |                                                               |
 | ------------------------------ | ------------------------------------------------------------- |
@@ -30,6 +31,26 @@ firmware.
 
 **A recording contains the firmware.** Think of that before you pass one on or put it online.
 
+## The disk drive
+
+`--floppy <hex file>` adds the p64oFloppy Pico, and `--type` types on the C64 whenever it waits for
+input (`\r` is the Return key). Both also work with `cnm-run.ts`.
+
+```sh
+demo/cnm/cnm-run --floppy p64ofloppy.hex --type 'LOAD"$",8\rLIST\r' \
+  --record ~/cnm_snapshots/floppy.cnmrec --seconds 3
+```
+
+The drive starts through the boot ROM, so its hex file needs the whole flash image, with the store
+that holds the disks. There is no SD card. It is not on the bus of the other chips:
+
+| Line  | Pulled low by                               | FLOPPY | Read by          |
+| ----- | ------------------------------------------- | ------ | ---------------- |
+| ATN   | CIA2 PA3 (GPIO 14) through a 74LS06, FLOPPY | GPIO 2 | FLOPPY           |
+| CLK   | CIA2 PA4 (GPIO 15) through a 74LS06, FLOPPY | GPIO 3 | FLOPPY, CIA2 PA6 |
+| DATA  | CIA2 PA5 (GPIO 16) through a 74LS06, FLOPPY | GPIO 4 | FLOPPY, CIA2 PA7 |
+| RESET | MAIN GPIO 18                                | GPIO 5 | FLOPPY, MAIN     |
+
 ## The page
 
 ```sh
@@ -41,7 +62,8 @@ Drop one of these on it:
 
 - a finished recording, or a copy of one in progress: browsers don't read files that change. The whole timeline is there at once, and Run continues past its end.
 - the five `.hex` files with the `.map` files of MAIN and OUTPUT. The page then runs the firmware
-  itself, and the timeline grows as it goes. "Save recording" keeps the result.
+  itself, and the timeline grows as it goes. The hex file of the drive is optional; its name has to
+  contain `p64ofloppy`. "Save recording" keeps the result.
 - `.dis` listings, at any time, to see the code around each core's program counter.
 
 `index.html?rec=<url>` opens a recording from a web server.
@@ -58,6 +80,8 @@ Past the end of the recording it runs the chips, as Run does, and shows how much
 Click a chip on the board to see its cores and running PIO state machines. Time is counted in cycles
 of MAIN's core 0 (400 MHz), and the smallest step is one of its instructions; the other chips follow
 along.
+
+The panel "IEC lines" shows which chip pulls a line low, and goes to the next or previous change.
 
 | Key                     |                                                              |
 | ----------------------- | ------------------------------------------------------------ |
@@ -98,4 +122,4 @@ The video shows code of the firmware.
 ## Tests
 
 `npx vitest run demo/cnm`. Tests that need the firmware are skipped without it. So is the one that
-needs a recording of the C64 start, `~/cnm_snapshots/boot-1.2s.cnmrec` (`--seconds 1.2`).
+needs a recording of the C64 start, `~/cnm_snapshots/boot-1.2s-v2.cnmrec` (`--seconds 1.2`).

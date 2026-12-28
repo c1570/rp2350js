@@ -1,12 +1,14 @@
 /** Builds what the debugger needs from loose firmware files: hex, linker map and listing. */
-import { CHIPS } from './cosim';
+import { CHIPS, FLOPPY } from './cosim';
 import { RecordingSymbol } from './recording';
 
 export interface FirmwareSet {
-  /** Intel HEX texts, in the order of CHIPS. */
+  /** Intel HEX texts, in the order of CHIPS; without the floppy if there is none. */
   hex: string[];
   cpuAddrOffset: number;
   frameBufferOffset: number;
+  c64MemoryOffset: number;
+  typeText: string;
   symbols: RecordingSymbol[][];
   /** null for a chip without a listing. */
   disassembly: (string | null)[];
@@ -50,12 +52,16 @@ function findVariable(symbols: RecordingSymbol[], name: string, chip: string): n
   return symbol.address;
 }
 
-/** The chip a file belongs to, by names like cnm64_vic.elf.map; -1 if there is none. */
+/**
+ * The chip a file belongs to, by names like cnm64_vic.elf.map or p64ofloppy.hex; -1 if there is
+ * none.
+ */
 export function chipOfFile(fileName: string): number {
   const lower = fileName.toLowerCase();
-  return CHIPS.findIndex(({ name }) =>
-    new RegExp(`(^|[^a-z0-9])${name.toLowerCase()}([^a-z0-9]|$)`).test(lower)
-  );
+  return CHIPS.findIndex(({ name }, id) => {
+    const word = id === FLOPPY ? 'p64ofloppy' : name.toLowerCase();
+    return new RegExp(`(^|[^a-z0-9])${word}([^a-z0-9]|$)`).test(lower);
+  });
 }
 
 /** objdump prints where the firmware was built; recordings only keep the file names. */
@@ -72,15 +78,22 @@ export function firmwareFromFiles(files: { name: string; text: string }[]): Firm
     );
   const hex = byKind(/\.hex$/i);
   const maps = byKind(/\.map$/i);
-  const missing = CHIPS.filter((_, id) => hex[id] === null).map((chip) => `${chip.name} (.hex)`);
+  const missing = CHIPS.filter((_, id) => id !== FLOPPY && hex[id] === null).map(
+    (chip) => `${chip.name} (.hex)`
+  );
   for (const id of [0, 2]) if (maps[id] === null) missing.push(`${CHIPS[id].name} (.map)`);
   if (missing.length) throw new Error(`Missing firmware files: ${missing.join(', ')}`);
-  const symbols = maps.map((map) => (map === null ? [] : parseMap(map)));
+  const count = hex[FLOPPY] === null ? FLOPPY : CHIPS.length;
+  const symbols = maps.slice(0, count).map((map) => (map === null ? [] : parseMap(map)));
   return {
-    hex: hex as string[],
+    hex: hex.slice(0, count) as string[],
     cpuAddrOffset: findVariable(symbols[0], 'addr', CHIPS[0].name),
     frameBufferOffset: findVariable(symbols[2], 'frame_buffer', CHIPS[2].name),
+    c64MemoryOffset: findVariable(symbols[0], 'mem', CHIPS[0].name),
+    typeText: '',
     symbols,
-    disassembly: byKind(/\.dis$/i).map((text) => text && stripHomePaths(text)),
+    disassembly: byKind(/\.dis$/i)
+      .slice(0, count)
+      .map((text) => text && stripHomePaths(text)),
   };
 }

@@ -15,6 +15,16 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { BUS_LABELS, Cosim, FRAME_HEIGHT, FRAME_WIDTH, LoopStats } from './web/src/cosim';
 
+/** `--name value`, or an empty string. */
+function option(name: string): string {
+  const at = process.argv.indexOf(`--${name}`);
+  return at < 0 ? '' : process.argv[at + 1] ?? '';
+}
+// The hex file of the p64oFloppy disk drive; without it there is none.
+const floppy_file = option('floppy');
+// What to type when the C64 waits for input; \r is the Return key.
+const type_text = option('type').replace(/\\r/g, '\r');
+
 const cnmDir = path.join(__dirname, '..', '..', '..', 'cnm');
 
 const hex_files = [
@@ -23,6 +33,7 @@ const hex_files = [
   ['OUTPUT', path.join(cnmDir, 'cnm64_output.hex')],
   ['CIA1', path.join(cnmDir, 'cnm64_cia1.hex')],
   ['CIA2', path.join(cnmDir, 'cnm64_cia2.hex')],
+  ...(floppy_file ? [['FLOPPY', floppy_file]] : []),
 ];
 
 function getVarOffs(mcu_id: number, var_name: string): number {
@@ -50,6 +61,7 @@ vcd_file.write('$upscope $end\n');
 vcd_file.write('$enddefinitions $end\n');
 
 const cpu_addr_off = getVarOffs(0, '.sbss.addr');
+const c64_memory_off = getVarOffs(0, '.bss.mem');
 const framebuffer_off = getVarOffs(2, '.bss.frame_buffer');
 
 let main_loop_stats: LoopStats[] = [];
@@ -60,6 +72,8 @@ const cosim = new Cosim(
     hex: hex_files.map(([, filename]) => fs.readFileSync(filename, 'utf-8')),
     cpuAddrOffset: cpu_addr_off,
     frameBufferOffset: framebuffer_off,
+    c64MemoryOffset: c64_memory_off,
+    typeText: type_text,
   },
   {
     onUartByte: (_mcuNumber, value) => {

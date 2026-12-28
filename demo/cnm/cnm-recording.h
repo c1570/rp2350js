@@ -9,7 +9,7 @@
 #include <string.h>
 #include <zlib.h>
 
-#define REC_PARTS 6
+#define REC_PARTS 7
 
 typedef struct {
   char type[4];
@@ -86,7 +86,7 @@ static void rec_open(Recording* r, const char* path) {
   memset(r, 0, sizeof *r);
   r->f = fopen(path, "wb");
   if (!r->f) rec_fail(path);
-  uint32_t version[2] = {1, 0};
+  uint32_t version[2] = {2, 0};
   rec_write(r, "CNMREC\0", 8);
   rec_write(r, version, sizeof version);
 }
@@ -99,7 +99,7 @@ static void rec_snapshot(Recording* r, double cycles, const uint8_t* const parts
 
   struct {
     double cycles;
-    uint32_t mask, zero, sizes[REC_PARTS];
+    uint32_t mask, zero, sizes[REC_PARTS], zero2;
   } head = {.cycles = cycles};
   uint8_t* dst = r->scratch;
   const uint8_t* old = r->prev;

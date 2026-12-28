@@ -7,7 +7,17 @@ import { Disassembly, parseDisassembly } from '../../../web/src/disasm-cpu';
 import { SAVE_STATE_VERSION } from '../../../../src/utils/save-state';
 import { ConsoleLogger, LogLevel } from '../../../../src/utils/logging';
 import { ChipView, SymbolTable, chipView } from './chip-view';
-import { CHIPS, Cosim, CosimStop, FRAME_HEIGHT, FRAME_WIDTH, Watch } from './cosim';
+import {
+  CHIPS,
+  Cosim,
+  CosimStop,
+  FRAME_HEIGHT,
+  FRAME_WIDTH,
+  LineState,
+  NUM_BUS_CHIPS,
+  Watch,
+  lineChangesIn,
+} from './cosim';
 import { FirmwareSet } from './firmware-files';
 import {
   MemoryRecording,
@@ -66,6 +76,8 @@ export interface SessionView {
   addr6510: number;
   vicH: number;
   vicL: number;
+  /** The lines to the drive. */
+  iec: LineState[];
   lines: DebugLine[];
   /** Index of the line for the current position, -1 at power-on. */
   currentLine: number;
@@ -83,6 +95,7 @@ export interface TimelineInfo {
   frames: number[];
   /** Why the recording ended, if it did because of the firmware. */
   endMessage: string;
+  /** By chip; the floppy may be missing. */
   hasListing: boolean[];
 }
 
@@ -217,11 +230,13 @@ export class Session {
           `version ${SAVE_STATE_VERSION}. Record it again.`
       );
     }
-    const ids = CHIPS.map((_, id) => id);
+    const ids = meta.chips.map((_, id) => id);
     const firmware: FirmwareSet = {
       hex: await Promise.all(ids.map((id) => file.firmware(id))),
       cpuAddrOffset: meta.cpuAddrOffset,
       frameBufferOffset: meta.frameBufferOffset,
+      c64MemoryOffset: meta.c64MemoryOffset,
+      typeText: meta.typeText,
       symbols: await Promise.all(ids.map((id) => file.symbols(id))),
       disassembly: await Promise.all(ids.map((id) => file.disassembly(id))),
     };
@@ -252,11 +267,13 @@ export class Session {
           intervalCycles: INTERVAL_CYCLES,
           cpuAddrOffset: firmware.cpuAddrOffset,
           frameBufferOffset: firmware.frameBufferOffset,
-          chips: CHIPS.map((chip) => ({ ...chip })),
+          c64MemoryOffset: firmware.c64MemoryOffset,
+          typeText: firmware.typeText,
+          chips: cosim.chips.map((_, id) => ({ ...CHIPS[id] })),
         },
         firmware.hex.map((hex) => encoder.encode(hex))
       );
-      for (let id = 0; id < CHIPS.length; id++) {
+      for (let id = 0; id < cosim.chips.length; id++) {
         const listing = firmware.disassembly[id];
         await writer.writeSymbols(id, firmware.symbols[id]);
         if (listing !== null) await writer.writeDisassembly(id, listing);
@@ -274,6 +291,7 @@ export class Session {
         ),
       };
       this.opened++;
+      if (!cosim.chips[this.chipId]) this.chipId = 0;
       this.lines = [];
       this.stop = null;
       this.covered = 0;
@@ -495,6 +513,29 @@ export class Session {
     return write;
   }
 
+  /**
+   * Goes to the step in which a line to the drive changed, the next or the latest before the
+   * position. Forward may extend the timeline, by at most `maxCycles` from the position on.
+   * Backward stays where it is if there was none.
+   */
+  goToLineChange(direction: 1 | -1, maxCycles = Infinity, signal?: AbortSignal): Promise<Movement> {
+    const go = async (alive: () => boolean): Promise<MoveEnd> => {
+      const { cosim } = this.get();
+      const here = cosim.mainCycles;
+      const count = cosim.runner.lineChanges;
+      if (direction > 0) return this.toLineChange(count + 1, here + maxCycles, alive);
+      // The latest one may be the reason for being here.
+      for (const wanted of [count, count - 1]) {
+        if (wanted < 1) break;
+        const end = await this.toLineChange(wanted, here, alive);
+        if (end !== 'reached' || cosim.mainCycles < here) return end;
+      }
+      const end = await this.goTo(here, alive);
+      return end === 'reached' ? 'limit' : end;
+    };
+    return this.command('run', go, signal);
+  }
+
   // --- data -------------------------------------------------------------------
 
   /** What there is to look at, also while something moves the position. Not to be changed. */
@@ -682,6 +723,32 @@ export class Session {
     this.get().cosim.restore(snapshot.parts);
     this.lines = [];
     this.stop = null;
+  }
+
+  /** To the change with this number, counted from power-on. */
+  private async toLineChange(count: number, limit: number, alive: () => boolean): Promise<MoveEnd> {
+    const { cosim } = this.get();
+    const { runner } = cosim;
+    const snapshots = this.allSnapshots();
+    let before: RecordingSnapshot | null = null;
+    let low = 0;
+    let high = snapshots.length;
+    while (low < high) {
+      if (!(await this.breathe(alive))) return 'interrupted';
+      const middle = (low + high) >>> 1;
+      const { reader, index } = snapshots[middle];
+      const snapshot = await reader.loadSnapshot(index);
+      if (lineChangesIn(snapshot.parts) < count) {
+        before = snapshot;
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    if (before && (before.mainCycles > cosim.mainCycles || runner.lineChanges >= count)) {
+      this.restore(before);
+    }
+    return this.advance(limit, alive, () => runner.lineChanges >= count, true);
   }
 
   private busCycle(count: number): () => boolean {
@@ -905,12 +972,14 @@ export class Session {
         cosim.chips[this.chipId],
         runner.tags[this.chipId],
         symbols[this.chipId],
-        listings[this.chipId]
+        listings[this.chipId],
+        this.chipId < NUM_BUS_CHIPS
       ),
       cycles6510: runner.cycles6510,
       addr6510: cosim.addr6510,
       vicH: runner.vicH,
       vicL: runner.vicL,
+      iec: cosim.lineStates(),
       lines: before,
       currentLine: before.length - 1,
       picture: cosim.readFrameBuffer(),
