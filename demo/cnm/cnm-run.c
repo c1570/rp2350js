@@ -262,6 +262,32 @@ static int vic_cycle_state = -1;
 static int clock_pin_state = 0;
 static int32_t main_cycle_start_off = 0;
 
+// ─── Port pins of the CIAs ──────────────────────────────────────────────
+#define CIA1 3
+#define CIA2 4
+#define PORT_PINS 16
+// PA0 to PA7, then PB0 to PB7 of a CIA
+static const int port_gpio[PORT_PINS] = {11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 26, 27, 28, 0};
+static bool ports_changed = true; // a CIA changed one of its port pins
+
+static void on_port_pin(GPIOPinState state, GPIOPinState oldState) {
+  (void)state;
+  (void)oldState;
+  ports_changed = true;
+}
+
+// The port pins are open collector: high unless pulled low. The CIAs read back their own pins,
+// which the KERNAL needs for read-modify-write accesses to a port.
+static void tick_ports(void) {
+  ports_changed = false;
+  for (int id = CIA1; id <= CIA2; id++) {
+    for (int i = 0; i < PORT_PINS; i++) {
+      GPIOPin__RP2040* pin = chips[id].u.rp2040->gpio[port_gpio[i]];
+      GPIOPin__RP2040_setInputValue(pin, (int)GPIOPin__RP2040_value_get(pin) != GPIOPinState_Low);
+    }
+  }
+}
+
 // Mirrors cnm-run.ts's log_state(): one formatted diagnostic line per call, only used
 // when do_tracing is on.
 static void log_state(void) {
@@ -651,6 +677,9 @@ int main(int argc, char** argv) {
     chip_gpio_setInputValue(c, 0, true);
     chip_gpio_setInputValue(c, 1, true);
   }
+  for (int id = CIA1; id <= CIA2; id++)
+    for (int i = 0; i < PORT_PINS; i++)
+      GPIOPin__RP2040_addListener(chips[id].u.rp2040->gpio[port_gpio[i]], on_port_pin);
 
   cpu_addr_off = get_var_offset("../cnm/cnm64_main.elf.map", ".sbss.addr");
   framebuffer_off = get_var_offset("../cnm/cnm64_output.elf.map", ".bss.frame_buffer");
@@ -736,6 +765,7 @@ int main(int argc, char** argv) {
       }
       exact_pin_tick();
     }
+    if (ports_changed) tick_ports();
 
     for (int mcu_id = 0; mcu_id < NUM_CHIPS && stop_reason == STOP_NONE; mcu_id++) {
       for (int pio = 0; pio <= 1; pio++) {

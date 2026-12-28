@@ -30,6 +30,8 @@ const NUM_CHIPS = CHIPS.length;
 const MAIN = 0;
 const VIC = 1;
 const OUTPUT = 2;
+const CIA1 = 3;
+const CIA2 = 4;
 
 /** GPIO numbers of the bus pins: clock, then d0 to d7. */
 export const BUS_GPIO: readonly number[] = [2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -46,6 +48,9 @@ export const BUS_LABELS: readonly string[] = [
 ];
 const NUM_PINS = BUS_GPIO.length;
 const CLOCK_GPIO = BUS_GPIO[0];
+
+/** GPIO numbers of a CIA's port pins, PA0 to PA7, then PB0 to PB7. */
+const PORT_GPIO = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 26, 27, 28, 0];
 
 export const FRAME_WIDTH = 400;
 export const FRAME_HEIGHT = 300;
@@ -368,6 +373,8 @@ export class Cosim {
   /** By chip number. */
   private readonly probes: (Probe | null)[] = CHIPS.map(() => null);
   private onTag: ((chip: number, core: number, tag: string) => void) | null = null;
+  /** Whether a CIA changed one of its port pins. */
+  private portsChanged = true;
 
   constructor(firmware: CosimFirmware, private readonly hooks: CosimHooks = {}) {
     if (firmware.hex.length !== NUM_CHIPS) {
@@ -403,6 +410,11 @@ export class Cosim {
       for (let i = 11; i < 30; i++) chip.gpio[i].setInputValue(true);
       chip.gpio[0].setInputValue(true);
       chip.gpio[1].setInputValue(true);
+    }
+    for (const id of [CIA1, CIA2]) {
+      for (const gpio of PORT_GPIO) {
+        this.chips[id].gpio[gpio].addListener(() => (this.portsChanged = true));
+      }
     }
   }
 
@@ -473,6 +485,7 @@ export class Cosim {
       }
       this.tickBus();
     }
+    if (this.portsChanged) this.tickPorts();
 
     for (let id = 0; id < NUM_CHIPS; id++) {
       for (let pio = 0; pio <= 1; pio++) {
@@ -590,6 +603,20 @@ export class Cosim {
       if (runner.vicL >= 312) runner.vicL = 0;
     }
     runner.mainCycleStartAt = cycles;
+  }
+
+  /**
+   * The port pins of the CIAs are open collector: high unless pulled low. The CIAs read back their
+   * own pins, which the KERNAL needs for read-modify-write accesses to a port.
+   */
+  private tickPorts() {
+    this.portsChanged = false;
+    for (const id of [CIA1, CIA2]) {
+      for (const gpio of PORT_GPIO) {
+        const pin = this.chips[id].gpio[gpio];
+        pin.setInputValue(pin.value !== GPIOPinState.Low);
+      }
+    }
   }
 
   /** Moves the bus on by one cycle: what the chips drive arrives BUS_LATENCY cycles later. */
