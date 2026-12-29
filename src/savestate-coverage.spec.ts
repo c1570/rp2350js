@@ -286,7 +286,7 @@ const CONSTANT_FIELDS: Record<string, string[]> = {
   RP2040: ['xoscFreq', 'roscFreq'],
   // xipChargeCores only drops during stepThings and otherwise equals xipTiming, a
   // constructor option; xipFetching is set only while one instruction fetch runs;
-  // watchdogResetPending is set and consumed within one stepThings.
+  // watchdogResetPending and coreResetPending are set and consumed within one step.
   RP2350: [
     'xoscFreq',
     'roscFreq',
@@ -294,6 +294,7 @@ const CONSTANT_FIELDS: Record<string, string[]> = {
     'xipFetching',
     'xipUnchargedStall',
     'watchdogResetPending',
+    'coreResetPending',
   ],
   // Timing option the chip copies in from RP2350Options at construction.
   RPXIPQMI: ['flashBusyTiming'],

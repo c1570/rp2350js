@@ -367,9 +367,23 @@ export class RPPPB2350<ChipType extends IRPChip = IRPChip> extends BasePeriphera
    * alarms after construction.
    */
   resetCoreState(coreIndex: number) {
+    this.warmResetCoreState(coreIndex);
+    const st = this.coreState[coreIndex];
+    st.nvicPending[0] = 0;
+    st.nvicPending[1] = 0;
+    st.rcpSalt = 0;
+    st.rcpSaltValid = false;
+    st.rcpRandom = 1;
+  }
+
+  /**
+   * Reset of the core alone. The RCP keeps the salt: core 0 only writes it when the chip
+   * boots, and the bootrom of a core waits for it. Pending interrupts stay, as the
+   * peripherals still drive their lines.
+   */
+  warmResetCoreState(coreIndex: number) {
     const st = this.coreState[coreIndex];
     for (let i = 0; i < 2; i++) {
-      st.nvicPending[i] = 0;
       st.nvicEnabled[i] = 0;
       st.nvicActive[i] = 0;
       st.mpuMair[i] = 0;
@@ -396,10 +410,7 @@ export class RPPPB2350<ChipType extends IRPChip = IRPChip> extends BasePeriphera
     for (let i = 0; i < 16; i++) {
       st.dcpRegs[i] = 0;
     }
-    st.rcpSalt = 0;
-    st.rcpSaltValid = false;
     st.rcpCount = 0;
-    st.rcpRandom = 1;
     st.mpuCtrl = 0;
     st.mpuRnr = 0;
     st.sauCtrl = 0;

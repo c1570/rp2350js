@@ -443,6 +443,9 @@ export class RP2350 implements IRPChip {
    * instruction would let it go on with the fresh reset state (a RISC-V core would add
    * its length to the reset pc). */
   private watchdogResetPending = false;
+  /** Cores (bit mask) whose reset the PSM has asserted or released. It takes effect at the
+   * end of stepThings(), as a core can reset itself. */
+  coreResetPending = 0;
   // Set while an instruction fetch runs through xipAccess().
   private xipFetching = false;
 
@@ -590,6 +593,8 @@ export class RP2350 implements IRPChip {
     } else {
       for (const c of this.core) c.reset();
     }
+    this.psm.reset();
+    this.coreResetPending = 0;
     this.resetBlocks(~0);
     this.pwm.reset();
     this.timer0.resetSource();
@@ -1270,8 +1275,25 @@ export class RP2350 implements IRPChip {
     this.xipChargeCores = false;
     this.clock.tick(cycles * cycleNanos);
     this.xipChargeCores = this.xipTiming;
+    if (this.coreResetPending) {
+      this.applyCoreResets();
+    }
     if (this.watchdogResetPending) {
       this.watchdogReset();
+    }
+  }
+
+  private applyCoreResets() {
+    const cores = this.coreResetPending;
+    this.coreResetPending = 0;
+    for (let i = 0; i < 2; i++) {
+      if (!(cores & (1 << i))) continue;
+      const hold = this.psm.isCoreForcedOff(i);
+      if (this.isArmCore) {
+        (this.core[i] as CortexM33Core).warmReset(hold);
+      } else {
+        (this.core[i] as CPU).warmReset(hold);
+      }
     }
   }
 

@@ -311,19 +311,32 @@ export class CPU implements ICpuCore {
   }
 
   reset() {
+    this.irqLine.fill(0);
+    this.csrs[0x344] = 0;
+    this.warmReset(false);
+  }
+
+  /**
+   * Reset of this core alone, while the rest of the chip goes on and keeps driving the
+   * interrupt lines.
+   *
+   * @param hold The core stays in reset until the next call. Only interrupts end a sleep
+   * outside h3.block, and the reset has disabled them all.
+   */
+  warmReset(hold: boolean) {
+    const mip = this.csrs[0x344] & (MIP_MTIP | MIP_MSIP);
     // Hazard3 hardware reset vector: fixed address, unlike ARM's VTOR table.
     this.pc = RISCV_RESET_VECTOR;
     // Clear parked wfi/wfe state, or a reset mid-wfi leaves the core frozen:
     // executeInstruction() checks `waiting` before fetching (matches
     // CortexM33Core.reset()'s equivalent).
-    this.waiting = false;
+    this.waiting = hold;
     this.waitingOnBlock = false;
     this.eventRegistered = false;
     // TODO
     this.meiea.fill(0);
-    this.meipa.fill(0);
     this.meifa.fill(0);
-    this.irqLine.fill(0);
+    for (let i = 0; i < 512; i++) this.meipa[i] = this.irqLine[i];
     this.forceClearedIrq = -1;
     this.divStall = 0;
     this.meipra.fill(0);
@@ -333,6 +346,7 @@ export class CPU implements ICpuCore {
     this.loadDest = NO_LOAD;
     this.csrs.fill(0);
     this.csrs[0x300] = 3 << 11;
+    this.csrs[0x344] = mip;
     this.privilege = 3;
     this.csrs[0x301] = 0b01000000100100000001000100000101;
     this.csrs[0x305] = 0x00001fff00;

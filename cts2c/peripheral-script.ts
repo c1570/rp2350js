@@ -56,6 +56,8 @@ const TREQ_PERMANENT = 0x3f;
 const POWMAN = 0x40100000; // RP2350
 const CLK_HSTX_CTRL = 0x40010054;
 const RESETS = 0x40020000;
+const PSM = 0x40018000;
+const PSM_PROC1 = 1 << 24;
 const HSTX = 0x400c0000;
 const HSTX_FIFO = 0x50600000;
 const GPIO12 = 0x40028060;
@@ -171,6 +173,16 @@ export function peripheralScript(chip: ScriptChip): string[] {
     }
   };
 
+  const resetCore1 = () => {
+    write(PSM + 0x2004, PSM_PROC1);
+    run(1000);
+    read(PSM + 0x0c);
+    script.push('state');
+    write(PSM + 0x3004, PSM_PROC1);
+    run(5000);
+    script.push('state');
+  };
+
   const startWork = () => {
     startSlice(0, 1.5, 9, 0x0003_0005);
     write(at.adc, 1 | (1 << 3) | (1 << 12)); // channel 1, free-running
@@ -230,6 +242,7 @@ export function peripheralScript(chip: ScriptChip): string[] {
   run(400_000);
   setUp();
   if (chip === 'rp2040') divide();
+  else resetCore1();
   for (const jump of [
     `clock ${2 ** 31 - 0.2 * MS}`,
     `cycles ${2 ** 31 - 1_000_000}`,

@@ -115,6 +115,8 @@ export class CortexM33Core implements ICpuCore {
 
   /** True while parked in WFI. */
   waiting = false;
+  /** Held in reset by the PSM: `waiting` is set too, and no event ends it. */
+  heldInReset = false;
   /** True when a WFE event has been latched but not yet consumed. */
   eventRegistered = false;
   /** Set when IRQ pending state changes; cleared by checkForInterrupts(). */
@@ -204,6 +206,7 @@ export class CortexM33Core implements ICpuCore {
   // SEV (send-event): wake the sibling core if it's sleeping, otherwise latch
   // a pending event so its next WFE returns immediately.
   fireSEV() {
+    if (this.otherCore.heldInReset) return;
     if (this.otherCore.waiting) {
       this.otherCore.waiting = false;
     } else {
@@ -219,9 +222,26 @@ export class CortexM33Core implements ICpuCore {
    */
   reset(enableCoprocessors = false) {
     this.ppbBlock().resetCoreState(this.coreIndex);
-    this.regs.reset();
     this.cycles = 0;
+    this.resetExecution(enableCoprocessors);
+  }
+
+  /**
+   * Reset of this core alone, while the rest of the chip goes on.
+   *
+   * @param hold The core stays in reset until the next call.
+   */
+  warmReset(hold: boolean) {
+    this.ppbBlock().warmResetCoreState(this.coreIndex);
+    this.resetExecution(false);
+    this.heldInReset = hold;
+    this.waiting = hold;
+  }
+
+  private resetExecution(enableCoprocessors: boolean) {
+    this.regs.reset();
     this.waiting = false;
+    this.heldInReset = false;
     this.eventRegistered = false;
     this.interruptsUpdated = false;
     this.pendingSVCall = false;
@@ -270,6 +290,7 @@ export class CortexM33Core implements ICpuCore {
     this.regs.transferState(s);
     this.cycles = s.i53(this.cycles);
     this.waiting = s.bool(this.waiting);
+    this.heldInReset = s.bool(this.heldInReset);
     this.eventRegistered = s.bool(this.eventRegistered);
     this.interruptsUpdated = s.bool(this.interruptsUpdated);
     this.exceptionReturnCycles = s.i32(this.exceptionReturnCycles);

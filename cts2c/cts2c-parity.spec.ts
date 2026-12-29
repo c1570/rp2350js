@@ -198,7 +198,11 @@ describeParity('cts2c Node-vs-C parity (blink_simple, 5M cycles)', () => {
     '%s peripherals match Node, also past 2^31 and 2^32 ns and cycles',
     (_, hexFile, coreArch) => {
       const out = runParity(hexFile, coreArch, true, 0, false, 'peripherals');
-      expect(out).toMatch(/^PASS: peripherals: [1-9]\d* reads and 5 states match$/m);
+      // Two more on the RP2350, around the reset of core 1
+      const states = coreArch === 'rp2040' ? 5 : 7;
+      expect(out).toMatch(
+        new RegExp(`^PASS: peripherals: [1-9]\\d* reads and ${states} states match$`, 'm')
+      );
     },
     RUN_TIMEOUT_MS
   );
