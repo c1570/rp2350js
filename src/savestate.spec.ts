@@ -488,7 +488,7 @@ describe('save state contract', () => {
     expect(chip.serialize(data, data.length)).toBe(true);
     const header = new Uint32Array(data.buffer);
     // Pinned, so that a new version is a decision (see SAVE_STATE_VERSION)
-    expect(header[1]).toBe(17);
+    expect(header[1]).toBe(18);
     header[1]--;
     expect(chip.unserialize(data, data.length)).toBe(false);
   });

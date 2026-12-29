@@ -157,8 +157,6 @@ const DMA_ABORT_MOVING_CYCLES = 9.5;
 const DMA_SWITCH_CYCLES = 0.4;
 /** Consecutive channel changes after which alternation costs DMA_SWITCH_CYCLES. */
 const DMA_SWITCH_RUN = 3;
-/** Transfers a high priority channel makes for each one of a normal priority channel. */
-const DMA_HIGH_PRIORITY_SHARE = 4;
 /** Delay, after the other channel is ready, of a transfer that gives way to it. */
 const DMA_DEFER_NANOS = 0.001;
 /**
@@ -182,6 +180,12 @@ enum TransferKind {
   Swap16,
   Direct32,
   Swap32,
+}
+
+/** The first channel of a set after `last` (-1 for none), starting over at the end; as a bit. */
+function nextInTurn(channels: number, last: number): number {
+  const above = (channels >>> (last + 1)) << (last + 1);
+  return above ? above & -above : channels & -channels;
 }
 
 /** Cycles from a trigger to the first request that the source sends again. */
@@ -409,7 +413,7 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
       this.transferAlarm.schedule(dma.engineFree - now);
       return;
     }
-    const deferUntil = dma.deferralTime(this, now + cycleNanos);
+    const deferUntil = dma.deferralTime(this, now);
     if (deferUntil >= 0) {
       // Retry just after the other channel's transfer has had its turn
       this.pending = true;
@@ -442,9 +446,10 @@ export class RP2350DMAChannel<ChipType extends IRPChip = IRPChip> implements Ala
       dma.switchRun = 0;
     }
     if (ctrl & HIGH_PRIORITY) {
-      dma.highPriorityStreak++;
+      dma.lastHighPriority = this.index;
     } else {
-      dma.highPriorityStreak = 0;
+      dma.lastHighPriority = -1;
+      dma.lastNormal = this.index;
     }
     // The channel can write to its own registers, or cause a request
     if (this.transMode !== 0xf) this.transCount--;
@@ -776,8 +781,10 @@ export class RP2350DMA<ChipType extends IRPChip = IRPChip>
   lastChannel = -1;
   /** Consecutive transfers that were on a different channel than the one before. */
   switchRun = 0;
-  /** High priority transfers since the last normal priority one. */
-  highPriorityStreak = 0;
+  /** The channel that made the last transfer of the round of high priority ones, or -1. */
+  lastHighPriority = -1;
+  /** The normal priority channel that made the last transfer, or -1. */
+  lastNormal = -1;
 
   /** The source that answered a trigger last, and when it has sent its requests. */
   private handshakeTreq = -1;
@@ -807,7 +814,8 @@ export class RP2350DMA<ChipType extends IRPChip = IRPChip>
     this.engineFree = 0;
     this.lastChannel = -1;
     this.switchRun = 0;
-    this.highPriorityStreak = 0;
+    this.lastHighPriority = -1;
+    this.lastNormal = -1;
     this.checkInterrupts();
   }
 
@@ -821,34 +829,37 @@ export class RP2350DMA<ChipType extends IRPChip = IRPChip>
   }
 
   /**
-   * When `channel` has to wait for another channel that is ready by `time`, the time that
-   * channel is ready (the earliest one if there are several); otherwise -1. A channel gives
-   * way to a high priority one (which leaves a normal channel one transfer in
-   * DMA_HIGH_PRIORITY_SHARE + 1), or, among channels of one priority, to the next in
-   * round-robin order after the one that transferred last.
+   * When `channel` has to give way at `now`, the time at which the transfer that goes first is
+   * ready; otherwise -1.
+   *
+   * Checked on an RP2350A with all sets of high priority channels: a round
+   * has one transfer of each high priority channel in ascending order, and then a slot for a
+   * single normal channel, which passes unused if there is none. There is no slot if the last
+   * channel of the round is channel 0 or the one below it wants to transfer as well, so these
+   * can keep the normal channels from transferring at all. The normal channels take turns.
    */
-  deferralTime(channel: RP2350DMAChannel, time: Float64): Float64 {
-    const high = channel.highPriority;
-    const myDistance = (channel.index - this.lastChannel - 1 + CHANNEL_COUNT) % CHANNEL_COUNT;
-    let earliest: Float64 = -1;
+  deferralTime(channel: RP2350DMAChannel, now: Float64): Float64 {
+    const cycleNanos: Float64 = this.cycleNanos();
+    const limit: Float64 = now + DMA_TIME_EPSILON;
+    let high = 0;
+    let normal = 0;
     for (const other of this.channels) {
-      if (
-        other.index === channel.index ||
-        !other.isPending ||
-        other.pendingAt > time + DMA_TIME_EPSILON
-      ) {
-        continue;
+      if (other.index === channel.index || (other.isPending && other.pendingAt <= limit)) {
+        if (other.highPriority) high |= 1 << other.index;
+        else normal |= 1 << other.index;
       }
-      let defer = false;
-      if (other.highPriority !== high) {
-        defer = !high && this.highPriorityStreak < DMA_HIGH_PRIORITY_SHARE;
-      } else {
-        const distance = (other.index - this.lastChannel - 1 + CHANNEL_COUNT) % CHANNEL_COUNT;
-        defer = distance < myDistance;
-      }
-      if (defer && (earliest < 0 || other.pendingAt < earliest)) earliest = other.pendingAt;
     }
-    return earliest;
+    const last = this.lastHighPriority;
+    let next = nextInTurn(high || normal, high ? last : this.lastNormal);
+    if (high && last > 0 && next <= 1 << last && !(high & (1 << (last - 1)))) {
+      const slotEnd: Float64 = this.engineFree + cycleNanos;
+      if (now < slotEnd - DMA_TIME_EPSILON) {
+        if (!normal) return slotEnd;
+        next = nextInTurn(normal, this.lastNormal);
+      }
+    }
+    if (next & (1 << channel.index)) return -1;
+    return this.channels[31 - Math.clz32(next)].pendingAt;
   }
 
   intStatus(intNum: number) {
@@ -1052,7 +1063,8 @@ export class RP2350DMA<ChipType extends IRPChip = IRPChip>
     this.engineFree = s.f64(this.engineFree);
     this.lastChannel = s.i32(this.lastChannel);
     this.switchRun = s.i32(this.switchRun);
-    this.highPriorityStreak = s.i32(this.highPriorityStreak);
+    this.lastHighPriority = s.i32(this.lastHighPriority);
+    this.lastNormal = s.i32(this.lastNormal);
     for (let i = 0; i < DREQChannel2350.DREQ_MAX; i++) {
       this.dreq[i] = s.bool(this.dreq[i]);
     }

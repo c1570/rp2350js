@@ -8,17 +8,19 @@ import { ConsoleLogger, LogLevel } from '../utils/logging';
 // it with a capture from an RP2350A (test/dma_timing/hardware-output.txt).
 const TOLERANCE = 0.1;
 const MIN_TOLERANCE_CYCLES = 3;
-// Not modelled: the cost of channels that alternate depends on which SRAM banks they
-// use (1.0 to 1.8 cycles per transfer on an RP2350A), the CPU loop is slowed by bank
-// contention, the first read of flash needs the XIP model, and the normal priority
-// channel of the priority test needs 1.33 cycles per transfer after the other one ends.
+// Not modelled: accesses that wait for each other at an SRAM bank. It makes channels that
+// alternate slower (1.0 to 1.8 cycles per transfer on an RP2350A), and also a channel while the
+// core uses SRAM, as the loop does that waits for two channels: with a loop that stays off the
+// SRAM, the high priority channel takes 1043 cycles instead of 1294. The first read of flash
+// needs the XIP model.
 const NOT_MODELLED = [
   /^two same banks/,
   /^two shift/,
   /^four /,
   /with cpu loop/,
   /from flash$/,
-  /high priority ch1/,
+  /high priority ch/,
+  /^fast \+ paced 1\/8 ch0/,
 ];
 
 function parse(lines: string[]): Map<string, number> {
