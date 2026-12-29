@@ -9,6 +9,8 @@ export enum GPIOPinState {
   InputPullDown,
 }
 
+/** RP2350, GPIO 12 to 19 */
+export const FUNCTION_HSTX = 0;
 export const FUNCTION_PWM = 4;
 export const FUNCTION_SIO = 5;
 export const FUNCTION_PIO0 = 6;

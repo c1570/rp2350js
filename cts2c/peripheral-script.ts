@@ -54,6 +54,12 @@ const TREQ_TIMER0 = 0x3b;
 const TREQ_PERMANENT = 0x3f;
 
 const POWMAN = 0x40100000; // RP2350
+const CLK_HSTX_CTRL = 0x40010054;
+const RESETS = 0x40020000;
+const HSTX = 0x400c0000;
+const HSTX_FIFO = 0x50600000;
+const GPIO12 = 0x40028060;
+const DREQ_HSTX = 52;
 const POWMAN_PASSWORD = 0x5afe0000;
 const RTC = 0x4005c000; // RP2040
 const SIO = 0xd0000000;
@@ -114,6 +120,10 @@ export function peripheralScript(chip: ScriptChip): string[] {
       write(POWMAN + 0x68, POWMAN_PASSWORD | 0xffff);
       write(POWMAN + 0x6c, POWMAN_PASSWORD | 0xff00);
       write(POWMAN + 0x88, POWMAN_PASSWORD | 2);
+      // The HSTX at clk_sys / 3, with an output on GPIO 12
+      write(CLK_HSTX_CTRL, 1 << 11);
+      write(CLK_HSTX_CTRL + 4, 3 << 16);
+      write(GPIO12 + 4, 0);
     } else {
       // The RTC: Wednesday, 2024-02-28 23:59:50
       write(RTC, 46874);
@@ -176,6 +186,15 @@ export function peripheralScript(chip: ScriptChip): string[] {
     // Two that always want to move, so that they compete
     dma(6, [source, target + 0x0c, count], TREQ_PERMANENT, 2, {});
     dma(7, [source + 4, target + 0x10, count], TREQ_PERMANENT, 2, {});
+    if (chip === 'rp2350') {
+      // DVI in RGB332
+      write(HSTX + 0x04, 1 << 8);
+      write(HSTX + 0x24, 0x04080100);
+      write(HSTX + 0x28, 0x00405d3a);
+      write(HSTX_FIFO + 4, 0x2000); // pixels without an end
+      write(HSTX, 0x50050203);
+      dma(8, [source, HSTX_FIFO + 4, count], DREQ_HSTX, 2, { incrRead: 1, high: 1 });
+    }
   };
 
   const compare = () => {
@@ -187,6 +206,7 @@ export function peripheralScript(chip: ScriptChip): string[] {
     for (let channel = 0; channel < 8; channel++) read(at.dma + 0x40 * channel + 8);
     read(at.pio1 + 0xd4);
     if (chip === 'rp2350') {
+      [GPIO12, HSTX_FIFO, at.dma + 0x208].forEach(read);
       [POWMAN + 0x74, POWMAN + 0x70, SIO + 0x1b0, SIO + 0x1b4].forEach(read);
     } else {
       [RTC + 0x1c, RTC + 0x18].forEach(read);
@@ -199,7 +219,11 @@ export function peripheralScript(chip: ScriptChip): string[] {
     write(slice(0), 0);
     write(at.adc, 1);
     write(at.pio1, 0);
-    write(at.dma + at.dmaAbort, 0xff);
+    write(at.dma + at.dmaAbort, chip === 'rp2350' ? 0x1ff : 0xff);
+    if (chip === 'rp2350') {
+      write(RESETS + 0x2000, 1 << 3); // empties the FIFO
+      write(RESETS + 0x3000, 1 << 3);
+    }
     run(5000);
   };
 

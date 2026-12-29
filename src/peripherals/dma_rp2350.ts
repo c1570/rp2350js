@@ -200,6 +200,7 @@ function countsRequests2350(treq: number): boolean {
     treq === DREQChannel2350.DREQ_XIP_STREAM ||
     treq === DREQChannel2350.DREQ_XIP_QMITX ||
     treq === DREQChannel2350.DREQ_XIP_QMIRX ||
+    treq === DREQChannel2350.DREQ_HSTX ||
     treq === DREQChannel2350.DREQ_SHA256 ||
     (treq >= TREQ_TIMER0 && treq < TREQ_PERMANENT)
   );

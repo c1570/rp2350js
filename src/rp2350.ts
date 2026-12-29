@@ -4,6 +4,7 @@ import { ICpuCore } from './cpu-core';
 import { CPU } from './riscv/cpu';
 import {
   GPIOPin,
+  FUNCTION_HSTX,
   FUNCTION_PWM,
   FUNCTION_SIO,
   FUNCTION_PIO0,
@@ -16,6 +17,12 @@ import { RPBUSCTRL } from './peripherals/busctrl';
 import { RPBootRAM } from './peripherals/bootram';
 import { RP2350POWMAN } from './peripherals/powman_rp2350';
 import { RP2350PSM } from './peripherals/psm_rp2350';
+import {
+  HSTX_FIRST_GPIO,
+  HSTX_OUTPUTS,
+  RP2350HSTX,
+  RP2350HSTXFifo,
+} from './peripherals/hstx_rp2350';
 import { RP2350SHA256 } from './peripherals/sha256_rp2350';
 import { RP2350TRNG } from './peripherals/trng_rp2350';
 import { RP2350OTP, RP2350OTPData } from './peripherals/otp_data_rp2350';
@@ -101,8 +108,13 @@ const XIP_ALIAS_MASK = 0x0c000000;
 const XIP_MAINTENANCE = 0x08000000;
 
 // Block numbers in the RESETS registers
+function isHstxGpio(index: number): boolean {
+  return index >= HSTX_FIRST_GPIO && index < HSTX_FIRST_GPIO + HSTX_OUTPUTS;
+}
+
 const RESETS_ADC = 1 << 0;
 const RESETS_DMA = 1 << 2;
+const RESETS_HSTX = 1 << 3;
 const RESETS_I2C0 = 1 << 4;
 const RESETS_I2C1 = 1 << 5;
 const RESETS_PIO0 = 1 << 11;
@@ -358,6 +370,7 @@ export class RP2350 implements IRPChip {
   private readonly bootRam = new RPBootRAM(this, 'BOOTRAM_BASE');
   private readonly trng = new RP2350TRNG(this, 'TRNG_BASE');
   private readonly sha256 = new RP2350SHA256(this, 'SHA256_BASE');
+  readonly hstx = new RP2350HSTX(this, 'HSTX_CTRL_BASE');
   private readonly powman = new RP2350POWMAN(this, 'POWMAN_BASE');
 
   readonly peripherals: { [index: number]: Peripheral } = {
@@ -385,7 +398,7 @@ export class RP2350 implements IRPChip {
     0x400a8: this.pwm,
     0x400b0: this.timer0,
     0x400b8: this.timer1,
-    0x400c0: new UnimplementedPeripheral(this, 'HSTX_CTRL_BASE'),
+    0x400c0: this.hstx,
     0x400c8: this.xipCtrl,
     0x400d0: this.xipQmi,
     0x400d8: this.watchdog,
@@ -412,6 +425,7 @@ export class RP2350 implements IRPChip {
     0x50300: this.pio[1],
     0x50400: this.pio[2],
     0x50500: new RP2350XIPAux(this, 'XIP_AUX_BASE', this.xipCtrl, this.xipQmi),
+    0x50600: new RP2350HSTXFifo(this, 'HSTX_FIFO_BASE', this.hstx),
   };
 
   // eslint-disable-next-line @typescript-eslint/no-unused-vars, @typescript-eslint/no-empty-function
@@ -584,10 +598,11 @@ export class RP2350 implements IRPChip {
     this.xipQmi.reset();
   }
 
-  /** ADC, DMA, I2C, PIO, SHA-256, SPI, UART and USB controller are the blocks whose reset is modelled. */
+  /** ADC, DMA, HSTX, I2C, PIO, SHA-256, SPI, UART and USB controller are the blocks whose reset is modelled. */
   resetBlocks(blocks: number) {
     if (blocks & RESETS_ADC) this.adc.reset();
     if (blocks & RESETS_DMA) this.dma.reset();
+    if (blocks & RESETS_HSTX) this.hstx.reset();
     if (blocks & RESETS_I2C0) this.i2c[0].reset();
     if (blocks & RESETS_I2C1) this.i2c[1].reset();
     if (blocks & RESETS_PIO0) this.pio[0].reset();
@@ -679,13 +694,14 @@ export class RP2350 implements IRPChip {
   }
 
   /**
-   * Recomputes `clkSys` and `clkPeri` from the PLL and CLOCKS registers and updates the
+   * Recomputes `clkSys`, `clkPeri` and clk_hstx from the PLL and CLOCKS registers and updates the
    * peripherals derived from them. Until firmware configures the clock tree, each keeps
    * its default. Called by the PLL and CLOCKS peripherals when their registers change.
    */
   updateClocks() {
     this.updateClkSys();
     this.updateClkPeri();
+    this.hstx.setClockFrequency(this.clocks.hstxFreq);
   }
 
   private updateClkSys() {
@@ -1033,8 +1049,8 @@ export class RP2350 implements IRPChip {
   }
 
   /**
-   * The PIOs, SPIs, the ADC, the XIP stream reader and the QMI ask for what their FIFOs have or
-   * need, and the SHA-256 core asks for a block until it gets one; PWM wraps are over once sent.
+   * The PIOs, SPIs, the ADC, the XIP stream reader, the QMI and the HSTX ask for what their FIFOs
+   * have or need, and the SHA-256 core asks for a block until it gets one; PWM wraps are over once sent.
    */
   dma_restartRequests(dreq: number): number {
     if (dreq <= DREQChannel2350.DREQ_PIO2_RX3) return this.pio[dreq >>> 3].dmaRequests(dreq & 7);
@@ -1045,6 +1061,7 @@ export class RP2350 implements IRPChip {
     if (dreq === DREQChannel2350.DREQ_XIP_STREAM) return this.xipCtrl.streamRequests;
     if (dreq === DREQChannel2350.DREQ_XIP_QMITX) return this.xipQmi.txRequests;
     if (dreq === DREQChannel2350.DREQ_XIP_QMIRX) return this.xipQmi.rxRequests;
+    if (dreq === DREQChannel2350.DREQ_HSTX) return this.hstx.requests;
     return dreq === DREQChannel2350.DREQ_SHA256 ? this.sha256.requests : 0;
   }
 
@@ -1067,6 +1084,8 @@ export class RP2350 implements IRPChip {
   gpioRawOutputValue(index: number): boolean {
     const functionSelect = this.gpio[index].functionSelect;
     switch (functionSelect) {
+      case FUNCTION_HSTX:
+        return isHstxGpio(index) && this.hstx.getPinValue(index - HSTX_FIRST_GPIO);
       case FUNCTION_PWM:
         return this.pwm.getPinValue(index);
       case FUNCTION_SIO:
@@ -1085,6 +1104,8 @@ export class RP2350 implements IRPChip {
   gpioRawOutputEnable(index: number): boolean {
     const functionSelect = this.gpio[index].functionSelect;
     switch (functionSelect) {
+      case FUNCTION_HSTX:
+        return isHstxGpio(index);
       case FUNCTION_PWM:
         return this.pwm.getPinDirection(index);
       case FUNCTION_SIO:
@@ -1417,6 +1438,7 @@ export class RP2350 implements IRPChip {
     this.powman.transferState(s);
     this.pllUsb.transferState(s);
     this.xipCtrl.transferState(s);
+    this.hstx.transferState(s);
     // Explicit lengths: typed-array length is erased in C.
     s.u32array(this.sram32, SRAM_SIZE / 4);
     s.u8array(this.usbDPRAM, 4 * KB);

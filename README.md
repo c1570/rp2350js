@@ -59,6 +59,7 @@ XIP_AUX_BASE
 WATCHDOG_BASE
 TRNG_BASE
 SHA256_BASE
+HSTX_CTRL_BASE, HSTX_FIFO_BASE: command expander, TMDS encoder, output shifter, clock generator, DREQ (hardware-checked); `demo/dvi-capture.ts` writes the DVI picture on the GPIOs to PNG files
 POWMAN_BASE * (AON timer and write password only)
 Cortex-M33 cycle counter (DWT_CYCCNT, hardware-checked)
 DCP (double coprocessor, register level)
@@ -84,22 +85,21 @@ Cortex-M33 FPU: double-precision VLDM/VSTM, scalar VMOV Dd[x], VSCCLRM undefined
 Exceptions other than the Hazard3 traps listed above (e.g., bus faults on invalid addresses)
 PSRAM: QMI timing/format registers, XIP_CTRL write-enable, cache policy aliases (all aliases map to the same memory)
 GPIO: USB pins
-Pad outputs of UART, SPI, I2C, HSTX, USB, QMI chip selects (only PIO, PWM, SIO drive pads)
+Pad outputs of UART, SPI, I2C, USB, QMI chip selects (only PIO, PWM, SIO, HSTX drive pads)
 DMA sniffer
 DMA: contention that depends on the SRAM banks used
 TIMER: registers LOCK and SOURCE
 Correct timers when changing sys_clk/PLL
 QMI address translation
 SIO: secure vs. insecure, SIO_NONSEC_BASE (only the doorbell registers are modelled in the non-secure window)
-TMDS Encoder
+TMDS encoder of the SIO
 XIP_MAINTENANCE_BASE (cache maintenance writes are handled)
 QMI direct mode: bus errors for memory-mapped accesses while it is enabled
 RP2040: XIP_CTRL_BASE (cache control, stream reader)
 XOSC_BASE
 ACCESSCTRL_BASE
 BUSCTRL_BASE
-HSTX_FIFO_BASE
-HSTX_CTRL_BASE
+HSTX: PIO-to-HSTX coupled mode
 ROSC_BASE
 TICKS_BASE
 OTP_BASE ...

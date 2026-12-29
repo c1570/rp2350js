@@ -25,7 +25,8 @@ import { SERIALIZATION_QUIRK_INCOMPLETE } from './utils/save-state';
 /* ------------------------------------------------------------------ */
 
 const SKIP_DIR = new Set(['gdb', 'mcp', 'rp2-emu-cli', 'bootroms', 'test']);
-const SKIP_FILE = /\.spec\.ts$|simulator\.ts|emulator-controller\.ts|pio-gpio-dump\.ts/;
+const SKIP_FILE =
+  /\.spec\.ts$|simulator\.ts|emulator-controller\.ts|pio-gpio-dump\.ts|dvi-decoder\.ts/;
 
 interface ClassInfo {
   name: string;
@@ -185,6 +186,7 @@ const EXEMPT: Record<string, string> = {
   // Saved by SimulationClock.transferState() through the alarm registry.
   ClockAlarm: 'alarm state is saved by its clock',
   RP2350OTPData: 'read-only window onto RP2350OTP.fuse',
+  RP2350HSTXFifo: 'the registers of the FIFO, which is RP2350HSTX state',
   RP2350XIPAux: 'window onto the FIFOs of RP2350XIPCache and RPXIPQMI',
   InterpolatorConfig: 'scratch, re-decoded from ctrl before every use',
   // Its only mutable field, rawWriteValue, is set and consumed within one MMIO write.

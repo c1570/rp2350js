@@ -22,6 +22,13 @@ export {
   setDeviceAddressPacket,
   setDeviceConfigurationPacket,
 } from './usb/setup';
+export {
+  captureDvi,
+  DviDecoder,
+  PICO_DVI_SOCK,
+  type DviFrame,
+  type DviPins,
+} from './utils/dvi-decoder';
 export { ConsoleLogger, Logger, type LogLevel } from './utils/logging';
 // Cortex-M33 (RP2350 ARM cores).
 export { CortexM33Core, Fault, NO_PENDING_FAULT } from './cortex-m33/core';

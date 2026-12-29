@@ -8,7 +8,8 @@
 // Mode:
 //   full  — every .ts file under src/, excluding *.spec.ts, *.d.ts, gdb/, mcp/, rp2-emu-cli/,
 //           emulator-controller.ts and pio-gpio-dump.ts (MCP/rp2_emu-CLI/GDB-monitor-only
-//           debug/string-formatting surface — not part of the emulator core) and
+//           debug/string-formatting surface — not part of the emulator core),
+//           utils/dvi-decoder.ts (turns the pin levels of a DVI output into pictures) and
 //           simulator.ts (an RP2040-based demo/debug harness — unused anywhere in src/).
 //           Everything else — rp2040.ts and the RP2040-only peripherals included — is
 //           transpiled: both chips are in scope (see FULL_EXCLUDE below, and the cts2c
@@ -67,6 +68,7 @@ const FULL_EXCLUDE = [
   'src/rp2-emu-cli/',
   'src/utils/emulator-controller.ts',
   'src/utils/pio-gpio-dump.ts',
+  'src/utils/dvi-decoder.ts',
   'src/simulator.ts',
 ];
 

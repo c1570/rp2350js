@@ -12,6 +12,7 @@
  * are included on every SM line so all transports see the same rich view.
  */
 
+import { FUNCTION_HSTX } from '../gpio-pin';
 import { IRPChip } from '../rpchip';
 
 const GPIO_FUNC_NAMES = [
@@ -28,7 +29,8 @@ const GPIO_FUNC_NAMES = [
   'USB',
 ];
 
-function gpioFuncName(f: number): string {
+function gpioFuncName(chip: IRPChip, f: number): string {
+  if (f === FUNCTION_HSTX && chip.identifier === 'rp2350') return 'HSTX';
   return GPIO_FUNC_NAMES[f] ?? `FUNC${f}`;
 }
 
@@ -107,7 +109,7 @@ export function formatGpioDump(chip: IRPChip): string {
   for (let i = 0; i < n; i++) {
     const p = pins[i];
     lines.push(
-      `  GP${i.toString().padStart(2)} ${gpioFuncName(p.functionSelect).padEnd(5)}` +
+      `  GP${i.toString().padStart(2)} ${gpioFuncName(chip, p.functionSelect).padEnd(5)}` +
         ` in=${p.inputValue ? 1 : 0} out=${p.outputValue ? 1 : 0} oe=${p.outputEnable ? 1 : 0}` +
         ` irq=${p.irqValue ? 1 : 0} pu=${p.pullupEnabled ? 1 : 0} pd=${p.pulldownEnabled ? 1 : 0}`
     );

@@ -62,11 +62,19 @@ const CLK_PERI_CTRL_AUXSRC_PLL_USB = 0x2;
 const CLK_PERI_CTRL_AUXSRC_ROSC = 0x3;
 const CLK_PERI_CTRL_AUXSRC_XOSC = 0x4;
 
+// CLK_HSTX_CTRL (RP2350). Like clk_peri, straight from AUXSRC, with an encoding of its own.
+const CLK_HSTX_CTRL_ENABLE = 1 << 11;
+const CLK_HSTX_CTRL_KILL = 1 << 10;
+const CLK_HSTX_CTRL_AUXSRC_SHIFT = 5;
+const CLK_HSTX_CTRL_AUXSRC_MASK = 0x7;
+const CLK_HSTX_CTRL_AUXSRC_CLK_SYS = 0x0;
+const CLK_HSTX_CTRL_AUXSRC_PLL_SYS = 0x1;
+const CLK_HSTX_CTRL_AUXSRC_PLL_USB = 0x2;
+
 /**
  * RP2040/RP2350 CLOCKS peripheral.
  *
- * Registers that only latch a value (GPOUT, USB, ADC and the RP2040 RTC / RP2350 HSTX
- * clock groups) are stored for read-back; the clk_ref and clk_sys generators are
+ * Registers that only latch a value (GPOUT, USB, ADC and the RP2040 RTC clock groups) are stored for read-back; the clk_ref and clk_sys generators are
  * actually derived, so `clkSys` follows `set_sys_clock_khz()` and friends:
  *
  *   clk_ref = src / REF_DIV.INT      (src = rosc, xosc, or aux: pll_usb)
@@ -205,13 +213,33 @@ export class RPClocks<ChipType extends IRPChip = IRPChip>
     return freq / this.periDivisor();
   }
 
+  /** RP2350: clk_hstx frequency, in Hz. 0 while stopped, or with a GPIN0/GPIN1 source (not modelled). */
+  get hstxFreq(): Float64 {
+    if (!(this.rtcCtrl & CLK_HSTX_CTRL_ENABLE) || this.rtcCtrl & CLK_HSTX_CTRL_KILL) {
+      return 0;
+    }
+    const divisor = this.smallDivisor(this.rtcDiv);
+    switch ((this.rtcCtrl >>> CLK_HSTX_CTRL_AUXSRC_SHIFT) & CLK_HSTX_CTRL_AUXSRC_MASK) {
+      case CLK_HSTX_CTRL_AUXSRC_CLK_SYS:
+        return this.sysFreq / divisor;
+      case CLK_HSTX_CTRL_AUXSRC_PLL_SYS:
+        return this.rpchip.getPllSysFrequency() / divisor;
+      case CLK_HSTX_CTRL_AUXSRC_PLL_USB:
+        return this.rpchip.getPllUsbFrequency() / divisor;
+      default:
+        return 0;
+    }
+  }
+
   /** Decodes CLK_PERI_DIV: a no-op on the RP2040, an INT divisor on the RP2350. */
   private periDivisor(): Float64 {
-    if (!this.clkPeriHasDiv) {
-      return 1;
-    }
-    const int = (this.periDiv >>> 16) & 0x3;
-    return int ? int : 0x10000;
+    return this.clkPeriHasDiv ? this.smallDivisor(this.periDiv) : 1;
+  }
+
+  /** The RP2350's CLK_PERI_DIV and CLK_HSTX_DIV: an INT of 2 bits, where 0 divides by 4. */
+  private smallDivisor(div: number): Float64 {
+    const int = (div >>> 16) & 0x3;
+    return int ? int : 4;
   }
 
   private get refSourceFreq(): Float64 {
@@ -368,10 +396,12 @@ export class RPClocks<ChipType extends IRPChip = IRPChip>
     }
     if (offset === this.clkRtcCtrlOffset) {
       this.rtcCtrl = value;
+      this.rpchip.updateClocks();
       return;
     }
     if (offset === this.clkRtcCtrlOffset + 4) {
       this.rtcDiv = value;
+      this.rpchip.updateClocks();
       return;
     }
     if (offset === this.clkResusCtrlOffset) {
