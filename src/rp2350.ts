@@ -356,7 +356,7 @@ export class RP2350 implements IRPChip {
   }
 
   private readonly ioQspi = new RPIOQSPI(this, 'IO_QSPI_BASE');
-  private readonly xipQmi = new RPXIPQMI(this, 'XIP_QMI_BASE');
+  readonly xipQmi = new RPXIPQMI(this, 'XIP_QMI_BASE');
   private readonly xipCtrl = new RP2350XIPCache(this, 'XIP_CTRL_BASE');
   private readonly timer0 = new RPTimer(this, 'TIMER0_BASE', IRQ2350.TIMER0_IRQ_0);
   private readonly timer1 = new RPTimer(this, 'TIMER1_BASE', IRQ2350.TIMER1_IRQ_0);
@@ -652,6 +652,7 @@ export class RP2350 implements IRPChip {
       }
       // XIP mirrors flash four times. Also, reads from invalid adresses
       // don't seem to trigger exceptions (see Micropython)
+      if (this.xipQmi.flashTimingUnchecked) this.xipQmi.checkFlashTiming();
       return this.flash32[(address & (FLASH_SIZE - 1)) >>> 2];
     } else if (address >= SIO_START_ADDRESS && address < SIO_START_ADDRESS + 0x10000000) {
       return this.sio.readUint32(address - SIO_START_ADDRESS, this.currentCore);
@@ -727,6 +728,7 @@ export class RP2350 implements IRPChip {
     this.dma.clkSysChanged(oldClkSys);
     this.timer0.clkSysChanged();
     this.timer1.clkSysChanged();
+    this.xipQmi.flashTimingUnchecked = true;
     for (const listener of this.clockListeners) {
       listener.onClockChange(clkSys, oldClkSys);
     }
@@ -761,6 +763,7 @@ export class RP2350 implements IRPChip {
       if (this.isPsramAddress(address)) {
         return this.psram16[(address & (PSRAM_SIZE - 1)) >>> 1];
       }
+      if (this.xipQmi.flashTimingUnchecked) this.xipQmi.checkFlashTiming();
       return this.flash16[(address & (FLASH_SIZE - 1)) >>> 1];
     }
 
@@ -776,6 +779,7 @@ export class RP2350 implements IRPChip {
       if (this.isPsramAddress(address)) {
         return this.psram[address & (PSRAM_SIZE - 1)];
       }
+      if (this.xipQmi.flashTimingUnchecked) this.xipQmi.checkFlashTiming();
       return this.flash[address & (FLASH_SIZE - 1)];
     } else if (address >= RAM_START_ADDRESS && address < RAM_START_ADDRESS + this.sram.length) {
       return this.sram[address - RAM_START_ADDRESS];
@@ -807,6 +811,7 @@ export class RP2350 implements IRPChip {
     if (this.isPsramAddress(FLASH_START_ADDRESS | offset)) {
       return this.psram32[(offset & (PSRAM_SIZE - 1)) >>> 2];
     }
+    if (this.xipQmi.flashTimingUnchecked) this.xipQmi.checkFlashTiming();
     return this.flash32[(offset & (FLASH_SIZE - 1)) >>> 2];
   }
 

@@ -296,8 +296,9 @@ const CONSTANT_FIELDS: Record<string, string[]> = {
     'watchdogResetPending',
     'coreResetPending',
   ],
-  // Timing option the chip copies in from RP2350Options at construction.
-  RPXIPQMI: ['flashBusyTiming'],
+  // flashBusyTiming is an option the chip copies in from RP2350Options at construction; the
+  // others only decide whether to log the flash timing warning, which a restore checks again.
+  RPXIPQMI: ['flashBusyTiming', 'flashTimingUnchecked', 'warnedTiming', 'warnedClkSys'],
   // The device on the USB host port is host-side, plugged in by the embedding program
   // (like USBCDC).
   RPUSBController: ['device', 'deviceAttached'],

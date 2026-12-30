@@ -58,9 +58,9 @@ export function getDecodeEntry(chip: RP2350, address: Uint32): Int53 {
     }
     const idx = (address & (FLASH_SIZE - 1)) >>> 1;
     const packed = chip.flashDecode[idx];
-    return packed !== 0
-      ? packed
-      : decodeXipAndCache(chip.flash16, (FLASH_SIZE >>> 1) - 1, chip.flashDecode, idx);
+    if (packed !== 0) return packed;
+    if (chip.xipQmi.flashTimingUnchecked) chip.xipQmi.checkFlashTiming();
+    return decodeXipAndCache(chip.flash16, (FLASH_SIZE >>> 1) - 1, chip.flashDecode, idx);
   }
   return decodeUncached(chip, address);
 }

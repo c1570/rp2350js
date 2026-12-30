@@ -13,6 +13,7 @@ const QMI_DIRECT_RX = 0x08;
 /** M0_TIMING (0x0c) .. ATRANS7 (0x50): the XIP-mode registers, stored as written. */
 const QMI_M0_TIMING = 0x0c;
 const QMI_M0_RFMT = 0x10;
+const QMI_M0_RCMD = 0x14;
 const QMI_M1_TIMING = 0x20;
 const QMI_M1_RFMT = 0x24;
 const QMI_ATRANS7 = 0x50;
@@ -31,6 +32,15 @@ const FLASH_CHIP_ERASE_NANOS = 16_200_000_000;
 /** Size of the emulated W25Q128 (RDID EF 40 18), which is all of chip.flash. */
 const FLASH_CHIP_BYTES = 16 * 1024 * 1024;
 const FLASH_WRITE_STATUS_NANOS = 10_000_000;
+
+// Limits for the flash timing warning. The serial clocks are the W25Q32's: 133 MHz (400 MHz / 3
+// passes), and 50 MHz for the plain 03h read.
+const FLASH_MAX_SCK_HZ = 133_400_000;
+const FLASH_MAX_SCK_READ_HZ = 50_000_000;
+/** Shortest time from the SCK edge that makes the flash output data to the edge that samples
+ * them: 6 ns clock to output in the flash, and an estimate for the pads. A Pico 2 with 6.25 ns
+ * read wrong data, one with 12.5 ns didn't. */
+const FLASH_MIN_SAMPLE_NANOS = 7;
 
 /** Erase size in bytes of an erase opcode, 0 for any other opcode. */
 function flashEraseSize(cmd: number) {
@@ -224,6 +234,13 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
   flashBusyTiming = false;
   private flashBusyUntilNanos: Float64 = 0;
 
+  /** The flash window's read timing changed since checkFlashTiming(). The chip calls that with
+   * the next flash read: firmware running from RAM may set up clock and QMI in any order. */
+  flashTimingUnchecked = true;
+  // The setup of the last warning, which isn't repeated for the same one
+  private warnedTiming = 0;
+  private warnedClkSys = 0;
+
   constructor(rpchip: ChipType, name: string) {
     super(rpchip, name);
     this.directAlarm = rpchip.clock.createAlarm(this);
@@ -257,6 +274,38 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
       const base = cs * 5;
       this.xipCache.updateTiming(cs, this.xipRegs[base], this.xipRegs[base + 1]);
     }
+  }
+
+  /** Warns if real flash may return wrong data with the current M0 timing and clk_sys. */
+  checkFlashTiming() {
+    this.flashTimingUnchecked = false;
+    const timing = this.xipRegs[0];
+    const clkSys = this.rpchip.clkSys;
+    if (timing === this.warnedTiming && clkSys === this.warnedClkSys) return;
+    const clkdiv = timing & 0xff || 256;
+    const rxDelay = (timing >>> 8) & 7;
+    const sck: Float64 = clkSys / clkdiv;
+    // SCK falls (data out) and rises (data sampled) half a serial clock apart, RXDELAY adds
+    // half sys clocks
+    const sampleNanos: Float64 = ((clkdiv + rxDelay) * 0.5e9) / clkSys;
+    const hasPrefix = (this.xipRegs[1] & 0x1000) !== 0;
+    const plainRead = hasPrefix && (this.xipRegs[2] & 0xff) === 0x03;
+    const maxSck = plainRead ? FLASH_MAX_SCK_READ_HZ : FLASH_MAX_SCK_HZ;
+    let problem = '';
+    if (sck > maxSck) {
+      problem = plainRead ? 'the 03h read is specified up to 50 MHz' : 'SCK is above 133 MHz';
+    } else if (sampleNanos < FLASH_MIN_SAMPLE_NANOS) {
+      problem = 'data is sampled too early, needs about 7 ns';
+    } else {
+      return;
+    }
+    this.warnedTiming = timing;
+    this.warnedClkSys = clkSys;
+    const sckMhz = Math.floor(sck / 1e6);
+    const samplePicos = Math.floor(sampleNanos * 1000);
+    this.warn(
+      `Flash read timing too fast for real hardware: ${problem} (SCK ${sckMhz} MHz, sampled ${samplePicos} ps after the SCK edge; CLKDIV ${clkdiv}, RXDELAY ${rxDelay}, clk_sys ${clkSys} Hz)`
+    );
   }
 
   private startFlashBusy(nanos: Float64) {
@@ -296,6 +345,7 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
       } else if (offset === QMI_M1_TIMING || offset === QMI_M1_RFMT) {
         this.timingChanged(1);
       }
+      if (offset <= QMI_M0_RCMD) this.flashTimingUnchecked = true;
       return;
     }
     if (offset === QMI_DIRECT_CSR) {
@@ -798,6 +848,7 @@ export class RPXIPQMI<ChipType extends IRPChip = IRPChip>
     this.cs1WasExplicit = s.bool(this.cs1WasExplicit);
     s.u32array(this.xipRegs, QMI_XIP_REG_COUNT);
     this.flashBusyUntilNanos = s.f64(this.flashBusyUntilNanos);
+    this.flashTimingUnchecked = true;
   }
 }
 
