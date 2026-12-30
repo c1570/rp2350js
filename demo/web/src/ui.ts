@@ -22,7 +22,7 @@ import { PcbView } from './pcb';
 import { Runner } from './runner';
 
 /** Rough full-run length: the slider range from page load and the progress percentage. */
-export const PREPARE_ESTIMATE = 20_000_000;
+export const PREPARE_ESTIMATE = 24_000_000;
 
 /** While dragging, the chip catches up at most this often (the view follows instantly). */
 const SCRUB_SEEK_MS = 150;

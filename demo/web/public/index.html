@@ -66,26 +66,28 @@
     </section>
     <div id="help-overlay">
       <div id="help-box">
-        <h2>What am I looking at?</h2>
-        <p>
-          A <b>RP2350 microcontroller</b> emulated by <b><a href="https://github.com/c1570/rp2350js" target="_blank" rel="noopener">rp2350js</a></b> in your browser,
-          running a small testing (RISC-V) firmware.
-        </p>
-        <ul>
-          <li><b>PIO0 SM0</b> counts <i>down</i> and shows the 8-bit value on <b>GPIO2..9</b>.</li>
-          <li><b>CPU core1</b> outputs another counter (counting up) on <b>GPIO16..23</b>.</li>
-          <li><b>CPU core0</b> prints status lines to the serial, shown in the bottom window.</li>
-        </ul>
-        <h2>What can I do?</h2>
-        <ul>
-          <li><b>⏪/⏩ buttons</b> move time forward and backward. Hold to auto-repeat.</li>
-          <li><b>The slider</b> scrubs the timeline (it ends once the firmware stops outputting to the serial).</li>
-          <li>The <b>GPIO24 button</b> resets the PIO counter and switches the core1 counter to decrement mode. Note how on click, its future consequences become visible immediately.</li>
-          <li>Click anywhere in the analyzer window to get a copyable textual signal description.</li>
-        </ul>
-        <h2>What's the point?</h2>
-        <p>This is a simple showcase of rp2350js as well as a demonstration of a simple debugging environment with time rewind functionality.</p>
-        <p>It is not intended for normal use as is; instead, modify it for your specific project needs.</p>
+        <div id="help-text">
+          <h2>What am I looking at?</h2>
+          <p>
+            A <b>RP2350 microcontroller</b> emulated by <b><a href="https://github.com/c1570/rp2350js" target="_blank" rel="noopener">rp2350js</a></b> in your browser,
+            running a small testing (RISC-V) firmware.
+          </p>
+          <ul>
+            <li><b>PIO0 SM0</b> counts <i>down</i> and shows the 8-bit value on <b>GPIO2..9</b>.</li>
+            <li><b>CPU core1</b> outputs another counter (counting up) on <b>GPIO16..23</b>.</li>
+            <li><b>CPU core0</b> prints status lines to the serial, shown in the bottom window.</li>
+          </ul>
+          <h2>What can I do?</h2>
+          <ul>
+            <li><b>⏪/⏩ buttons</b> move time forward and backward. Hold to auto-repeat.</li>
+            <li><b>The slider</b> scrubs the timeline (it ends once the firmware stops outputting to the serial).</li>
+            <li>The <b>GPIO24 button</b> resets the PIO counter and switches the core1 counter to decrement mode. Note how on click, its future consequences become visible immediately.</li>
+            <li>Click anywhere in the analyzer window to get a copyable textual signal description.</li>
+          </ul>
+          <h2>What's the point?</h2>
+          <p>This is a simple showcase of rp2350js as well as a demonstration of a simple debugging environment with time rewind functionality.</p>
+          <p>It is not intended for normal use as is; instead, modify it for your specific project needs.</p>
+        </div>
         <button id="help-close">close</button>
       </div>
     </div>

@@ -4,11 +4,12 @@
 #
 # Works on the plumbing level (hash-object / mktree / commit-tree): the current
 # checkout, index and branch are left untouched, and the git-ignored build
-# artifacts are included regardless of .gitignore. The branch starts as an
-# orphan; later runs chain a commit onto it, so pushes stay fast-forward.
+# artifacts are included regardless of .gitignore. The branch only ever has one
+# commit, without a parent: old builds don't pile up in the repository. That is
+# why the push has to be forced.
 #
 # Usage: demo/web/publish-gh-pages.sh [branch]     (default: gh-pages)
-# Then:  git push origin gh-pages
+# Then:  git push --force-with-lease origin gh-pages
 set -e
 cd "$(dirname "$0")"
 
@@ -25,13 +26,8 @@ tree=$(
   done | git mktree
 )
 message="Web demo build for GitHub Pages (demo/web/public)"
-if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
-  commit=$(git commit-tree "$tree" -p "refs/heads/$BRANCH" -m "$message")
-  git update-ref "refs/heads/$BRANCH" "$commit"
-else
-  commit=$(git commit-tree "$tree" -m "$message")
-  git branch "$BRANCH" "$commit"
-fi
+commit=$(git commit-tree "$tree" -m "$message")
+git update-ref "refs/heads/$BRANCH" "$commit"
 
 echo "$BRANCH -> $(git rev-parse --short "$commit"): $(git ls-tree --full-tree "$tree" | wc -l | tr -d ' ') files"
-echo "publish with: git push origin $BRANCH"
+echo "publish with: git push --force-with-lease origin $BRANCH"

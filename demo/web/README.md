@@ -76,8 +76,8 @@ Or from the repository root: `npm run demo:web:build`, `npm run demo:web:serve`,
 `./publish-gh-pages.sh` after `./build.sh` writes `public/` as the root of the
 orphan `gh-pages` branch (plumbing only — your checkout and index are not
 touched; the git-ignored build artifacts are included). Push it with
-`git push origin gh-pages`; the repository's Pages settings deploy from that
-branch's root.
+`git push --force-with-lease origin gh-pages`: every run replaces the branch's
+only commit. The repository's Pages settings deploy from that branch's root.
 
 ## How the rewind works
 

@@ -20,6 +20,8 @@ body {
   color: var(--text);
   font-family: ui-sans-serif, system-ui, sans-serif;
   font-size: 14px;
+  -webkit-text-size-adjust: 100%; /* phones enlarge some of the text otherwise */
+  text-size-adjust: 100%;
 }
 
 #app {
@@ -205,7 +207,7 @@ h1 span a:hover { color: var(--pio); text-decoration: underline; }
 
 /* --- code windows --- */
 .windows-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-@media (max-width: 1250px) { .windows-row { grid-template-columns: 1fr; } }
+@media (max-width: 1250px) { .windows-row { grid-template-columns: minmax(0, 1fr); } }
 
 .window {
   background: var(--panel2);
@@ -292,13 +294,17 @@ h1 span a:hover { color: var(--pio); text-decoration: underline; }
   max-width: 680px;
   width: min(680px, 92vw);
   max-height: 82vh;
-  overflow: auto;
-  padding: 18px 24px 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 18px 0 22px;
   font-size: 13px;
   line-height: 1.55;
 }
+/* Only the text scrolls: the close button stays visible. */
+#help-text { flex: 0 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 24px; }
 #help-box h2 { font-size: 15px; margin: 14px 0 6px; color: var(--accent); }
-#help-box h2:first-child { margin-top: 0; }
+#help-text h2:first-child { margin-top: 0; }
 #help-box ul { margin: 6px 0; padding-left: 18px; }
 #help-box li { margin: 4px 0; }
 #help-box button {
@@ -308,7 +314,7 @@ h1 span a:hover { color: var(--pio); text-decoration: underline; }
   border-radius: 6px;
   padding: 6px 14px;
   cursor: pointer;
-  margin-top: 10px;
+  margin: 10px 24px 0;
 }
 #help-box button:hover { background: #334155; }
 #help-box a {
@@ -324,4 +330,22 @@ h1 span a:hover { color: var(--pio); text-decoration: underline; }
   #pcb { display: none; }
   #gpio24-compact { display: block; }
   .board-analyzer-row { height: 240px; }
+}
+
+/* --- phones, upright or sideways: the help fills the screen, the page behind it stays put --- */
+@media (max-width: 700px), (max-height: 500px) {
+  body:has(#help-overlay.open) { overflow: hidden; }
+  #help-box {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    padding: 14px 0;
+    font-size: 15px;
+  }
+  #help-text { flex-grow: 1; padding: 0 18px; }
+  #help-box h2 { font-size: 17px; }
+  #help-box button { align-self: stretch; margin: 12px 18px 0; padding: 11px; font-size: 15px; }
 }
