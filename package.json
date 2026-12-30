@@ -75,7 +75,7 @@
     "cts2c:full": "node cts2c/transpile-check.mjs full",
     "cts2c:checks": "node cts2c/run-c-checks.mjs",
     "start:demo": "ts-node demo/emulator-run.ts",
-    "start": "ts-node demo/cnm-run.ts",
+    "start": "ts-node demo/cnm/cnm-run.ts",
     "start:debug": "node --inspect-brk -r ts-node/register demo/emulator-run.ts",
     "start:micropython": "ts-node demo/micropython-run.ts",
     "start:circuitpython": "ts-node demo/micropython-run.ts --circuitpython",
@@ -96,6 +96,7 @@
     "@skyra/gifenc": "^1.0.1",
     "@types/minimist": "^1.2.2",
     "@types/node": "^18.19.0",
+    "@types/ws": "^8.18.2",
     "@typescript-eslint/eslint-plugin": "^4.22.1",
     "@typescript-eslint/parser": "^4.22.1",
     "canvas": "^3.2.0",
@@ -109,7 +110,8 @@
     "ts-node-dev": "^1.1.8",
     "tsx": "^4.23.1",
     "typescript": "^5.9.3",
-    "vitest": "^0.34.5"
+    "vitest": "^0.34.5",
+    "ws": "^8.23.4"
   },
   "lint-staged": {
     "**/*.ts": [
