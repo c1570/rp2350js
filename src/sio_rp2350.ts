@@ -52,6 +52,7 @@ const GPIO_HI_OE_SET = 0x03c; // GPIO32..47, QSPI, USB output enable set
 const GPIO_HI_OE_CLR = 0x044; // GPIO32..47, QSPI, USB output enable clear
 const GPIO_HI_OE_XOR = 0x04c; // GPIO32..47, QSPI, USB output enable XOR
 
+const GPIO_LO_MASK = 0xffffffff; // GPIO0..31
 const GPIO_MASK = 0x3fffffff;
 
 // Doorbells: eight flags per core and security bank. A core posts to the other core
@@ -292,9 +293,9 @@ export class RP2350SIO {
         return result;
       }
       case GPIO_OUT:
-        return this.gpioValue;
+        return this.gpioValue >>> 0;
       case GPIO_OE:
-        return this.gpioOutputEnable;
+        return this.gpioOutputEnable >>> 0;
       case GPIO_HI_OUT:
         return this.gpioHiValue;
       case GPIO_HI_OE:
@@ -353,28 +354,28 @@ export class RP2350SIO {
     const prevGpioHiOutputEnable = this.gpioHiOutputEnable;
     switch (offset) {
       case GPIO_OUT:
-        this.gpioValue = value & GPIO_MASK;
+        this.gpioValue = value & GPIO_LO_MASK;
         break;
       case GPIO_OUT_SET:
-        this.gpioValue |= value & GPIO_MASK;
+        this.gpioValue |= value & GPIO_LO_MASK;
         break;
       case GPIO_OUT_CLR:
         this.gpioValue &= ~value;
         break;
       case GPIO_OUT_XOR:
-        this.gpioValue ^= value & GPIO_MASK;
+        this.gpioValue ^= value & GPIO_LO_MASK;
         break;
       case GPIO_OE:
-        this.gpioOutputEnable = value & GPIO_MASK;
+        this.gpioOutputEnable = value & GPIO_LO_MASK;
         break;
       case GPIO_OE_SET:
-        this.gpioOutputEnable |= value & GPIO_MASK;
+        this.gpioOutputEnable |= value & GPIO_LO_MASK;
         break;
       case GPIO_OE_CLR:
         this.gpioOutputEnable &= ~value;
         break;
       case GPIO_OE_XOR:
-        this.gpioOutputEnable ^= value & GPIO_MASK;
+        this.gpioOutputEnable ^= value & GPIO_LO_MASK;
         break;
       case GPIO_HI_OUT:
         this.gpioHiValue = value & GPIO_MASK;

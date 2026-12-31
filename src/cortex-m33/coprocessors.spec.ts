@@ -26,7 +26,7 @@ describe('Cortex-M33 CP0 GPIOC', () => {
     put32(chip, SRAM, 0xee00, 0x0010); // mcr p0, 0, r0, c0, c0, 0
     core.PC = SRAM;
     core.executeInstruction();
-    expect(chip.readUint32(0xd0000010)).toBe(0x12345678 & 0x3fffffff);
+    expect(chip.readUint32(0xd0000010)).toBe(0x12345678);
   });
 
   it('bulk read (MRC _get) reads GPIO OUT', () => {
@@ -35,7 +35,7 @@ describe('Cortex-M33 CP0 GPIOC', () => {
     put32(chip, SRAM, 0xee10, 0x0010); // mrc p0, 0, r0, c0, c0, 0
     core.PC = SRAM;
     core.executeInstruction();
-    expect(core.regs.r[0]).toBe(0xdeadbeef & 0x3fffffff);
+    expect(core.regs.r[0]).toBe(0xdeadbeef);
   });
 
   it('bulk read GPIO IN via GPIOC', () => {
@@ -358,7 +358,7 @@ describe('Cortex-M33 coprocessor edge cases', () => {
     put32(chip, SRAM, 0xfe00, 0x0010);
     core.PC = SRAM;
     core.executeInstruction();
-    expect(chip.readUint32(0xd0000010)).toBe(0x12345678 & 0x3fffffff);
+    expect(chip.readUint32(0xd0000010)).toBe(0x12345678);
   });
 
   it('T2 coprocessor prefix: RCP rcp_canary_get via MRC2', () => {
@@ -447,8 +447,8 @@ describe('Cortex-M33 coprocessor edge cases', () => {
 
     it('GPIOC bulk read into apsr_nzcv sets flags from the GPIO word', () => {
       // mrc p0, 0, apsr_nzcv, c0, c0: bulk OUT read. hw0=0xee10, hw1=0xf010
-      // (Rt=15 at bits[15:12]). Seed GPIO OUT to 0x20000000; the GPIOC mask
-      // (0x3fffffff) keeps bit29, which lands in APSR bit29 = C flag.
+      // (Rt=15 at bits[15:12]). Seed GPIO OUT to 0x20000000: bit29 lands in
+      // APSR bit29 = C flag.
       const { chip, core } = setup();
       chip.sio.writeUint32(0x010, 0x20000000, 0);
       put32(chip, SRAM, 0xee10, 0xf010);
