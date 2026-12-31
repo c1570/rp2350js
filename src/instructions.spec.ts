@@ -293,6 +293,15 @@ describe('Cortex-M0+ Instruction Set', () => {
     expect(registers.Z).toEqual(true); // assert it didn't update the flags
   });
 
+  it('should read PC as the instruction address plus 4 in `add r1, pc`', async () => {
+    await cpu.setPC(0x20000100);
+    await cpu.writeUint16(0x20000100, opcodeADDreg(r1, pc));
+    await cpu.setRegisters({ r1: 0 });
+    await cpu.singleStep();
+    const registers = await cpu.readRegisters();
+    expect(registers.r1).toEqual(0x20000104);
+  });
+
   it('should execute `add pc, r8` instruction', async () => {
     await cpu.setPC(0x20000000);
     await cpu.writeUint16(0x20000000, opcodeADDreg(pc, r8));
